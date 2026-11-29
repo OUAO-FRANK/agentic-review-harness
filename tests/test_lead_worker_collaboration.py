@@ -113,6 +113,21 @@ class LeadWorkerCollaborationTests(unittest.TestCase):
     def tearDown(self):
         os.unlink(self.path)
 
+    def test_failed_group_assignments_are_retried_and_successes_are_preserved(self):
+        from evoagent.review.delegation import pending_assignments
+
+        assignments = [
+            {"assignment_id": "ok", "run_id": "group-a:ok"},
+            {"assignment_id": "retry", "run_id": "group-b:retry"},
+        ]
+        results = {
+            "group-a:ok": {"status": "completed", "findings": [{"rule_id": "SAFE"}]},
+            "group-b:retry": {"status": "failed", "error": "temporary failure"},
+        }
+
+        self.assertEqual([assignments[1]], pending_assignments(assignments, results))
+        self.assertEqual([{"rule_id": "SAFE"}], results["group-a:ok"]["findings"])
+
     def test_lead_delegates_requests_revision_and_synthesizes(self):
         client = HierarchicalClient()
         reviewer = AgenticReviewer(self.store, client)
@@ -273,6 +288,12 @@ class LeadWorkerCollaborationTests(unittest.TestCase):
         self.assertEqual(4, summary["gates"]["accepted"])
         self.assertEqual(4, summary["gates"]["rejected"])
         self.assertEqual(2, summary["collaboration"]["max_concurrent_groups"])
+        checkpoints = self.store.load_checkpoints("task")
+        group_checkpoints = [
+            item for name, item in checkpoints.items() if name.startswith("review-group-")
+        ]
+        self.assertEqual(4, len(group_checkpoints))
+        self.assertTrue(all(item["status"] == "completed" for item in group_checkpoints))
 
     def test_rejects_invalid_group_concurrency_limit(self):
         with self.assertRaises(ValueError):

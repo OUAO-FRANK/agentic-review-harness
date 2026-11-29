@@ -875,11 +875,7 @@ class AgenticReviewer(Reviewer):
         self, task_id, session, diff, parsed, suite, ledger, assignments, revision_round,
         memory_context=None, available_skills=None, max_steps=3, allow_tools=True, groups=None,
     ):
-        pending = [
-            item for item in assignments
-            if str(item.get("run_id") or item["assignment_id"])
-            not in session["worker_results"]
-        ]
+        pending = delegation.pending_assignments(assignments, session["worker_results"])
         if not pending:
             return
 
@@ -984,6 +980,31 @@ class AgenticReviewer(Reviewer):
                     findings=len(result["findings"]), revision_round=revision_round,
                 )
                 self._save_lead_session(task_id, session, ledger)
+            saver = getattr(self.store, "save_checkpoint", None)
+            if saver and groups:
+                for group_id, scope in groups.items():
+                    assignments_for_group = [
+                        item for item in assignments if item.get("group_id") == group_id
+                    ]
+                    group_results = {
+                        str(item.get("run_id") or item["assignment_id"]):
+                        session["worker_results"].get(
+                            str(item.get("run_id") or item["assignment_id"])
+                        )
+                        for item in assignments_for_group
+                    }
+                    statuses = [item.get("status") for item in group_results.values() if item]
+                    status = (
+                        "failed" if "failed" in statuses else
+                        "completed" if statuses and len(statuses) == len(assignments_for_group)
+                        and all(value == "completed" for value in statuses) else "in_progress"
+                    )
+                    saver(
+                        task_id, "review-group-" + group_id,
+                        {"group_id": group_id, "paths": list(scope.group.paths),
+                         "worker_results": group_results},
+                        status, max(1, len(ledger.model_calls)),
+                    )
 
         if groups is None:
             with ThreadPoolExecutor(max_workers=len(pending)) as pool:

@@ -1,0 +1,43 @@
+import unittest
+
+from evoagent.diff_parser import parse_unified_diff
+from evoagent.models import Finding, Severity
+from evoagent.review.falsifier import EvidenceFalsifier
+
+
+DIFF = "--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-old\n+validate(user)\n"
+
+
+class EvidenceFalsifierTests(unittest.TestCase):
+    def test_confirms_changed_line_and_returns_structured_verdict(self):
+        finding = Finding(
+            "AUTH", Severity.HIGH, "Authorization bypass", "Missing authorization",
+            "app.py", 1, "validate(user)", "", "", confidence=0.9,
+        )
+        verdict = EvidenceFalsifier().verify(finding, parse_unified_diff(DIFF))
+        self.assertEqual("CONFIRMED", verdict.status)
+        self.assertEqual("app.py", verdict.supporting_evidence[0]["path"])
+
+    def test_rejects_finding_outside_the_diff(self):
+        finding = Finding(
+            "AUTH", Severity.HIGH, "Authorization bypass", "Missing authorization",
+            "app.py", 9, "validate(user)", "", "", confidence=0.9,
+        )
+        verdict = EvidenceFalsifier().verify(finding, parse_unified_diff(DIFF))
+        self.assertEqual("REJECTED", verdict.status)
+        self.assertEqual("evidence-location-missing", verdict.reason)
+
+    def test_existing_mitigation_is_a_counterexample(self):
+        finding = Finding(
+            "AUTH", Severity.HIGH, "Authorization bypass", "Missing authorization",
+            "app.py", 1, "validate(user)", "", "", confidence=0.9,
+        )
+        verdict = EvidenceFalsifier().verify(
+            finding, parse_unified_diff(DIFF), counterexamples=["existing-mitigation"]
+        )
+        self.assertEqual("REJECTED", verdict.status)
+        self.assertEqual("existing-mitigation", verdict.reason)
+
+
+if __name__ == "__main__":
+    unittest.main()
