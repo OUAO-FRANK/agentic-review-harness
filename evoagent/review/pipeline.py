@@ -7,6 +7,7 @@ from ..diff_parser import ParsedDiff, file_header_path, iter_diff_lines
 from ..gates import FindingGate, GateResult
 from ..models import Finding
 from .context import ContextBuilder
+from .falsifier import EvidenceFalsifier
 from .planner import ChangePlanner
 from .types import ChangeSet, ContextBundle, ReviewGroup
 from .workers import GroupWorkerPool
@@ -76,4 +77,28 @@ class ReviewPipeline:
             "".join(scope.diff for scope in groups.values()) if groups is not None else diff
         )
         findings, collaboration, components = worker_stage(groups, worker_diff, gate_input)
-        return findings, collaboration, components, gate.apply(findings, gate_input)
+        falsifier = EvidenceFalsifier()
+        verdicts = []
+        verdicts_by_finding = {}
+        for finding in findings:
+            verdict = falsifier.verify(finding, gate_input)
+            verdicts_by_finding[id(finding)] = verdict
+            verdicts.append({
+                "rule_id": finding.rule_id, "path": finding.path, "line": finding.line,
+                "status": verdict.status, "reason": verdict.reason,
+                "attempted_counterexample": verdict.attempted_counterexample,
+                "uncertainty": verdict.uncertainty,
+            })
+        collaboration["falsifier"] = verdicts
+        gated = gate.apply(findings, gate_input)
+        gated.rejected.extend(
+            {"rule_id": item.rule_id, "path": item.path, "line": item.line,
+             "reasons": ["falsifier: " + verdicts_by_finding[id(item)].reason]}
+            for item in findings
+            if verdicts_by_finding[id(item)].status != "CONFIRMED"
+        )
+        gated.accepted = [
+            item for item in gated.accepted
+            if verdicts_by_finding[id(item)].status == "CONFIRMED"
+        ]
+        return findings, collaboration, components, gated

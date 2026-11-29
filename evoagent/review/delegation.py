@@ -117,3 +117,13 @@ def plan_revisions(raw, assignments):
             ][:20],
         })
     return values
+
+
+def pending_assignments(assignments, worker_results):
+    """Keep successful work and retry assignments whose last attempt failed."""
+    return [
+        item for item in assignments
+        if worker_results.get(
+            str(item.get("run_id") or item["assignment_id"]), {}
+        ).get("status") != "completed"
+    ]
