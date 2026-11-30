@@ -77,6 +77,11 @@ class PostgresTaskStore:
                 task_id TEXT NOT NULL REFERENCES tasks(id), node TEXT NOT NULL, status TEXT NOT NULL,
                 attempt INTEGER NOT NULL DEFAULT 1, state_json JSONB NOT NULL, error TEXT,
                 updated_at TIMESTAMPTZ NOT NULL, PRIMARY KEY(task_id,node))""",
+            """CREATE TABLE IF NOT EXISTS finding_states (
+                repository TEXT NOT NULL, pull_request INTEGER NOT NULL,
+                finding_id TEXT NOT NULL, state_json JSONB NOT NULL,
+                updated_at TIMESTAMPTZ NOT NULL,
+                PRIMARY KEY(repository,pull_request,finding_id))""",
             """CREATE TABLE IF NOT EXISTS task_payloads (
                 task_id TEXT PRIMARY KEY REFERENCES tasks(id), diff TEXT NOT NULL,
                 created_at TIMESTAMPTZ NOT NULL)""",
@@ -671,6 +676,25 @@ class PostgresTaskStore:
             item["updated_at"] = item["updated_at"].isoformat()
             result[item.pop("node")] = item
         return result
+
+    def load_finding_states(self, repository: str, pull_request: int) -> Dict[str, Dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT finding_id,state_json FROM finding_states "
+                "WHERE repository=%s AND pull_request=%s", (repository, pull_request),
+            ).fetchall()
+        return {row["finding_id"]: row["state_json"] for row in rows}
+
+    def save_finding_state(self, repository: str, pull_request: int, state: Dict[str, Any]) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO finding_states(repository,pull_request,finding_id,state_json,updated_at) "
+                "VALUES (%s,%s,%s,%s::jsonb,%s) "
+                "ON CONFLICT(repository,pull_request,finding_id) DO UPDATE "
+                "SET state_json=EXCLUDED.state_json,updated_at=EXCLUDED.updated_at",
+                (repository, pull_request, state["finding_id"],
+                 json.dumps(state), utc_now()),
+            )
 
     def request_cancel(self, task_id: str, tenant_id: Optional[str] = None) -> bool:
         query = "UPDATE tasks SET cancel_requested=TRUE,updated_at=%s WHERE id=%s"

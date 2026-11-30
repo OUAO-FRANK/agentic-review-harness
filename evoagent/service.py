@@ -21,6 +21,7 @@ from .models import TaskState, TraceEvent
 from .observability import AlertManager, Observability
 from .postgres_store import create_store
 from .report import to_markdown
+from .review.reconciler import FindingReconciler
 from .reviewer import (
     OpenAICompatibleReviewer, ReliabilityRuleReviewer, SecurityRuleReviewer,
 )
@@ -310,6 +311,15 @@ class ReviewService:
                 report = self._run_review(
                     task_id, repository, pull_request, diff, tenant_id
                 )
+                if pull_request is not None:
+                    task = self.store.get(task_id, tenant_id) or {}
+                    review_input = task.get("input") or {}
+                    head_sha = review_input.get("head_sha") or hashlib.sha256(
+                        diff.encode("utf-8")
+                    ).hexdigest()
+                    report.collaboration["finding_lifecycle"] = FindingReconciler(
+                        self.store
+                    ).reconcile(repository, pull_request, head_sha, report.findings)
             metrics.inc("reviews_total")
             lane = (self.store.get(task_id, tenant_id).get("input") or {}).get(
                 "release_lane", "stable"

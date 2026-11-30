@@ -30,6 +30,10 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual("SEC-EVAL", result["report"]["findings"][0]["rule_id"])
         self.assertEqual("agentic", result["report"]["run_mode"]["effective"])
         self.assertEqual(
+            "ACTIVE",
+            result["report"]["collaboration"]["finding_lifecycle"][0]["status"],
+        )
+        self.assertEqual(
             ["lead", "security", "correctness-reliability", "critic"],
             result["report"]["collaboration"]["roles"],
         )

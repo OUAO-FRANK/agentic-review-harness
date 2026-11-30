@@ -8,6 +8,25 @@ from evoagent.store import TaskStore
 
 
 class TaskStoreResourceTests(unittest.TestCase):
+    def test_finding_state_round_trips_and_updates_by_stable_identity(self):
+        fd, path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        try:
+            store = TaskStore(path)
+            state = {"finding_id": "finding-1", "status": "ACTIVE", "reopen_count": 0}
+            store.save_finding_state("org/repo", 12, state)
+            self.assertEqual(
+                {"finding-1": state}, store.load_finding_states("org/repo", 12)
+            )
+            updated = dict(state, status="RESOLVED", head_sha="b" * 40)
+            store.save_finding_state("org/repo", 12, updated)
+            self.assertEqual(
+                {"finding-1": updated}, store.load_finding_states("org/repo", 12)
+            )
+            self.assertEqual({}, store.load_finding_states("other/repo", 12))
+        finally:
+            os.remove(path)
+
     def test_connections_are_closed_after_each_operation(self) -> None:
         fd, path = tempfile.mkstemp(suffix=".db")
         os.close(fd)

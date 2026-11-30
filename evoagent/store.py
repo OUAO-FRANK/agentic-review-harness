@@ -166,6 +166,14 @@ class TaskStore:
                 )"""
             )
             conn.execute(
+                """CREATE TABLE IF NOT EXISTS finding_states (
+                    repository TEXT NOT NULL, pull_request INTEGER NOT NULL,
+                    finding_id TEXT NOT NULL, state_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY(repository, pull_request, finding_id)
+                )"""
+            )
+            conn.execute(
                 """CREATE TABLE IF NOT EXISTS task_payloads (
                     task_id TEXT PRIMARY KEY,
                     diff TEXT NOT NULL,
@@ -865,6 +873,25 @@ class TaskStore:
             item["state"] = json.loads(item.pop("state_json"))
             result[item.pop("node")] = item
         return result
+
+    def load_finding_states(self, repository: str, pull_request: int) -> Dict[str, Dict[str, Any]]:
+        with self._connection() as conn:
+            rows = conn.execute(
+                "SELECT finding_id,state_json FROM finding_states "
+                "WHERE repository=? AND pull_request=?",
+                (repository, pull_request),
+            ).fetchall()
+        return {row["finding_id"]: json.loads(row["state_json"]) for row in rows}
+
+    def save_finding_state(self, repository: str, pull_request: int, state: Dict[str, Any]) -> None:
+        with self._lock, self._connection() as conn:
+            conn.execute(
+                "INSERT INTO finding_states(repository,pull_request,finding_id,state_json,updated_at) "
+                "VALUES (?,?,?,?,?) ON CONFLICT(repository,pull_request,finding_id) "
+                "DO UPDATE SET state_json=excluded.state_json,updated_at=excluded.updated_at",
+                (repository, pull_request, state["finding_id"],
+                 json.dumps(state, ensure_ascii=False), utc_now()),
+            )
 
     def save_task_payload(self, task_id: str, diff: str) -> None:
         with self._lock, self._connection() as conn:
