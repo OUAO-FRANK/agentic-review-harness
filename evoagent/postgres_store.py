@@ -9,6 +9,7 @@ import json
 from typing import Any, Dict, Optional
 
 from .models import ReviewReport, TaskState, TraceEvent
+from .outbox_store import PublicationOutbox
 from .store import utc_now
 
 
@@ -22,6 +23,7 @@ class PostgresTaskStore:
         self.psycopg = psycopg
         self.dict_row = dict_row
         self.url = url
+        self.publications = PublicationOutbox(self._connect, "%s")
         self._init()
 
     def _connect(self):
@@ -132,6 +134,7 @@ class PostgresTaskStore:
             with conn.cursor() as cur:
                 for statement in statements:
                     cur.execute(statement)
+            self.publications.initialize(conn)
 
     def create(
         self, task_id: str, repository: str, pull_request: Optional[int],
@@ -155,7 +158,7 @@ class PostgresTaskStore:
                 (task_id, event.step, event.state.value, event.message, event.created_at),
             )
 
-    def succeed(self, task_id: str, report: ReviewReport, event: TraceEvent) -> None:
+    def succeed(self, task_id: str, report: ReviewReport, event: TraceEvent, *, publication=None) -> None:
         with self._connect() as conn:
             conn.execute(
                 "UPDATE tasks SET state=%s,report_json=%s::jsonb,updated_at=%s WHERE id=%s",
@@ -165,6 +168,9 @@ class PostgresTaskStore:
                 "INSERT INTO trace_events(task_id,step,state,message,created_at) VALUES (%s,%s,%s,%s,%s)",
                 (task_id, event.step, event.state.value, event.message, event.created_at),
             )
+
+            if publication is not None:
+                self.publications.enqueue(conn, task_id, publication["installation_id"], event.created_at)
 
     def fail(self, task_id: str, error: str, event: TraceEvent) -> None:
         with self._connect() as conn:

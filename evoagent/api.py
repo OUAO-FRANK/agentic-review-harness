@@ -301,6 +301,9 @@ class ApiHandler(BaseHTTPRequestHandler):
             if not task:
                 self._send_json(404, {"error": "task not found"})
                 return
+            publication = self.service.store.publications.get(task["id"])
+            if publication is not None:
+                task["publication"] = publication
             self._send_json(200, task)
             return
         self._send_json(404, {"error": "not found"})
@@ -586,9 +589,12 @@ def run() -> None:
         "postgresql" if settings.database_url else "sqlite", service.queue.backend, service.reviewer.name
     ))
     try:
+        if settings.auto_post_review:
+            service.publisher.start(settings.async_workers)
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        service.publisher.close()
         service.queue.close()
         server.server_close()

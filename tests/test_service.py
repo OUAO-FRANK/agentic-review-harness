@@ -38,10 +38,11 @@ class ServiceTests(unittest.TestCase):
         }
         client.fetch_diff.return_value = diff
         posted = []
-        client.list_review_comments.side_effect = lambda *_: posted.copy()
+        client.list_review_comments.return_value = []
+        client.list_reviews.side_effect = lambda *_: posted.copy()
 
         def accept_then_timeout(_repository, _number, review):
-            posted.extend(review["comments"])
+            posted.append(review)
             raise TimeoutError("response lost after review was accepted")
 
         client.create_review.side_effect = accept_then_timeout
@@ -50,17 +51,27 @@ class ServiceTests(unittest.TestCase):
             "task_id": task_id, "repository": "org/repo", "pull_request": 1,
             "diff_url": url, "github_issue_url": "https://api.github.com/repos/org/repo/issues/1",
         }
-        with self.assertRaises(TimeoutError):
-            service._process_queued(payload)
+        service._process_queued(payload)
         saved = service.store.get(task_id)
         self.assertEqual("SUCCESS", saved["state"])
         self.assertTrue(saved["report"]["findings"])
+        self.assertEqual("PENDING", service.store.publications.get(task_id)["status"])
+        client.create_review.assert_not_called()
 
-        service._process_queued(payload)
+        service.publisher.clock = lambda: 100
+        self.assertTrue(service.publisher.run_one())
+        self.assertEqual("SENDING", service.store.publications.get(task_id)["status"])
+        restarted = ReviewService(replace(self.settings, auto_post_review=True))
+        self.addCleanup(restarted.queue.close)
+        restarted.github = client
+        restarted.publisher.clock = lambda: 160
+        self.assertTrue(restarted.publisher.run_one())
+        self.assertEqual("PUBLISHED", restarted.store.publications.get(task_id)["status"])
         client.create_review.assert_called_once()
         self.assertTrue(posted)
         self.assertEqual({("a.py", 1, "RIGHT")}, {
-            (comment["path"], comment["line"], comment["side"]) for comment in posted
+            (comment["path"], comment["line"], comment["side"])
+            for comment in posted[0]["comments"]
         })
 
     def test_end_to_end_review(self):

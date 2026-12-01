@@ -109,14 +109,20 @@ class GitHubClient:
         return self._json("GET", "https://api.github.com/repos/%s/pulls/%d" % (repository, number))
 
     def create_review(self, repository: str, number: int, payload: dict) -> dict:
-        # The queue retry checks existing comments before trying another write.
+        # The outbox reconciles ambiguous writes before releasing the PR.
         return self._request(
             "POST", "https://api.github.com/repos/%s/pulls/%d/reviews" % (repository, number),
             payload, retry=False,
         )
 
     def list_review_comments(self, repository: str, number: int) -> list:
-        url = "https://api.github.com/repos/%s/pulls/%d/comments" % (repository, number)
+        return self._list_pull_request_items(repository, number, "comments")
+
+    def list_reviews(self, repository: str, number: int) -> list:
+        return self._list_pull_request_items(repository, number, "reviews")
+
+    def _list_pull_request_items(self, repository: str, number: int, resource: str) -> list:
+        url = "https://api.github.com/repos/%s/pulls/%d/%s" % (repository, number, resource)
         comments = []
         page = 1
         while True:
