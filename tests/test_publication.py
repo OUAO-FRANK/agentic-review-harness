@@ -1,6 +1,7 @@
 import unittest
+from unittest.mock import Mock
 
-from evoagent.publication import build_review_payload, filter_unpublished
+from evoagent.publication import build_review_payload, filter_unpublished, publish_review
 
 
 REPORT = {
@@ -30,6 +31,51 @@ class PublicationTests(unittest.TestCase):
         comments = build_review_payload(REPORT, "abc", {("src/app.py", 8)})["comments"]
         existing = [comments[0]["body"]]
         self.assertEqual([], filter_unpublished(comments, existing))
+
+    def test_optional_cwe_and_empty_fixes_do_not_merge_distinct_findings(self):
+        findings = [
+            dict(REPORT["findings"][0], cwe=None, line=line, fix="")
+            for line in (8, 9)
+        ]
+        comments = build_review_payload(
+            {"findings": findings}, "abc", {("src/app.py", 8), ("src/app.py", 9)}
+        )["comments"]
+        self.assertEqual([comments[1]], filter_unpublished(comments, [comments[0]]))
+
+    def test_summary_fallback_displays_the_actual_finding(self):
+        payload = build_review_payload(REPORT, "abc", {("src/app.py", 8)})
+        self.assertIn("Unavailable line", payload["body"])
+        self.assertIn("Line is not in the diff.", payload["body"])
+        self.assertNotIn("agentic-review:fix:", payload["body"])
+
+    def test_publication_pins_the_diff_and_skips_a_replayed_batch(self):
+        client = Mock()
+        revision = {"head": {"sha": "b" * 40}, "base": {"sha": "a" * 40}}
+        client.get_pull_request.return_value = revision
+        diff = "--- a/src/app.py\n+++ b/src/app.py\n@@ -8 +8 @@\n-old\n+dispatch(request)\n"
+        client.fetch_diff.return_value = diff
+        comment = build_review_payload(REPORT, "b" * 40, {("src/app.py", 8)})["comments"][0]
+        client.list_review_comments.side_effect = [[], [comment]]
+        issue_url = "https://api.github.com/repos/org/repo/issues/7"
+        publish_review(client, "org/repo", 7, issue_url, "task", REPORT, diff)
+        publish_review(client, "org/repo", 7, issue_url, "task", REPORT, diff)
+        client.create_review.assert_called_once()
+        repository, number, sent = client.create_review.call_args.args
+        self.assertEqual(("org/repo", 7), (repository, number))
+        self.assertEqual({"body", "comments", "commit_id", "event"}, set(sent))
+        self.assertEqual("b" * 40, sent["commit_id"])
+        self.assertEqual([comment], sent["comments"])
+        client.upsert_comment.assert_not_called()
+
+    def test_changed_head_or_diff_skips_publication(self):
+        client = Mock()
+        revision = {"head": {"sha": "b" * 40}, "base": {"sha": "a" * 40}}
+        new_revision = dict(revision, head={"sha": "c" * 40})
+        client.get_pull_request.side_effect = [revision, new_revision]
+        client.fetch_diff.return_value = "reviewed diff"
+        publish_review(client, "org/repo", 7, "issue", "task", REPORT, "reviewed diff")
+        client.create_review.assert_not_called()
+        client.upsert_comment.assert_not_called()
 
 
 if __name__ == "__main__":

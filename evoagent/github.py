@@ -65,9 +65,11 @@ class GitHubClient:
     def _request(
         self, method: str, url: str, payload=None,
         accept: str = "application/vnd.github+json", raw: bool = False,
+        *, retry: bool = True,
     ):
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        for attempt in range(1, self.max_attempts + 1):
+        max_attempts = self.max_attempts if retry else 1
+        for attempt in range(1, max_attempts + 1):
             request = urllib.request.Request(
                 url, data=data,
                 headers=dict(self._headers(accept), **{"Content-Type": "application/json"}),
@@ -83,7 +85,7 @@ class GitHubClient:
                 retryable = exc.code in {429, 500, 502, 503, 504}
                 if exc.code == 403 and exc.headers.get("X-RateLimit-Remaining") == "0":
                     retryable = True
-                if not retryable or attempt >= self.max_attempts:
+                if not retryable or attempt >= max_attempts:
                     detail = exc.read(1000).decode("utf-8", errors="replace")
                     raise RuntimeError(
                         "GitHub API %s %s returned HTTP %d: %s"
@@ -99,7 +101,7 @@ class GitHubClient:
                     delay = min(2 ** (attempt - 1) + random.random(), 10)
                 time.sleep(min(delay, 30))
             except (urllib.error.URLError, TimeoutError) as exc:
-                if attempt >= self.max_attempts:
+                if attempt >= max_attempts:
                     raise RuntimeError("GitHub API request failed: %s" % exc) from exc
                 time.sleep(min(2 ** (attempt - 1) + random.random(), 10))
 
@@ -107,16 +109,22 @@ class GitHubClient:
         return self._json("GET", "https://api.github.com/repos/%s/pulls/%d" % (repository, number))
 
     def create_review(self, repository: str, number: int, payload: dict) -> dict:
-        return self._json(
+        # The queue retry checks existing comments before trying another write.
+        return self._request(
             "POST", "https://api.github.com/repos/%s/pulls/%d/reviews" % (repository, number),
-            payload,
+            payload, retry=False,
         )
 
     def list_review_comments(self, repository: str, number: int) -> list:
-        return self._json(
-            "GET", "https://api.github.com/repos/%s/pulls/%d/comments?per_page=100"
-            % (repository, number)
-        )
+        url = "https://api.github.com/repos/%s/pulls/%d/comments" % (repository, number)
+        comments = []
+        page = 1
+        while True:
+            batch = self._json("GET", "%s?per_page=100&page=%d" % (url, page))
+            comments.extend(batch)
+            if len(batch) < 100:
+                return comments
+            page += 1
 
     def get_pull_request_commits(self, repository: str, number: int) -> list:
         return self._json(

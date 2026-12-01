@@ -20,6 +20,7 @@ from .memory import MemoryManager
 from .models import TaskState, TraceEvent
 from .observability import AlertManager, Observability
 from .postgres_store import create_store
+from .publication import publish_review
 from .report import to_markdown
 from .review.reconciler import FindingReconciler
 from .reviewer import (
@@ -397,10 +398,16 @@ class ReviewService:
             self.releases.observe(tenant_id, "llm-review", False, lane)
             if payload.get("github_issue_url") and self.settings.auto_post_review:
                 client = self.github_client_for_installation(payload.get("installation_id"))
-                client.upsert_comment(
-                    payload["github_issue_url"], to_markdown(report.to_dict()),
-                    "<!-- evoagent-review:%s -->" % task_id,
-                )
+                if payload.get("diff_url") and type(task.get("pull_request")) is int:
+                    publish_review(
+                        client, task["repository"], task["pull_request"],
+                        payload["github_issue_url"], task_id, report.to_dict(), diff,
+                    )
+                else:
+                    client.upsert_comment(
+                        payload["github_issue_url"], to_markdown(report.to_dict()),
+                        "<!-- evoagent-review:%s -->" % task_id,
+                    )
         except Exception:
             metrics.inc("reviews_failed_total")
             lane = (task.get("input") or {}).get("release_lane", "stable")

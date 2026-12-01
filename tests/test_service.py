@@ -1,6 +1,8 @@
 import os
 import tempfile
 import unittest
+from dataclasses import replace
+from unittest.mock import Mock
 
 from evoagent.config import Settings
 from evoagent.service import ReviewService
@@ -19,6 +21,47 @@ class ServiceTests(unittest.TestCase):
 
     def tearDown(self):
         os.unlink(self.path)
+
+    def test_queued_pr_review_reconciles_comments_after_ambiguous_write(self):
+        service = enable_agentic_service(
+            ReviewService(replace(self.settings, auto_post_review=True))
+        )
+        self.addCleanup(service.queue.close)
+        diff = "--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-old\n+eval(data)\n"
+        url = "https://api.github.com/repos/org/repo/pulls/1"
+        task_id = service._create_deferred_task(
+            "org/repo", 1, "github-webhook", "default", {"diff_url": url}
+        )
+        client = Mock()
+        client.get_pull_request.return_value = {
+            "state": "open", "base": {"sha": "a" * 40}, "head": {"sha": "b" * 40},
+        }
+        client.fetch_diff.return_value = diff
+        posted = []
+        client.list_review_comments.side_effect = lambda *_: posted.copy()
+
+        def accept_then_timeout(_repository, _number, review):
+            posted.extend(review["comments"])
+            raise TimeoutError("response lost after review was accepted")
+
+        client.create_review.side_effect = accept_then_timeout
+        service.github = client
+        payload = {
+            "task_id": task_id, "repository": "org/repo", "pull_request": 1,
+            "diff_url": url, "github_issue_url": "https://api.github.com/repos/org/repo/issues/1",
+        }
+        with self.assertRaises(TimeoutError):
+            service._process_queued(payload)
+        saved = service.store.get(task_id)
+        self.assertEqual("SUCCESS", saved["state"])
+        self.assertTrue(saved["report"]["findings"])
+
+        service._process_queued(payload)
+        client.create_review.assert_called_once()
+        self.assertTrue(posted)
+        self.assertEqual({("a.py", 1, "RIGHT")}, {
+            (comment["path"], comment["line"], comment["side"]) for comment in posted
+        })
 
     def test_end_to_end_review(self):
         diff = "--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-old\n+eval(data)\n"
