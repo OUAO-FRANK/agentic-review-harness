@@ -106,6 +106,24 @@ class GitHubClient:
     def get_pull_request(self, repository: str, number: int) -> dict:
         return self._json("GET", "https://api.github.com/repos/%s/pulls/%d" % (repository, number))
 
+    def create_review(self, repository: str, number: int, payload: dict) -> dict:
+        return self._json(
+            "POST", "https://api.github.com/repos/%s/pulls/%d/reviews" % (repository, number),
+            payload,
+        )
+
+    def list_review_comments(self, repository: str, number: int) -> list:
+        return self._json(
+            "GET", "https://api.github.com/repos/%s/pulls/%d/comments?per_page=100"
+            % (repository, number)
+        )
+
+    def get_pull_request_commits(self, repository: str, number: int) -> list:
+        return self._json(
+            "GET", "https://api.github.com/repos/%s/pulls/%d/commits?per_page=100"
+            % (repository, number)
+        )
+
     def get_file(self, repository: str, path: str, ref: str) -> dict:
         quoted = urllib.parse.quote(path, safe="/")
         result = self._json("GET", "https://api.github.com/repos/%s/contents/%s?ref=%s" % (
