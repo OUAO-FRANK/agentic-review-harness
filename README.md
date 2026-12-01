@@ -230,6 +230,8 @@ $env:EVOAGENT_AUTO_POST_REVIEW = 'true'
 - Events：只选择 **Pull requests**
 
 PAT 按需授予最小权限：读取 Diff 使用 `Contents: Read` 和 `Pull requests: Read`；回写评论或创建修复提交时再增加对应的写权限。Webhook Secret 与登录用的 `EVOAGENT_AUTH_SECRET` 是两套不同凭据。
+
+启用 `EVOAGENT_AUTO_POST_REVIEW` 后，GitHub Webhook 触发的审查会在发布前校验 PR 当前的 diff 与已审查的内容一致。可定位的发现以一次 GitHub Review 批量发布到对应新增行，其他发现放在摘要里。若没有可定位的发现，则回写 Markdown 摘要。PR 关闭或版本发生变化时，报告仍可在管理台查看。
 </details>
 
 GitHub 无法访问 `127.0.0.1`，可以使用 Cloudflare Quick Tunnel 或 ngrok：

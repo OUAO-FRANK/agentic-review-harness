@@ -1,8 +1,14 @@
 """Build line-anchored GitHub reviews and suppress previously published findings."""
 
 import hashlib
-import json
 import re
+
+from .diff_parser import parse_unified_diff
+from .report import to_markdown
+
+
+_MARKER = re.compile(r"<!-- (agentic-review:(?:finding|fix):[0-9a-f]{16}) -->")
+_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 def _fingerprint(value):
@@ -13,7 +19,7 @@ def _fingerprint(value):
 def _finding_identity(finding):
     return _fingerprint("\0".join((
         finding.get("path", ""), str(finding.get("line", "")),
-        finding.get("rule_id", ""), finding.get("cwe", ""),
+        finding.get("rule_id") or "", finding.get("cwe") or "",
     )))
 
 
@@ -24,25 +30,31 @@ def build_review_payload(report, commit_id, changed_lines=None):
     for finding in report.get("findings") or []:
         path, line = finding.get("path", ""), finding.get("line")
         identity = _finding_identity(finding)
-        body = (
-            "<!-- agentic-review:finding:%s -->\n" % identity
-            + "<!-- agentic-review:fix:%s -->\n" % _fingerprint(finding.get("fix", ""))
-            + "**%s · %s**\n\n%s\n\nEvidence: `%s`"
+        details = (
+            "**%s · %s**\n\n%s\n\nEvidence: `%s`"
             % (finding.get("severity", "medium").upper(), finding.get("title", "Finding"),
                finding.get("explanation", ""), finding.get("evidence", ""))
         )
-        if path and isinstance(line, int) and line > 0 and (path, line) in changed_lines:
+        if path and type(line) is int and line > 0 and (path, line) in changed_lines:
+            body = "<!-- agentic-review:finding:%s -->\n" % identity
+            fix = (finding.get("fix") or "").strip()
+            if fix:
+                fix_id = _fingerprint("\0".join((
+                    path, finding.get("rule_id") or "", finding.get("evidence") or "", fix,
+                )))
+                body += "<!-- agentic-review:fix:%s -->\n" % fix_id
+            body += details
             comments.append({"path": path, "line": line, "side": "RIGHT", "body": body})
         else:
             summary_findings.append({
                 "finding_id": identity, "path": path, "line": line,
-                "body": body,
+                "body": details,
             })
     summary = report.get("summary") or "Automated review"
     if summary_findings:
         summary += "\n\nFindings without an inline diff location:\n" + "\n".join(
-            "- %s:%s %s" % (
-                item["path"], item["line"], item["body"].splitlines()[1],
+            "### %s:%s\n\n%s" % (
+                item["path"], item["line"], item["body"],
             ) for item in summary_findings
         )
     return {
@@ -51,17 +63,51 @@ def build_review_payload(report, commit_id, changed_lines=None):
     }
 
 
+def _markers(body):
+    # Generated markers precede the review text. Ignore matching lines in quoted evidence.
+    return {match[1] for line in body.splitlines()[:2] if (match := _MARKER.fullmatch(line))}
+
+
 def filter_unpublished(comments, existing_comments):
-    existing = "\n".join(
-        item.get("body", "") if isinstance(item, dict) else str(item)
-        for item in existing_comments
-    )
-    return [
-        comment for comment in comments
-        if not any(
-            marker in existing for marker in (
-                comment["body"].split("-->")[0] + "-->",
-                comment["body"].split("-->")[1].strip() + "-->",
-            )
-        )
-    ]
+    seen = set()
+    for item in existing_comments:
+        body = item.get("body") if isinstance(item, dict) else item
+        seen.update(_markers(body or ""))
+    unpublished = []
+    for comment in comments:
+        markers = _markers(comment["body"])
+        if not markers & seen:
+            unpublished.append(comment)
+            seen.update(markers)
+    return unpublished
+
+
+def _revision(pull):
+    return tuple((pull.get(ref) or {}).get("sha") for ref in ("base", "head"))
+
+
+def publish_review(client, repository, number, issue_url, task_id, report, reviewed_diff):
+    pull = client.get_pull_request(repository, number)
+    revision = _revision(pull)
+    if pull.get("state") == "closed" or not all(
+        isinstance(sha, str) and _SHA.fullmatch(sha) for sha in revision
+    ):
+        return
+    url = "https://api.github.com/repos/%s/pulls/%d" % (repository, number)
+    if client.fetch_diff(url) != reviewed_diff:
+        return
+    changed_lines = {(item.path, item.line) for item in parse_unified_diff(reviewed_diff).added_lines}
+    payload = build_review_payload(report, revision[1], changed_lines)
+    payload.pop("summary_findings")
+    inline = payload["comments"]
+    if inline:
+        payload["comments"] = filter_unpublished(inline, client.list_review_comments(repository, number))
+        if not payload["comments"]:
+            return
+    current = client.get_pull_request(repository, number)
+    if current.get("state") == "closed" or _revision(current) != revision:
+        return
+    if inline:
+        client.create_review(repository, number, payload)
+    else:
+        client.upsert_comment(issue_url, to_markdown(report), "<!-- evoagent-review:%s -->" % task_id)
