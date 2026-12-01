@@ -53,7 +53,7 @@ class ReviewHarness:
 
     def run(
         self, task_id: str, repository: str, pull_request: Optional[int], diff: str,
-        tenant_id: str = "default",
+        tenant_id: str = "default", *, publication=None,
     ) -> ReviewReport:
         task = self.store.get(task_id)
         if task and task.get("state") == TaskState.SUCCESS.value and task.get("report"):
@@ -89,6 +89,7 @@ class ReviewHarness:
             self.store.succeed(
                 task_id, report,
                 TraceEvent(self._ctx.step, TaskState.SUCCESS, "Review completed", utc_now()),
+                publication=publication,
             )
             return report
         except TaskCancelled as exc:

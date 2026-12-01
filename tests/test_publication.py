@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock
 
-from evoagent.publication import build_review_payload, filter_unpublished, publish_review
+from evoagent.publication import build_review_payload, filter_unpublished, prepare_review
 
 
 REPORT = {
@@ -56,16 +56,11 @@ class PublicationTests(unittest.TestCase):
         client.fetch_diff.return_value = diff
         comment = build_review_payload(REPORT, "b" * 40, {("src/app.py", 8)})["comments"][0]
         client.list_review_comments.side_effect = [[], [comment]]
-        issue_url = "https://api.github.com/repos/org/repo/issues/7"
-        publish_review(client, "org/repo", 7, issue_url, "task", REPORT, diff)
-        publish_review(client, "org/repo", 7, issue_url, "task", REPORT, diff)
-        client.create_review.assert_called_once()
-        repository, number, sent = client.create_review.call_args.args
-        self.assertEqual(("org/repo", 7), (repository, number))
+        sent = prepare_review(client, "org/repo", 7, REPORT, diff)
+        self.assertIsNone(prepare_review(client, "org/repo", 7, REPORT, diff))
         self.assertEqual({"body", "comments", "commit_id", "event"}, set(sent))
         self.assertEqual("b" * 40, sent["commit_id"])
         self.assertEqual([comment], sent["comments"])
-        client.upsert_comment.assert_not_called()
 
     def test_changed_head_or_diff_skips_publication(self):
         client = Mock()
@@ -73,9 +68,7 @@ class PublicationTests(unittest.TestCase):
         new_revision = dict(revision, head={"sha": "c" * 40})
         client.get_pull_request.side_effect = [revision, new_revision]
         client.fetch_diff.return_value = "reviewed diff"
-        publish_review(client, "org/repo", 7, "issue", "task", REPORT, "reviewed diff")
-        client.create_review.assert_not_called()
-        client.upsert_comment.assert_not_called()
+        self.assertIsNone(prepare_review(client, "org/repo", 7, REPORT, "reviewed diff"))
 
 
 if __name__ == "__main__":

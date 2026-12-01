@@ -20,8 +20,7 @@ from .memory import MemoryManager
 from .models import TaskState, TraceEvent
 from .observability import AlertManager, Observability
 from .postgres_store import create_store
-from .publication import publish_review
-from .report import to_markdown
+from .publication_outbox import PublicationWorker
 from .review.reconciler import FindingReconciler
 from .reviewer import (
     OpenAICompatibleReviewer, ReliabilityRuleReviewer, SecurityRuleReviewer,
@@ -125,6 +124,10 @@ class ReviewService:
             min_holdout_cases=settings.eval_min_holdout_cases,
             max_metric_regression=settings.eval_max_metric_regression,
         )
+        self.publisher = PublicationWorker(
+            self.store, lambda installation: self.github_client_for_installation(installation),
+            lease_seconds=settings.queue_lease_seconds, max_attempts=settings.queue_max_attempts,
+        )
         self.queue = TaskQueue(
             self._process_queued, settings.async_workers, settings.redis_url,
             settings.queue_max_attempts, settings.queue_lease_seconds,
@@ -187,9 +190,11 @@ class ReviewService:
 
     def _run_review(
         self, task_id: str, repository: str, pull_request: Optional[int],
-        diff: str, tenant_id: str,
+        diff: str, tenant_id: str, *, publication=None,
     ):
-        return self.harness.run(task_id, repository, pull_request, diff, tenant_id)
+        return self.harness.run(
+            task_id, repository, pull_request, diff, tenant_id, publication=publication,
+        )
 
     def reload_skills(self) -> list:
         if self.llm_config:
@@ -385,29 +390,20 @@ class ReviewService:
             })
         if diff is None:
             raise PermanentTaskError("task payload no longer exists")
+        publication = None
+        if self.settings.auto_post_review and payload.get("github_issue_url") and task.get("pull_request"):
+            publication = {"installation_id": payload.get("installation_id")}
         try:
             with self.observability.span(
                 "review.async", task_id, task_id=task_id, tenant_id=tenant_id,
             ), metrics.timer("review_duration"):
-                report = self._run_review(
+                self._run_review(
                     task_id, payload["repository"], payload.get("pull_request"), diff,
-                    tenant_id,
+                    tenant_id, publication=publication,
                 )
             metrics.inc("reviews_total")
             lane = (task.get("input") or {}).get("release_lane", "stable")
             self.releases.observe(tenant_id, "llm-review", False, lane)
-            if payload.get("github_issue_url") and self.settings.auto_post_review:
-                client = self.github_client_for_installation(payload.get("installation_id"))
-                if payload.get("diff_url") and type(task.get("pull_request")) is int:
-                    publish_review(
-                        client, task["repository"], task["pull_request"],
-                        payload["github_issue_url"], task_id, report.to_dict(), diff,
-                    )
-                else:
-                    client.upsert_comment(
-                        payload["github_issue_url"], to_markdown(report.to_dict()),
-                        "<!-- evoagent-review:%s -->" % task_id,
-                    )
         except Exception:
             metrics.inc("reviews_failed_total")
             lane = (task.get("input") or {}).get("release_lane", "stable")

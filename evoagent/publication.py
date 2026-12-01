@@ -4,7 +4,6 @@ import hashlib
 import re
 
 from .diff_parser import parse_unified_diff
-from .report import to_markdown
 
 
 _MARKER = re.compile(r"<!-- (agentic-review:(?:finding|fix):[0-9a-f]{16}) -->")
@@ -68,8 +67,8 @@ def _markers(body):
     return {match[1] for line in body.splitlines()[:2] if (match := _MARKER.fullmatch(line))}
 
 
-def filter_unpublished(comments, existing_comments):
-    seen = set()
+def filter_unpublished(comments, existing_comments, confirmed_markers=()):
+    seen = set(confirmed_markers)
     for item in existing_comments:
         body = item.get("body") if isinstance(item, dict) else item
         seen.update(_markers(body or ""))
@@ -86,7 +85,7 @@ def _revision(pull):
     return tuple((pull.get(ref) or {}).get("sha") for ref in ("base", "head"))
 
 
-def publish_review(client, repository, number, issue_url, task_id, report, reviewed_diff):
+def prepare_review(client, repository, number, report, reviewed_diff, confirmed_markers=()):
     pull = client.get_pull_request(repository, number)
     revision = _revision(pull)
     if pull.get("state") == "closed" or not all(
@@ -99,15 +98,19 @@ def publish_review(client, repository, number, issue_url, task_id, report, revie
     changed_lines = {(item.path, item.line) for item in parse_unified_diff(reviewed_diff).added_lines}
     payload = build_review_payload(report, revision[1], changed_lines)
     payload.pop("summary_findings")
-    inline = payload["comments"]
-    if inline:
-        payload["comments"] = filter_unpublished(inline, client.list_review_comments(repository, number))
+    if payload["comments"]:
+        payload["comments"] = filter_unpublished(
+            payload["comments"], client.list_review_comments(repository, number), confirmed_markers,
+        )
         if not payload["comments"]:
             return
     current = client.get_pull_request(repository, number)
     if current.get("state") == "closed" or _revision(current) != revision:
         return
-    if inline:
-        client.create_review(repository, number, payload)
-    else:
-        client.upsert_comment(issue_url, to_markdown(report), "<!-- evoagent-review:%s -->" % task_id)
+    return payload
+
+
+def publication_markers(payload):
+    if payload["comments"]:
+        return sorted({marker for comment in payload["comments"] for marker in _markers(comment["body"])})
+    return ["summary:" + _fingerprint(payload["commit_id"] + "\0" + payload["body"])]

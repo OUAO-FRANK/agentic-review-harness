@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, Optional
 
 from .models import ReviewReport, TaskState, TraceEvent
+from .outbox_store import PublicationOutbox
 
 
 def utc_now() -> str:
@@ -17,6 +18,7 @@ class TaskStore:
     def __init__(self, path: str):
         self.path = path
         self._lock = threading.Lock()
+        self.publications = PublicationOutbox(self._connection)
         self._init()
 
     def _connect(self) -> sqlite3.Connection:
@@ -150,6 +152,7 @@ class TaskStore:
                 conn, "skill_evolution_runs", "tenant_id", "TEXT NOT NULL DEFAULT 'default'"
             )
             self._ensure_column(conn, "tasks", "tenant_id", "TEXT NOT NULL DEFAULT 'default'")
+            self.publications.initialize(conn)
             self._ensure_column(conn, "tasks", "cancel_requested", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column(conn, "installations", "tenant_id", "TEXT NOT NULL DEFAULT 'default'")
             conn.execute(
@@ -352,7 +355,7 @@ class TaskStore:
                 (task_id, event.step, event.state.value, event.message, event.created_at),
             )
 
-    def succeed(self, task_id: str, report: ReviewReport, event: TraceEvent) -> None:
+    def succeed(self, task_id: str, report: ReviewReport, event: TraceEvent, *, publication=None) -> None:
         with self._lock, self._connection() as conn:
             conn.execute(
                 "UPDATE tasks SET state = ?, report_json = ?, updated_at = ? WHERE id = ?",
@@ -362,6 +365,9 @@ class TaskStore:
                 "INSERT INTO trace_events(task_id, step, state, message, created_at) VALUES (?, ?, ?, ?, ?)",
                 (task_id, event.step, event.state.value, event.message, event.created_at),
             )
+
+            if publication is not None:
+                self.publications.enqueue(conn, task_id, publication["installation_id"], event.created_at)
 
     def fail(self, task_id: str, error: str, event: TraceEvent) -> None:
         with self._lock, self._connection() as conn:
