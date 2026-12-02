@@ -3,15 +3,14 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from io import StringIO
-from typing import List
 
 from .models import ChangedLine
 
 
 @dataclass
 class ParsedDiff:
-    files: List[str]
-    added_lines: List[ChangedLine]
+    files: list[str]
+    added_lines: list[ChangedLine]
 
 
 HUNK_HEADER = re.compile(
@@ -95,8 +94,9 @@ def iter_diff_lines(diff: str, *, strict: bool = False) -> Iterator[tuple[str, s
 
 
 def parse_unified_diff(diff: str) -> ParsedDiff:
-    files: List[str] = []
-    added: List[ChangedLine] = []
+    files: list[str] = []
+    seen_paths: set[str] = set()
+    added: list[ChangedLine] = []
     current_path = ""
     new_line = 0
     for kind, raw in iter_diff_lines(diff):
@@ -104,8 +104,9 @@ def parse_unified_diff(diff: str) -> ParsedDiff:
             current_path = ""
         elif kind == "new-file":
             current_path = file_header_path(raw)
-            if current_path != "/dev/null" and current_path not in files:
+            if current_path != "/dev/null" and current_path not in seen_paths:
                 files.append(current_path)
+                seen_paths.add(current_path)
         elif kind == "hunk":
             match = HUNK_HEADER.match(raw)
             assert match is not None

@@ -2,8 +2,7 @@ import unittest
 from dataclasses import FrozenInstanceError
 
 from evoagent.review.planner import ChangePlanner
-from evoagent.review.types import ChangeSet, ReviewGroup
-
+from evoagent.review.types import ChangedFile, ChangeSet, ReviewGroup
 
 BASE = "a" * 40
 HEAD = "b" * 40
@@ -44,9 +43,7 @@ diff --git a/tests/test_app.py b/tests/test_app.py
 def change_for(paths, added_lines=1):
     diff = ""
     for path in paths:
-        diff += "--- a/%s\n+++ b/%s\n@@ -0,0 +1,%d @@\n" % (
-            path, path, added_lines
-        )
+        diff += f"--- a/{path}\n+++ b/{path}\n@@ -0,0 +1,{added_lines} @@\n"
         diff += "+value\n" * added_lines
     return ChangeSet.from_diff(diff, BASE, HEAD)
 
@@ -115,6 +112,27 @@ class ReviewPlannerTests(unittest.TestCase):
         self.assertEqual({"src/a.py", "src/b.py", "src/c.py", "src/d.py"}, {
             path for group in groups for path in group.paths
         })
+
+    def test_pairing_keeps_first_available_test_in_path_order(self):
+        paths = [
+            "src/one/auth.py", "src/two/auth.py",
+            "tests/auth_test.py", "tests/test_auth.py",
+        ]
+        groups = ChangePlanner().plan(change_for(reversed(paths)))
+        self.assertEqual(
+            [("src/one/auth.py", "tests/auth_test.py"),
+             ("src/two/auth.py", "tests/test_auth.py")],
+            [group.paths for group in groups],
+        )
+
+    def test_pairing_does_not_try_a_later_match_when_first_exceeds_budget(self):
+        change = ChangeSet(BASE, HEAD, (
+            ChangedFile("src/auth.py", (1,)),
+            ChangedFile("tests/auth_test.py", (1, 2, 3)),
+            ChangedFile("tests/test_auth.py", (1,)),
+        ))
+        groups = ChangePlanner(max_tokens=64).plan(change)
+        self.assertNotIn("source-and-test", [group.reason for group in groups])
 
     def test_oversized_file_uses_singleton_budget_fallback(self):
         groups = ChangePlanner(max_files=2, max_tokens=64).plan(

@@ -82,10 +82,11 @@ class ContextBuilder:
     def __init__(self, repository_root: str | Path, change: ChangeSet):
         self.root = Path(repository_root).resolve()
         self.change = change
+        self._files = {file.path: file for file in change.files}
 
     def build(self, group: ReviewGroup, token_budget: int | None = None) -> ContextBundle:
         """Apply the group limit and any tighter override to estimated source tokens."""
-        files = {file.path: file for file in self.change.files}
+        files = self._files
         if group.head_sha != self.change.head_sha or not set(group.paths) <= files.keys():
             raise ValueError("review group must belong to the change set")
         if type(group.token_budget) is not int or group.token_budget < 0:
