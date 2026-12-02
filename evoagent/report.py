@@ -50,6 +50,17 @@ def to_markdown(report: Dict[str, Any]) -> str:
                 )
             ]
     collaboration = report.get("collaboration") or {}
+    scope = collaboration.get("review_scope")
+    if scope:
+        lines.extend([
+            "## Review scope",
+            "",
+            "- Range: `%s…%s` (%s)" % (
+                scope["anchor_sha"][:12], scope["head_sha"][:12], scope["mode"],
+            ),
+            "- Reason: `%s`" % scope["reason"],
+            "",
+        ])
     if collaboration and run_mode.get("effective") == "agentic" and execution.get("llm_calls", 0):
         lines.extend([
             "## LLM Agent collaboration",

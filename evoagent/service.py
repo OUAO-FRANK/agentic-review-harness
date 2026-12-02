@@ -21,6 +21,7 @@ from .models import TaskState, TraceEvent
 from .observability import AlertManager, Observability
 from .postgres_store import create_store
 from .publication_outbox import PublicationWorker
+from .review.incremental import StalePullRequest, normalize_sha, pull_revision, revision_task_id, select_diff
 from .review.reconciler import FindingReconciler
 from .reviewer import (
     OpenAICompatibleReviewer, ReliabilityRuleReviewer, SecurityRuleReviewer,
@@ -278,17 +279,20 @@ class ReviewService:
 
     def _create_deferred_task(
         self, repository: str, pull_request: Optional[int], source: str,
-        tenant_id: str, payload: Dict[str, Any],
-    ) -> str:
-        task_id = str(uuid.uuid4())
+        tenant_id: str, payload: Dict[str, Any], *, revision=None,
+    ) -> tuple[str, bool]:
+        task_id = (
+            revision_task_id(tenant_id, repository, pull_request, revision)
+            if revision else str(uuid.uuid4())
+        )
         assignment = self.releases.assignment(tenant_id, "llm-review", task_id)
-        self.store.create(task_id, repository, pull_request, {
+        created = self.store.create(task_id, repository, pull_request, {
             "source": source, "diff_pending": True,
             "release_lane": assignment["lane"], "shadow": assignment["shadow"],
             **payload,
             "mode": RunMode.AGENTIC.value,
-        }, tenant_id)
-        return task_id
+        }, tenant_id, revision=revision)
+        return task_id, created
 
     def create_review(
         self, repository: str, diff: str, pull_request: Optional[int] = None,
@@ -375,19 +379,9 @@ class ReviewService:
         tenant_id = payload.get("tenant_id") or task.get("tenant_id") or "default"
         diff = self.store.get_task_payload(task_id)
         if diff is None and payload.get("diff_url"):
-            client = (
-                self.github_client_for_installation(payload.get("installation_id"))
-                if payload.get("installation_id") else self.github
+            diff = self._capture_review_diff(
+                task_id, task, tenant_id, payload["diff_url"], payload.get("installation_id"),
             )
-            client.ensure_repository_access(payload["repository"])
-            diff = client.fetch_diff(payload["diff_url"])
-            self._validate_review(payload["repository"], diff)
-            encoded = diff.encode("utf-8")
-            self.store.save_task_payload(task_id, diff)
-            self.store.update_task_input(task_id, {
-                "diff_pending": False, "diff_bytes": len(encoded),
-                "diff_sha256": hashlib.sha256(encoded).hexdigest(),
-            })
         if diff is None:
             raise PermanentTaskError("task payload no longer exists")
         publication = None
@@ -410,6 +404,32 @@ class ReviewService:
             self.releases.observe(tenant_id, "llm-review", True, lane)
             self.alerts.evaluate(tenant_id)
             raise
+
+    def _capture_review_diff(self, task_id, task, tenant_id, diff_url, installation_id):
+        repository, number = task["repository"], task["pull_request"]
+        client = self.github_client_for_installation(installation_id)
+        client.ensure_repository_access(repository)
+        revision = task["input"].get("github_revision")
+        updates = {"diff_pending": False}
+        if revision:
+            revision = tuple(revision)
+            anchor = self.store.review_revisions.previous_head(tenant_id, repository, number, revision)
+            try:
+                diff, scope = select_diff(
+                    client, repository, number, revision, anchor, self.settings.max_diff_bytes,
+                    before=task["input"].get("github_before_sha"),
+                )
+            except StalePullRequest as exc:
+                raise PermanentTaskError(str(exc)) from exc
+            updates.update(review_scope=scope, base_sha=scope["anchor_sha"], head_sha=revision[1])
+        else:
+            diff = client.fetch_diff(diff_url)
+        if diff or not revision:
+            self._validate_review(repository, diff)
+        encoded = diff.encode("utf-8")
+        updates.update(diff_bytes=len(encoded), diff_sha256=hashlib.sha256(encoded).hexdigest())
+        self.store.save_task_payload(task_id, diff, input_updates=updates)
+        return self.store.get_task_payload(task_id)
 
     def _on_dead_letter(self, payload: Dict[str, Any], error: str) -> None:
         task_id = payload.get("task_id", "")
@@ -446,10 +466,9 @@ class ReviewService:
             delivery_id, tenant_id, "pull_request", payload_sha256
         ):
             existing = self.store.get_webhook(delivery_id) or {}
-            return {
-                "duplicate": True, "task_id": existing.get("task_id"),
-                "state": "PENDING" if existing.get("task_id") else "ACCEPTED",
-            }
+            task_id = existing.get("task_id") if existing.get("tenant_id") == tenant_id else None
+            task = self.store.get(task_id, tenant_id) if task_id else None
+            return {"duplicate": True, "task_id": task_id, "state": task["state"] if task else "ACCEPTED"}
         action = payload.get("action")
         if action not in {"opened", "reopened", "synchronize"}:
             self.store.complete_webhook(delivery_id, None)
@@ -459,22 +478,39 @@ class ReviewService:
         repository = (payload.get("repository") or {}).get("full_name", "")
         number = payload.get("number")
         diff_url = pull.get("diff_url")
-        if not repository or not isinstance(number, int) or not diff_url:
+        if (not isinstance(repository, str) or len(repository) > 250
+                or not re.fullmatch(r"[\w.-]+/[\w.-]+", repository, re.ASCII)
+                or any(part in {".", ".."} for part in repository.split("/"))
+                or type(number) is not int or number < 1 or not diff_url):
             raise ValueError("invalid GitHub pull_request payload")
         self._authorize_repository(tenant_id, repository)
-        task_id = self._create_deferred_task(
+        revision = pull_revision(pull)
+        github = {
+            "diff_url": diff_url, "github_issue_url": pull.get("issue_url", ""),
+            "installation_id": installation_id,
+        }
+        task_id, created = self._create_deferred_task(
             repository, number, "github-webhook", tenant_id,
-            {"diff_url": diff_url},
+            {**github, "github_revision": list(revision) if revision else None,
+             "github_before_sha": normalize_sha(payload.get("before"))},
+            revision=revision,
         )
-        self.queue.submit({
-            "task_id": task_id, "repository": repository, "pull_request": number,
-            "github_issue_url": pull.get("issue_url", ""),
-            "installation_id": installation_id, "tenant_id": tenant_id,
-            "diff_url": diff_url,
-        }, message_id=task_id)
-        metrics.inc("reviews_enqueued_total")
-        result = {"task_id": task_id, "state": "PENDING", "queue": self.queue.backend}
-        self.store.complete_webhook(delivery_id, result["task_id"])
+        if created:
+            try:
+                self.queue.submit({
+                    "task_id": task_id, "repository": repository, "pull_request": number,
+                    "tenant_id": tenant_id, **github,
+                }, message_id=task_id)
+            except Exception:
+                self.store.fail(
+                    task_id, "Could not enqueue GitHub review",
+                    TraceEvent(1, TaskState.FAILED, "Could not enqueue GitHub review", utc_now()),
+                )
+                raise
+            metrics.inc("reviews_enqueued_total")
+        self.store.complete_webhook(delivery_id, task_id)
+        result = {"task_id": task_id, "state": self.store.get(task_id, tenant_id)["state"],
+                  "queue": self.queue.backend, "reused": not created}
         result["will_post_to_github"] = self.settings.auto_post_review
         return result
 
@@ -533,12 +569,15 @@ class ReviewService:
         if task["state"] == "SUCCESS":
             return {"task_id": task_id, "state": "SUCCESS", "report": task["report"]}
         diff = self.store.get_task_payload(task_id)
-        if diff is None:
+        github = {key: task["input"][key] for key in ("diff_url", "github_issue_url", "installation_id")
+                  if key in task["input"]}
+        if diff is None and not github.get("diff_url"):
             raise ValueError("task payload is no longer available")
         self.queue.submit({
             "task_id": task_id, "repository": task["repository"],
             "pull_request": task.get("pull_request"),
             "tenant_id": task.get("tenant_id", "default"),
+            **github,
         }, message_id=task_id)
         return {"task_id": task_id, "state": "PENDING", "resumed": True}
 

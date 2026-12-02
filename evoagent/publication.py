@@ -93,10 +93,23 @@ def prepare_review(client, repository, number, report, reviewed_diff, confirmed_
     ):
         return
     url = "https://api.github.com/repos/%s/pulls/%d" % (repository, number)
-    if client.fetch_diff(url) != reviewed_diff:
+    scope = (report.get("collaboration") or {}).get("review_scope")
+    if scope and (scope["base_sha"], scope["head_sha"]) != revision:
         return
-    changed_lines = {(item.path, item.line) for item in parse_unified_diff(reviewed_diff).added_lines}
+    full_diff = client.fetch_diff(url)
+    incremental = scope and scope.get("mode") == "incremental"
+    if not incremental and full_diff != reviewed_diff:
+        return
+    reviewed_lines = {(item.path, item.line, item.content) for item in parse_unified_diff(reviewed_diff).added_lines}
+    changed_lines = {
+        (item.path, item.line) for item in parse_unified_diff(full_diff).added_lines
+        if (item.path, item.line, item.content) in reviewed_lines
+    }
     payload = build_review_payload(report, revision[1], changed_lines)
+    if incremental:
+        payload["body"] = "Incremental review from `%s` to `%s`.\n\n%s" % (
+            scope["anchor_sha"][:12], scope["head_sha"][:12], payload["body"],
+        )
     payload.pop("summary_findings")
     if payload["comments"]:
         payload["comments"] = filter_unpublished(
