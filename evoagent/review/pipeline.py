@@ -80,20 +80,27 @@ class ReviewPipeline:
         falsifier = EvidenceFalsifier()
         verdicts = []
         verdicts_by_finding = {}
-        for finding in findings:
-            verdict = falsifier.verify(finding, gate_input)
+        verification = falsifier.verify_many(findings, gate_input)
+        for finding, verdict in zip(findings, verification, strict=True):
             verdicts_by_finding[id(finding)] = verdict
             verdicts.append({
-                "rule_id": finding.rule_id, "path": finding.path, "line": finding.line,
-                "status": verdict.status, "reason": verdict.reason,
+                "rule_id": finding.rule_id,
+                "path": finding.path,
+                "line": finding.line,
+                "status": verdict.status,
+                "reason": verdict.reason,
                 "attempted_counterexample": verdict.attempted_counterexample,
                 "uncertainty": verdict.uncertainty,
             })
         collaboration["falsifier"] = verdicts
         gated = gate.apply(findings, gate_input)
         gated.rejected.extend(
-            {"rule_id": item.rule_id, "path": item.path, "line": item.line,
-             "reasons": ["falsifier: " + verdicts_by_finding[id(item)].reason]}
+            {
+                "rule_id": item.rule_id,
+                "path": item.path,
+                "line": item.line,
+                "reasons": ["falsifier: " + verdicts_by_finding[id(item)].reason],
+            }
             for item in findings
             if verdicts_by_finding[id(item)].status != "CONFIRMED"
         )

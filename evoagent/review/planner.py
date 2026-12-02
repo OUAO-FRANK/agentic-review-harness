@@ -1,7 +1,8 @@
-"""Select files that can be reviewed as source or project controls."""
+"""Assign reviewable files to groups within file and token limits."""
 
-from .types import ChangeSet, ChangedFile, ReviewGroup
+from collections import defaultdict, deque
 
+from .types import ChangedFile, ChangeSet, ReviewGroup
 
 _EXCLUDED_DIRS = {
     ".git", "__pycache__", "build", "dist", "generated", "node_modules", "vendor"
@@ -11,6 +12,10 @@ _BINARY_EXTENSIONS = {
     ".jpg", ".pdf", ".png", ".pyc", ".so", ".webp", ".zip"
 }
 _LOCKFILES = {"package-lock.json", "pnpm-lock.yaml", "poetry.lock", "yarn.lock"}
+
+
+def _stem(path: str) -> str:
+    return path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
 
 
 class ChangePlanner:
@@ -48,27 +53,38 @@ class ChangePlanner:
         groups: list[ReviewGroup] = []
 
         def emit(items: list[ChangedFile], reason: str) -> None:
-            groups.append(ReviewGroup.from_paths(
-                change, (item.path for item in items), reason,
+            # Every emitted path comes from the remaining files in this change.
+            groups.append(ReviewGroup._from_validated_paths(
+                change.head_sha, (item.path for item in items), reason,
                 token_budget=self.max_tokens,
                 estimated_tokens=sum(self._estimate(item) for item in items),
             ))
 
         # Keep a changed source and its directly named test together when possible.
         if self.max_files >= 2:
+            tests_by_stem: dict[str, deque[ChangedFile]] = defaultdict(deque)
+            for item in files:
+                if item.path.startswith("tests/"):
+                    tests_by_stem[_stem(item.path)].append(item)
+
             for source in files:
                 if source.path not in remaining or source.path.startswith("tests/"):
                     continue
-                stem = source.path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
-                matches = [item for item in files if item.path in remaining
-                           and item.path.startswith("tests/")
-                           and item.path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
-                           in {"test_" + stem, stem + "_test"}]
-                if matches and self._estimate(source) + self._estimate(matches[0]) <= self.max_tokens:
-                    pair = [source, matches[0]]
-                    emit(pair, "source-and-test")
-                    for item in pair:
-                        del remaining[item.path]
+                stem = _stem(source.path)
+                candidates = []
+                for test_stem in ("test_" + stem, stem + "_test"):
+                    queue = tests_by_stem.get(test_stem)
+                    while queue and queue[0].path not in remaining:
+                        queue.popleft()
+                    if queue:
+                        candidates.append(queue[0])
+                test = min(candidates, key=lambda item: item.path, default=None)
+                if (
+                    test is not None
+                    and self._estimate(source) + self._estimate(test) <= self.max_tokens
+                ):
+                    emit([source, test], "source-and-test")
+                    del remaining[source.path], remaining[test.path]
 
         bucket: list[ChangedFile] = []
         bucket_tokens = 0
@@ -76,8 +92,11 @@ class ChangePlanner:
         for item in remaining.values():
             cost = self._estimate(item)
             directory = item.path.rsplit("/", 1)[0] if "/" in item.path else ""
-            if bucket and (directory != bucket_dir or len(bucket) == self.max_files
-                           or bucket_tokens + cost > self.max_tokens):
+            if bucket and (
+                directory != bucket_dir
+                or len(bucket) == self.max_files
+                or bucket_tokens + cost > self.max_tokens
+            ):
                 emit(bucket, "module")
                 bucket, bucket_tokens = [], 0
             if cost > self.max_tokens:
