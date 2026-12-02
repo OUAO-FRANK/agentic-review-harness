@@ -70,6 +70,23 @@ class PublicationTests(unittest.TestCase):
         client.fetch_diff.return_value = "reviewed diff"
         self.assertIsNone(prepare_review(client, "org/repo", 7, REPORT, "reviewed diff"))
 
+    def test_incremental_review_only_anchors_lines_visible_in_the_pr_diff(self):
+        client = Mock()
+        client.get_pull_request.return_value = {"base": {"sha": "a" * 40}, "head": {"sha": "b" * 40}}
+        client.list_review_comments.return_value = []
+        diff = "--- a/src/app.py\n+++ b/src/app.py\n@@ -8 +8 @@\n-old\n+dispatch(request)\n"
+        client.fetch_diff.return_value = "--- a/src/app.py\n+++ b/src/app.py\n@@ -8 +8 @@\n-old\n+different_line\n"
+        report = dict(REPORT, collaboration={"review_scope": {
+            "mode": "incremental", "base_sha": "a" * 40, "head_sha": "b" * 40,
+            "anchor_sha": "c" * 40,
+        }})
+        payload = prepare_review(client, "org/repo", 7, report, diff)
+        self.assertEqual([], payload["comments"])
+        self.assertIn("Missing authorization", payload["body"])
+        client.fetch_diff.return_value = diff
+        payload = prepare_review(client, "org/repo", 7, report, diff)
+        self.assertEqual([8], [item["line"] for item in payload["comments"]])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -29,7 +29,7 @@ class ServiceTests(unittest.TestCase):
         self.addCleanup(service.queue.close)
         diff = "--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-old\n+eval(data)\n"
         url = "https://api.github.com/repos/org/repo/pulls/1"
-        task_id = service._create_deferred_task(
+        task_id, _ = service._create_deferred_task(
             "org/repo", 1, "github-webhook", "default", {"diff_url": url}
         )
         client = Mock()

@@ -108,6 +108,16 @@ class GitHubClient:
     def get_pull_request(self, repository: str, number: int) -> dict:
         return self._json("GET", "https://api.github.com/repos/%s/pulls/%d" % (repository, number))
 
+    def compare_commits(self, repository: str, base: str, head: str) -> dict:
+        return self._json("GET", self._comparison_url(repository, base, head) + "?per_page=1")
+
+    def fetch_compare_diff(self, repository: str, base: str, head: str) -> str:
+        return self.fetch_diff(self._comparison_url(repository, base, head))
+
+    @staticmethod
+    def _comparison_url(repository: str, base: str, head: str) -> str:
+        return "https://api.github.com/repos/%s/compare/%s...%s" % (repository, base, head)
+
     def create_review(self, repository: str, number: int, payload: dict) -> dict:
         # The outbox reconciles ambiguous writes before releasing the PR.
         return self._request(

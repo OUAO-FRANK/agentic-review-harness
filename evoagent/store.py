@@ -8,6 +8,7 @@ from typing import Any, Dict, Iterator, Optional
 
 from .models import ReviewReport, TaskState, TraceEvent
 from .outbox_store import PublicationOutbox
+from .review_revision_store import ReviewRevisionStore
 
 
 def utc_now() -> str:
@@ -19,6 +20,7 @@ class TaskStore:
         self.path = path
         self._lock = threading.Lock()
         self.publications = PublicationOutbox(self._connection)
+        self.review_revisions = ReviewRevisionStore(self._connection)
         self._init()
 
     def _connect(self) -> sqlite3.Connection:
@@ -153,6 +155,7 @@ class TaskStore:
             )
             self._ensure_column(conn, "tasks", "tenant_id", "TEXT NOT NULL DEFAULT 'default'")
             self.publications.initialize(conn)
+            self.review_revisions.initialize(conn)
             self._ensure_column(conn, "tasks", "cancel_requested", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column(conn, "installations", "tenant_id", "TEXT NOT NULL DEFAULT 'default'")
             conn.execute(
@@ -332,17 +335,23 @@ class TaskStore:
 
     def create(
         self, task_id: str, repository: str, pull_request: Optional[int],
-        payload: Dict[str, Any], tenant_id: str = "default",
-    ) -> None:
+        payload: Dict[str, Any], tenant_id: str = "default", *, revision=None,
+    ) -> bool:
         now = utc_now()
+        conflict = " ON CONFLICT(id) DO NOTHING" if revision else ""
         with self._lock, self._connection() as conn:
-            conn.execute(
+            cursor = conn.execute(
                 "INSERT INTO tasks(id,state,repository,pull_request,input_json,report_json,error,"
                 "created_at,updated_at,tenant_id,cancel_requested) "
-                "VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, 0)",
+                "VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, 0)" + conflict,
                 (task_id, TaskState.PENDING.value, repository, pull_request,
                  json.dumps(payload), now, now, tenant_id),
             )
+            if not cursor.rowcount:
+                return False
+            if revision:
+                self.review_revisions.register(conn, task_id, tenant_id, repository, pull_request, revision)
+            return True
 
     def transition(self, task_id: str, event: TraceEvent) -> None:
         with self._lock, self._connection() as conn:
@@ -899,26 +908,37 @@ class TaskStore:
                  json.dumps(state, ensure_ascii=False), utc_now()),
             )
 
-    def save_task_payload(self, task_id: str, diff: str) -> None:
+    def save_task_payload(self, task_id: str, diff: str, *, input_updates=None) -> None:
         with self._lock, self._connection() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO task_payloads(task_id,diff,created_at) VALUES (?,?,?)",
+            conflict = (
+                "DO NOTHING" if input_updates is not None
+                else "DO UPDATE SET diff=excluded.diff,created_at=excluded.created_at"
+            )
+            cursor = conn.execute(
+                "INSERT INTO task_payloads(task_id,diff,created_at) VALUES (?,?,?) "
+                "ON CONFLICT(task_id) " + conflict,
                 (task_id, diff, utc_now()),
             )
+            if cursor.rowcount and input_updates is not None:
+                self._update_task_input(conn, task_id, input_updates)
 
     def update_task_input(self, task_id: str, updates: Dict[str, Any]) -> None:
         with self._lock, self._connection() as conn:
-            row = conn.execute(
-                "SELECT input_json FROM tasks WHERE id=?", (task_id,)
-            ).fetchone()
-            if not row:
-                raise ValueError("task not found")
-            value = json.loads(row["input_json"])
-            value.update(updates)
-            conn.execute(
-                "UPDATE tasks SET input_json=?,updated_at=? WHERE id=?",
-                (json.dumps(value, ensure_ascii=False), utc_now(), task_id),
-            )
+            self._update_task_input(conn, task_id, updates)
+
+    @staticmethod
+    def _update_task_input(conn, task_id, updates):
+        row = conn.execute(
+            "SELECT input_json FROM tasks WHERE id=?", (task_id,)
+        ).fetchone()
+        if not row:
+            raise ValueError("task not found")
+        value = json.loads(row["input_json"])
+        value.update(updates)
+        conn.execute(
+            "UPDATE tasks SET input_json=?,updated_at=? WHERE id=?",
+            (json.dumps(value, ensure_ascii=False), utc_now(), task_id),
+        )
 
     def get_task_payload(self, task_id: str) -> Optional[str]:
         with self._connection() as conn:

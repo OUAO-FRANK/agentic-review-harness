@@ -58,6 +58,7 @@ class ReviewHarness:
         task = self.store.get(task_id)
         if task and task.get("state") == TaskState.SUCCESS.value and task.get("report"):
             return self._report_from_dict(task["report"])
+        scope = ((task or {}).get("input") or {}).get("review_scope")
         state: RuntimeState = {
             "task_id": task_id, "repository": repository,
             "pull_request": pull_request, "diff": diff, "tenant_id": tenant_id,
@@ -73,18 +74,25 @@ class ReviewHarness:
         if checkpoints.get("reviewing", {}).get("status") == "completed":
             self._ctx.state = TaskState.REVIEWING
         try:
-            result = self.runtime.execute(
-                state,
-                [
-                    RuntimeNode("planning", self._planning),
-                    RuntimeNode("executing", self._executing),
-                    RuntimeNode("reviewing", self._reviewing),
-                ],
-                task_id=task_id, checkpoint_store=self.store,
-                cancel_check=lambda: self.store.is_cancelled(task_id),
-                span_factory=self._span,
-            )
-            report = self._report_from_dict(result["report"])
+            if scope and not parse_unified_diff(diff).added_lines:
+                if self.store.is_cancelled(task_id):
+                    raise TaskCancelled("Review cancelled")
+                report = ReviewReport(repository, pull_request, "No added lines in the review range.", "low")
+            else:
+                result = self.runtime.execute(
+                    state,
+                    [
+                        RuntimeNode("planning", self._planning),
+                        RuntimeNode("executing", self._executing),
+                        RuntimeNode("reviewing", self._reviewing),
+                    ],
+                    task_id=task_id, checkpoint_store=self.store,
+                    cancel_check=lambda: self.store.is_cancelled(task_id),
+                    span_factory=self._span,
+                )
+                report = self._report_from_dict(result["report"])
+            if scope:
+                report.collaboration["review_scope"] = scope
             self._ctx.step += 1
             self.store.succeed(
                 task_id, report,

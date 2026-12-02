@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 
 from .models import ReviewReport, TaskState, TraceEvent
 from .outbox_store import PublicationOutbox
+from .review_revision_store import ReviewRevisionStore
 from .store import utc_now
 
 
@@ -24,6 +25,7 @@ class PostgresTaskStore:
         self.dict_row = dict_row
         self.url = url
         self.publications = PublicationOutbox(self._connect, "%s")
+        self.review_revisions = ReviewRevisionStore(self._connect, "%s")
         self._init()
 
     def _connect(self):
@@ -135,20 +137,27 @@ class PostgresTaskStore:
                 for statement in statements:
                     cur.execute(statement)
             self.publications.initialize(conn)
+            self.review_revisions.initialize(conn)
 
     def create(
         self, task_id: str, repository: str, pull_request: Optional[int],
-        payload: Dict[str, Any], tenant_id: str = "default",
-    ) -> None:
+        payload: Dict[str, Any], tenant_id: str = "default", *, revision=None,
+    ) -> bool:
         now = utc_now()
+        conflict = " ON CONFLICT(id) DO NOTHING" if revision else ""
         with self._connect() as conn:
-            conn.execute(
+            cursor = conn.execute(
                 "INSERT INTO tasks(id,state,repository,pull_request,input_json,report_json,error,"
                 "created_at,updated_at,tenant_id,cancel_requested) "
-                "VALUES (%s,%s,%s,%s,%s::jsonb,NULL,NULL,%s,%s,%s,FALSE)",
+                "VALUES (%s,%s,%s,%s,%s::jsonb,NULL,NULL,%s,%s,%s,FALSE)" + conflict,
                 (task_id, TaskState.PENDING.value, repository, pull_request,
                  json.dumps(payload), now, now, tenant_id),
             )
+            if not cursor.rowcount:
+                return False
+            if revision:
+                self.review_revisions.register(conn, task_id, tenant_id, repository, pull_request, revision)
+            return True
 
     def transition(self, task_id: str, event: TraceEvent) -> None:
         with self._connect() as conn:
@@ -628,27 +637,37 @@ class PostgresTaskStore:
             value["created_at"] = value["created_at"].isoformat()
         return values
 
-    def save_task_payload(self, task_id: str, diff: str) -> None:
+    def save_task_payload(self, task_id: str, diff: str, *, input_updates=None) -> None:
         with self._connect() as conn:
-            conn.execute(
+            conflict = (
+                "DO NOTHING" if input_updates is not None
+                else "DO UPDATE SET diff=EXCLUDED.diff,created_at=EXCLUDED.created_at"
+            )
+            cursor = conn.execute(
                 "INSERT INTO task_payloads(task_id,diff,created_at) VALUES (%s,%s,%s) "
-                "ON CONFLICT(task_id) DO UPDATE SET diff=EXCLUDED.diff,created_at=EXCLUDED.created_at",
+                "ON CONFLICT(task_id) " + conflict,
                 (task_id, diff, utc_now()),
             )
+            if cursor.rowcount and input_updates is not None:
+                self._update_task_input(conn, task_id, input_updates)
 
     def update_task_input(self, task_id: str, updates: Dict[str, Any]) -> None:
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT input_json FROM tasks WHERE id=%s", (task_id,)
-            ).fetchone()
-            if not row:
-                raise ValueError("task not found")
-            value = dict(row["input_json"])
-            value.update(updates)
-            conn.execute(
-                "UPDATE tasks SET input_json=%s::jsonb,updated_at=%s WHERE id=%s",
-                (json.dumps(value, ensure_ascii=False), utc_now(), task_id),
-            )
+            self._update_task_input(conn, task_id, updates)
+
+    @staticmethod
+    def _update_task_input(conn, task_id, updates):
+        row = conn.execute(
+            "SELECT input_json FROM tasks WHERE id=%s", (task_id,)
+        ).fetchone()
+        if not row:
+            raise ValueError("task not found")
+        value = dict(row["input_json"])
+        value.update(updates)
+        conn.execute(
+            "UPDATE tasks SET input_json=%s::jsonb,updated_at=%s WHERE id=%s",
+            (json.dumps(value, ensure_ascii=False), utc_now(), task_id),
+        )
 
     def get_task_payload(self, task_id: str) -> Optional[str]:
         with self._connect() as conn:
