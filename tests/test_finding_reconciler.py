@@ -14,6 +14,16 @@ def finding(title, line=4, rule_id="SQL-INJECTION"):
 
 
 class FindingReconcilerTests(unittest.TestCase):
+    def test_persisted_lifecycle_is_isolated_by_tenant(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = TaskStore(os.path.join(folder, "review.db"))
+            reconciler = FindingReconciler(store)
+            reconciler.reconcile("org/repo", 7, "head-1", [finding("Tenant A finding")], tenant_id="a")
+            empty = reconciler.reconcile("org/repo", 7, "head-2", [], tenant_id="b")
+            self.assertEqual([], empty)
+            states = store.load_finding_states("org/repo", 7, tenant_id="a")
+            self.assertEqual(["ACTIVE"], [item["status"] for item in states.values()])
+
     def test_wording_change_keeps_identity_and_active_state(self):
         reconciler = FindingReconciler()
         first = reconciler.reconcile("repo", 7, "head-1", [finding("Unsafe query")])

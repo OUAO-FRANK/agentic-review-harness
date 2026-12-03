@@ -235,6 +235,8 @@ PAT 按需授予最小权限：读取 Diff 使用 `Contents: Read` 和 `Pull req
 
 同一租户下，同一个 PR 的 base 和 head 都相同时，重复 Webhook 返回已有任务 ID。head 推进后，服务只审查上次成功 head 到当前 head 的差异。首次审查、base 变化、force-push 导致历史分叉，以及无法验证增量完整性时，服务会使用当前 PR 的全量 diff。报告的 `collaboration.review_scope` 记录审查范围和原因。
 
+同步 PR 审查会按租户、仓库和 PR 保存发现的生命周期，并把状态写入报告的 `collaboration.finding_lifecycle`。升级后的首次同步审查会以本次发现建立该租户的基线。旧版状态缺少租户归属，原记录保留供核查。
+
 报告和待发布记录在同一个数据库事务中提交。同一 PR 的发布任务串行执行，不同 PR 可以同时发布。可通过 `GET /v1/tasks/{id}` 查看 `publication.status`。发送超时后，`SENDING` 表示服务正在核对 GitHub 回执，期间该 PR 的后续发布会等待。若 GitHub 一直查不到回执，这条记录会保留在 `SENDING`，需要核查远端结果。
 </details>
 

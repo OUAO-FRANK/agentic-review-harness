@@ -8,6 +8,7 @@ import hashlib
 import json
 from typing import Any, Dict, Optional
 
+from .finding_state_store import FindingStateStore
 from .models import ReviewReport, TaskState, TraceEvent
 from .outbox_store import PublicationOutbox
 from .review_revision_store import ReviewRevisionStore
@@ -24,6 +25,7 @@ class PostgresTaskStore:
         self.psycopg = psycopg
         self.dict_row = dict_row
         self.url = url
+        self.finding_states = FindingStateStore(self._connect, "%s")
         self.publications = PublicationOutbox(self._connect, "%s")
         self.review_revisions = ReviewRevisionStore(self._connect, "%s")
         self._init()
@@ -81,11 +83,6 @@ class PostgresTaskStore:
                 task_id TEXT NOT NULL REFERENCES tasks(id), node TEXT NOT NULL, status TEXT NOT NULL,
                 attempt INTEGER NOT NULL DEFAULT 1, state_json JSONB NOT NULL, error TEXT,
                 updated_at TIMESTAMPTZ NOT NULL, PRIMARY KEY(task_id,node))""",
-            """CREATE TABLE IF NOT EXISTS finding_states (
-                repository TEXT NOT NULL, pull_request INTEGER NOT NULL,
-                finding_id TEXT NOT NULL, state_json JSONB NOT NULL,
-                updated_at TIMESTAMPTZ NOT NULL,
-                PRIMARY KEY(repository,pull_request,finding_id))""",
             """CREATE TABLE IF NOT EXISTS task_payloads (
                 task_id TEXT PRIMARY KEY REFERENCES tasks(id), diff TEXT NOT NULL,
                 created_at TIMESTAMPTZ NOT NULL)""",
@@ -136,6 +133,7 @@ class PostgresTaskStore:
             with conn.cursor() as cur:
                 for statement in statements:
                     cur.execute(statement)
+            self.finding_states.initialize(conn)
             self.publications.initialize(conn)
             self.review_revisions.initialize(conn)
 
@@ -167,8 +165,10 @@ class PostgresTaskStore:
                 (task_id, event.step, event.state.value, event.message, event.created_at),
             )
 
-    def succeed(self, task_id: str, report: ReviewReport, event: TraceEvent, *, publication=None) -> None:
+    def succeed(self, task_id: str, report: ReviewReport, event: TraceEvent, *, publication=None, finding_head=None) -> None:
         with self._connect() as conn:
+            if finding_head is not None and report.pull_request is not None:
+                self.finding_states.record_report(conn, task_id, report, finding_head)
             conn.execute(
                 "UPDATE tasks SET state=%s,report_json=%s::jsonb,updated_at=%s WHERE id=%s",
                 (TaskState.SUCCESS.value, json.dumps(report.to_dict(), ensure_ascii=False), event.created_at, task_id),
@@ -702,24 +702,13 @@ class PostgresTaskStore:
             result[item.pop("node")] = item
         return result
 
-    def load_finding_states(self, repository: str, pull_request: int) -> Dict[str, Dict[str, Any]]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT finding_id,state_json FROM finding_states "
-                "WHERE repository=%s AND pull_request=%s", (repository, pull_request),
-            ).fetchall()
-        return {row["finding_id"]: row["state_json"] for row in rows}
+    def load_finding_states(self, repository: str, pull_request: int, *, tenant_id: str = "default"):
+        return self.finding_states.load(tenant_id, repository, pull_request)
 
-    def save_finding_state(self, repository: str, pull_request: int, state: Dict[str, Any]) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO finding_states(repository,pull_request,finding_id,state_json,updated_at) "
-                "VALUES (%s,%s,%s,%s::jsonb,%s) "
-                "ON CONFLICT(repository,pull_request,finding_id) DO UPDATE "
-                "SET state_json=EXCLUDED.state_json,updated_at=EXCLUDED.updated_at",
-                (repository, pull_request, state["finding_id"],
-                 json.dumps(state), utc_now()),
-            )
+    def save_finding_state(
+        self, repository: str, pull_request: int, state: Dict[str, Any], *, tenant_id: str = "default",
+    ) -> None:
+        self.finding_states.save(tenant_id, repository, pull_request, state)
 
     def request_cancel(self, task_id: str, tenant_id: Optional[str] = None) -> bool:
         query = "UPDATE tasks SET cancel_requested=TRUE,updated_at=%s WHERE id=%s"
