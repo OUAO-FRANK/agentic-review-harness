@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, Optional
 
+from .finding_state_store import FindingStateStore
 from .models import ReviewReport, TaskState, TraceEvent
 from .outbox_store import PublicationOutbox
 from .review_revision_store import ReviewRevisionStore
@@ -19,6 +20,7 @@ class TaskStore:
     def __init__(self, path: str):
         self.path = path
         self._lock = threading.Lock()
+        self.finding_states = FindingStateStore(self._connection)
         self.publications = PublicationOutbox(self._connection)
         self.review_revisions = ReviewRevisionStore(self._connection)
         self._init()
@@ -154,6 +156,7 @@ class TaskStore:
                 conn, "skill_evolution_runs", "tenant_id", "TEXT NOT NULL DEFAULT 'default'"
             )
             self._ensure_column(conn, "tasks", "tenant_id", "TEXT NOT NULL DEFAULT 'default'")
+            self.finding_states.initialize(conn)
             self.publications.initialize(conn)
             self.review_revisions.initialize(conn)
             self._ensure_column(conn, "tasks", "cancel_requested", "INTEGER NOT NULL DEFAULT 0")
@@ -169,14 +172,6 @@ class TaskStore:
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY(task_id, node),
                     FOREIGN KEY(task_id) REFERENCES tasks(id)
-                )"""
-            )
-            conn.execute(
-                """CREATE TABLE IF NOT EXISTS finding_states (
-                    repository TEXT NOT NULL, pull_request INTEGER NOT NULL,
-                    finding_id TEXT NOT NULL, state_json TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    PRIMARY KEY(repository, pull_request, finding_id)
                 )"""
             )
             conn.execute(
@@ -364,8 +359,10 @@ class TaskStore:
                 (task_id, event.step, event.state.value, event.message, event.created_at),
             )
 
-    def succeed(self, task_id: str, report: ReviewReport, event: TraceEvent, *, publication=None) -> None:
+    def succeed(self, task_id: str, report: ReviewReport, event: TraceEvent, *, publication=None, finding_head=None) -> None:
         with self._lock, self._connection() as conn:
+            if finding_head is not None and report.pull_request is not None:
+                self.finding_states.record_report(conn, task_id, report, finding_head)
             conn.execute(
                 "UPDATE tasks SET state = ?, report_json = ?, updated_at = ? WHERE id = ?",
                 (TaskState.SUCCESS.value, json.dumps(report.to_dict(), ensure_ascii=False), event.created_at, task_id),
@@ -889,24 +886,13 @@ class TaskStore:
             result[item.pop("node")] = item
         return result
 
-    def load_finding_states(self, repository: str, pull_request: int) -> Dict[str, Dict[str, Any]]:
-        with self._connection() as conn:
-            rows = conn.execute(
-                "SELECT finding_id,state_json FROM finding_states "
-                "WHERE repository=? AND pull_request=?",
-                (repository, pull_request),
-            ).fetchall()
-        return {row["finding_id"]: json.loads(row["state_json"]) for row in rows}
+    def load_finding_states(self, repository: str, pull_request: int, *, tenant_id: str = "default"):
+        return self.finding_states.load(tenant_id, repository, pull_request)
 
-    def save_finding_state(self, repository: str, pull_request: int, state: Dict[str, Any]) -> None:
-        with self._lock, self._connection() as conn:
-            conn.execute(
-                "INSERT INTO finding_states(repository,pull_request,finding_id,state_json,updated_at) "
-                "VALUES (?,?,?,?,?) ON CONFLICT(repository,pull_request,finding_id) "
-                "DO UPDATE SET state_json=excluded.state_json,updated_at=excluded.updated_at",
-                (repository, pull_request, state["finding_id"],
-                 json.dumps(state, ensure_ascii=False), utc_now()),
-            )
+    def save_finding_state(
+        self, repository: str, pull_request: int, state: Dict[str, Any], *, tenant_id: str = "default",
+    ) -> None:
+        self.finding_states.save(tenant_id, repository, pull_request, state)
 
     def save_task_payload(self, task_id: str, diff: str, *, input_updates=None) -> None:
         with self._lock, self._connection() as conn:

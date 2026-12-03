@@ -88,6 +88,10 @@ class ServiceTests(unittest.TestCase):
             result["report"]["collaboration"]["finding_lifecycle"][0]["status"],
         )
         self.assertEqual(
+            result["report"]["collaboration"]["finding_lifecycle"],
+            task["report"]["collaboration"]["finding_lifecycle"],
+        )
+        self.assertEqual(
             ["lead", "security", "correctness-reliability", "critic"],
             result["report"]["collaboration"]["roles"],
         )

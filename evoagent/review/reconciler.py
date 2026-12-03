@@ -9,7 +9,6 @@ class FindingReconciler:
     def __init__(self, store=None):
         self.store = store
         self._states = {}
-        self._previous = {}
 
     @staticmethod
     def identity(finding):
@@ -17,21 +16,23 @@ class FindingReconciler:
         value = "%s\0%s\0%d" % (finding.path, rule, finding.line)
         return hashlib.sha256(value.encode("utf-8")).hexdigest()[:24]
 
-    def reconcile(self, repository, pull_request, head_sha, findings):
-        scope = (repository, pull_request)
-        previous = self._previous.get(scope, set())
-        persisted = (
-            self.store.load_finding_states(repository, pull_request)
-            if self.store else {}
-        )
-        current = {}
-        for finding in findings:
-            finding_id = self.identity(finding)
-            current[finding_id] = finding
+    def reconcile(self, repository, pull_request, head_sha, findings, *, tenant_id="default"):
+        if self.store:
+            return self.store.finding_states.reconcile(
+                tenant_id, repository, pull_request, head_sha, findings,
+            )
+        scope = (tenant_id, repository.lower(), pull_request)
+        states = self._states.setdefault(scope, {})
+        results = self.transitions(repository, pull_request, head_sha, findings, states)
+        states.update((item["finding_id"], item.copy()) for item in results)
+        return results
 
+    @classmethod
+    def transitions(cls, repository, pull_request, head_sha, findings, states):
+        current = {cls.identity(finding): finding for finding in findings}
         output = []
         for finding_id, finding in current.items():
-            prior = self._states.get((scope, finding_id), persisted.get(finding_id, {}))
+            prior = states.get(finding_id, {})
             reopened = prior.get("status") == "RESOLVED"
             status = "REOPENED" if reopened else "ACTIVE"
             reopen_count = prior.get("reopen_count", 0) + int(reopened)
@@ -42,24 +43,10 @@ class FindingReconciler:
                 "path": finding.path, "line": finding.line,
                 "rule_id": finding.rule_id, "title": finding.title,
             }
-            self._states[(scope, finding_id)] = state
-            if self.store:
-                self.store.save_finding_state(repository, pull_request, state)
-            output.append(state.copy())
+            output.append(state)
 
-        prior_ids = previous or {
-            finding_id for finding_id, state in persisted.items()
-            if state.get("status") in {"ACTIVE", "REOPENED"}
-        }
-        for finding_id in prior_ids - set(current):
-            prior = self._states.get(
-                (scope, finding_id), persisted.get(finding_id, {})
-            )
-            resolved = dict(prior, head_sha=head_sha, status="RESOLVED")
-            self._states[(scope, finding_id)] = resolved
-            if self.store:
-                self.store.save_finding_state(repository, pull_request, resolved)
-            output.append(resolved.copy())
-
-        self._previous[scope] = set(current)
+        for finding_id in sorted(states.keys() - current.keys()):
+            prior = states[finding_id]
+            if prior["status"] in {"ACTIVE", "REOPENED"}:
+                output.append(dict(prior, head_sha=head_sha, status="RESOLVED"))
         return output

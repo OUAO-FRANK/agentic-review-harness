@@ -22,7 +22,6 @@ from .observability import AlertManager, Observability
 from .postgres_store import create_store
 from .publication_outbox import PublicationWorker
 from .review.incremental import StalePullRequest, normalize_sha, pull_revision, revision_task_id, select_diff
-from .review.reconciler import FindingReconciler
 from .reviewer import (
     OpenAICompatibleReviewer, ReliabilityRuleReviewer, SecurityRuleReviewer,
 )
@@ -191,10 +190,11 @@ class ReviewService:
 
     def _run_review(
         self, task_id: str, repository: str, pull_request: Optional[int],
-        diff: str, tenant_id: str, *, publication=None,
+        diff: str, tenant_id: str, *, publication=None, finding_head=None,
     ):
         return self.harness.run(
-            task_id, repository, pull_request, diff, tenant_id, publication=publication,
+            task_id, repository, pull_request, diff, tenant_id,
+            publication=publication, finding_head=finding_head,
         )
 
     def reload_skills(self) -> list:
@@ -318,18 +318,14 @@ class ReviewService:
                 "review", task_id, task_id=task_id, tenant_id=tenant_id,
                 repository=repository,
             ), metrics.timer("review_duration"):
-                report = self._run_review(
-                    task_id, repository, pull_request, diff, tenant_id
-                )
+                finding_head = None
                 if pull_request is not None:
-                    task = self.store.get(task_id, tenant_id) or {}
-                    review_input = task.get("input") or {}
-                    head_sha = review_input.get("head_sha") or hashlib.sha256(
-                        diff.encode("utf-8")
-                    ).hexdigest()
-                    report.collaboration["finding_lifecycle"] = FindingReconciler(
-                        self.store
-                    ).reconcile(repository, pull_request, head_sha, report.findings)
+                    finding_head = (
+                        head_sha.lower() if head_sha else hashlib.sha256(diff.encode("utf-8")).hexdigest()
+                    )
+                report = self._run_review(
+                    task_id, repository, pull_request, diff, tenant_id, finding_head=finding_head,
+                )
             metrics.inc("reviews_total")
             lane = (self.store.get(task_id, tenant_id).get("input") or {}).get(
                 "release_lane", "stable"
