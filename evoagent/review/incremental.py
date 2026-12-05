@@ -44,7 +44,7 @@ def select_diff(client, repository, number, revision, anchor, max_bytes, *, befo
                 is_advance = _is_ancestor(client.compare_commits(repository, before, revision[1]), before)
             if is_advance:
                 delta = client.fetch_compare_diff(repository, anchor, revision[1])
-                if len(delta.encode("utf-8")) <= max_bytes and _covers_comparison(delta, comparison):
+                if len(delta.encode("utf-8")) <= max_bytes and comparison_covers_diff(delta, comparison):
                     check_revision()
                     return delta, _scope(revision, "incremental", anchor, "ancestor")
                 reason = "unusable-delta"
@@ -70,7 +70,7 @@ def _is_ancestor(comparison, sha):
     )
 
 
-def _covers_comparison(diff, comparison):
+def comparison_covers_diff(diff, comparison):
     files = comparison.get("files")
     # The compare endpoint caps the file list at 300.
     if not isinstance(files, list) or len(files) >= 300:
