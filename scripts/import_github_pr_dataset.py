@@ -1,45 +1,60 @@
 """Import labelled public GitHub PR diffs into the Evaluation Harness JSONL format.
 
-The manifest must contain repository, pull_request, split, expected_findings and
-repair_validation. Public PR content alone is not ground truth, so unlabelled
+The manifest must contain repository, pull_request, split, pinned base and head
+SHAs, a label_reference and expected_findings. Public PR content alone is not ground truth, so unlabelled
 records are intentionally rejected.
 """
 import argparse
 import json
 import os
 import sys
-import urllib.error
-import urllib.request
-
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from evoagent.diff_parser import parse_unified_diff  # noqa: E402
-from diffledger.evaluation.scoring import validate_case  # noqa: E402
-from diffledger.evaluation.benchmark import validate_real_dataset  # noqa: E402
+from diffledger.evaluation.benchmark import validate_real_dataset
+from diffledger.evaluation.manifest import validate_pinned_cases
+from diffledger.evaluation.scoring import validate_case
+from evoagent.diff_parser import parse_unified_diff
+from evoagent.github import GitHubClient
+from evoagent.review.incremental import comparison_covers_diff
 
 
-def fetch_diff(repository, pull_request, token=""):
-    url = "https://api.github.com/repos/%s/pulls/%d" % (repository, pull_request)
-    headers = {
-        "Accept": "application/vnd.github.v3.diff",
-        "User-Agent": "diffledger-evaluation-importer",
-        "X-GitHub-Api-Version": "2022-11-28",
+def build_record(item, client):
+    repository = item["repository"]
+    number = item["pull_request"]
+    base, head = item.get("base_sha"), item.get("head_sha")
+    record = {
+        "schema_version": 1,
+        "id": item.get("id", f"{repository}#{number}"),
+        "repository": repository,
+        "pull_request": number,
+        "split": item["split"],
+        "source": {
+            "kind": "public-github-pr",
+            "public_url": f"https://github.com/{repository}/pull/{number}",
+            "base_sha": base, "head_sha": head, "label_reference": item.get("label_reference"),
+        },
+        "after_files": item.get("after_files", {}),
+        "expected_findings": item["expected_findings"],
+        "repair_validation": item.get("repair_validation", {}),
     }
-    if token:
-        headers["Authorization"] = "Bearer " + token
-    request = urllib.request.Request(url, headers=headers)
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            return response.read().decode("utf-8", errors="replace"), url
-    except urllib.error.HTTPError as exc:
-        raise RuntimeError(
-            "GitHub returned HTTP %d for %s#%d"
-            % (exc.code, repository, pull_request)
-        ) from exc
-
+    validate_pinned_cases([record])
+    comparison = client.compare_commits(repository, base, head)
+    if (
+        comparison.get("status") != "ahead"
+        or (comparison.get("merge_base_commit") or {}).get("sha") != base
+    ):
+        raise ValueError(f"PR {record['id']} does not have the labelled base as its merge base")
+    diff = client.fetch_compare_diff(repository, base, head)
+    if not comparison_covers_diff(diff, comparison):
+        raise ValueError(f"PR {record['id']} returned an incomplete comparison diff")
+    record["diff"] = diff
+    validate_case(record)
+    if not parse_unified_diff(diff).added_lines:
+        raise ValueError(f"PR {record['id']} has no added lines")
+    return record
 
 def main():
     parser = argparse.ArgumentParser()
@@ -47,63 +62,30 @@ def main():
     parser.add_argument("output", help="Evaluation JSONL output")
     parser.add_argument("--limit", type=int, default=300)
     args = parser.parse_args()
-    token = os.environ.get("GITHUB_TOKEN", "")
+    if args.limit < 1:
+        parser.error("--limit must be positive")
+    client = GitHubClient(os.environ.get("GITHUB_TOKEN", ""), timeout=60)
     records = []
     with open(args.manifest, "r", encoding="utf-8") as handle:
         for line_number, raw in enumerate(handle, 1):
             if not raw.strip():
                 continue
             item = json.loads(raw)
-            if "expected_findings" not in item:
-                raise ValueError(
-                    "manifest line %d has no human-reviewed expected_findings"
-                    % line_number
-                )
-            if any("should_comment" not in finding for finding in item["expected_findings"]):
-                raise ValueError(
-                    "manifest line %d has a finding without human should_comment label"
-                    % line_number
-                )
-            diff, _api_url = fetch_diff(
-                str(item["repository"]), int(item["pull_request"]), token
-            )
-            parsed = parse_unified_diff(diff)
-            record = {
-                "schema_version": 1,
-                "id": item.get(
-                    "id", "%s#%s" % (item["repository"], item["pull_request"])
-                ),
-                "repository": item["repository"],
-                "pull_request": int(item["pull_request"]),
-                "split": item["split"],
-                "source": {
-                    "kind": "public-github-pr",
-                    "public_url": "https://github.com/%s/pull/%d"
-                    % (item["repository"], int(item["pull_request"])),
-                },
-                "diff": diff,
-                "after_files": item.get("after_files", {}),
-                "expected_findings": item["expected_findings"],
-                "repair_validation": item.get("repair_validation", {}),
-            }
-            validate_case(record)
-            if not parsed.added_lines:
-                raise ValueError("PR %s has no added lines" % record["id"])
-            records.append(record)
+            if not isinstance(item.get("expected_findings"), list):
+                parser.error(f"manifest line {line_number} requires human-reviewed expected_findings")
+            records.append(build_record(item, client))
             if len(records) >= args.limit:
                 break
     if len(records) < args.limit:
-        raise ValueError(
-            "manifest produced %d records; %d required" % (len(records), args.limit)
-        )
+        parser.error(f"manifest produced {len(records)} records; {args.limit} required")
+    validate_pinned_cases(records)
     readiness = validate_real_dataset(records, args.limit)
     if not readiness["ready"]:
-        raise ValueError("dataset failed production readiness gates: %s" % readiness["gates"])
+        parser.error(f"dataset failed production readiness gates: {readiness['gates']}")
     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
     with open(args.output, "w", encoding="utf-8", newline="\n") as handle:
-        for record in records:
-            handle.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
-    print("wrote %d labelled public PRs to %s" % (len(records), args.output))
+        handle.writelines(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n" for record in records)
+    print(f"wrote {len(records)} labelled public PRs to {args.output}")
 
 
 if __name__ == "__main__":
