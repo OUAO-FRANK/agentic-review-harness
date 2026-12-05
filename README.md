@@ -300,6 +300,6 @@ python -m unittest discover -s tests -v
 python -m compileall -q diffledger evoagent scripts tests
 ```
 
-在仓库根目录运行 `python -m scripts.benchmark_review_hotspots`，可测量本地文件分组和证据校验的耗时中位数。脚本同时输出结果指纹，便于比较不同版本的输出。此基准使用合成输入，测量范围限于本地 Python 处理。
+在仓库根目录运行 `python -m scripts.benchmark_review_hotspots`，可测量本地文件分组、Python 上下文构建、ASCII token 估算和证据校验的耗时中位数。脚本同时输出结果指纹，便于比较不同版本的输出。此基准使用合成输入，测量范围限于本地 Python 处理。
 
 提交前请确认 `.env`、数据库文件、缓存和本地密钥没有进入 Git；可参考 `.gitignore` 和 `.env.example`。

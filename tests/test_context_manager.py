@@ -70,6 +70,18 @@ class CapturingClient:
 
 
 class ContextManagerTests(unittest.TestCase):
+    def test_token_estimate_preserves_ascii_unicode_and_serialized_costs(self):
+        class IteratedText(str):
+            def __iter__(self):
+                return iter("中")
+
+        cases = (
+            ("", 0), ("abcd", 6), ("ab中😀", 7), ({"x": "中"}, 8), (IteratedText("abcd"), 8),
+        )
+        for value, tokens in cases:
+            with self.subTest(value=value):
+                self.assertEqual(estimate_tokens(value), tokens)
+
     def test_large_diff_uses_risk_ranked_hunk_map_reduce(self):
         manager = ContextManager(
             context_window_tokens=4096, input_token_budget=2500,

@@ -1,10 +1,11 @@
 import hashlib
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
+from unittest.mock import patch
 
 from evoagent.context_manager import estimate_tokens
-from evoagent.review import ChangeSet, ChangedFile, ContextBuilder, ReviewGroup
+from evoagent.review import ChangedFile, ChangeSet, ContextBuilder, ReviewGroup
 
 
 class ContextBuilderTest(unittest.TestCase):
@@ -163,6 +164,26 @@ class ContextBuilderTest(unittest.TestCase):
                 self.assertEqual([item.reason for item in bundle.items], ["changed-symbol", "module-import"])
                 self.assertEqual([item.tool for item in bundle.items], ["tree-sitter", "tree-sitter"])
                 self.assertTrue(all(item.path == path for item in bundle.items))
+
+    def test_many_changed_lines_do_not_rescan_every_symbol(self):
+        class CountedSpan(tuple):
+            reads = 0
+
+            def __iter__(self):
+                CountedSpan.reads += 1
+                return super().__iter__()
+
+        count = 100
+        source = "".join(f"value_{index} = {index}\n" for index in range(count))
+        spans = [CountedSpan((line, line)) for line in range(1, count + 1)]
+        self.write("module.js", source)
+        builder, group = self.context({"module.js": tuple(range(1, count + 1))})
+
+        with patch("evoagent.review.context.tree_sitter_spans", return_value=(spans, [])):
+            bundle = builder.build(group, token_budget=2_000)
+
+        self.assertEqual([item.content for item in bundle.items], source.splitlines(keepends=True))
+        self.assertLessEqual(CountedSpan.reads, 3 * count)
 
     def test_tsx_uses_its_own_grammar(self):
         source = "export function View() {\n  return <span>界面</span>;\n}\n"

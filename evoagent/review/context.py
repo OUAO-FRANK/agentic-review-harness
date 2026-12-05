@@ -2,6 +2,9 @@
 
 import ast
 import hashlib
+from bisect import bisect_left
+from collections.abc import Iterable
+from heapq import heappop, heappush
 from io import StringIO
 from pathlib import Path
 
@@ -11,17 +14,34 @@ from .tree_sitter_context import tree_sitter_spans
 from .types import ChangeSet, ContextBundle, ContextItem, ReviewGroup
 
 
-def _enclosing_span(symbols: list[tuple[int, int]], line: int) -> tuple[int, int] | None:
-    return next(((start, end) for start, end in symbols if start <= line <= end), None)
+def _enclosing_spans(
+    symbols: Iterable[tuple[int, int]], lines: Iterable[int],
+) -> dict[int, tuple[int, int]]:
+    """Find the shortest covering symbol for each line, preferring earlier starts on ties."""
+    pending = iter(sorted(symbols))
+    next_span = next(pending, None)
+    active: list[tuple[int, int, int]] = []
+    enclosing = {}
+    for line in sorted(set(lines)):
+        while next_span is not None and next_span[0] <= line:
+            start, end = next_span
+            if line <= end:
+                heappush(active, (end - start, start, end))
+            next_span = next(pending, None)
+        while active and active[0][2] < line:
+            heappop(active)
+        if active:
+            _, start, end = active[0]
+            enclosing[line] = (start, end)
+    return enclosing
 
 
 def _changed_symbol_spans(
-    symbols: list[tuple[int, int]], changed_lines: list[int],
+    enclosing: dict[int, tuple[int, int]], changed_lines: list[int],
 ) -> dict[tuple[int, int], list[int]]:
-    symbols.sort(key=lambda span: (span[1] - span[0], span[0]))
     changed_spans: dict[tuple[int, int], list[int]] = {}
     for line in changed_lines:
-        span = _enclosing_span(symbols, line)
+        span = enclosing.get(line)
         if span is not None:
             changed_spans.setdefault(span, []).append(line)
     return changed_spans
@@ -30,14 +50,16 @@ def _changed_symbol_spans(
 def _python_spans(
     source: str, path: str, lines: list[str], changed_lines: list[int],
 ) -> tuple[dict[tuple[int, int], list[int]], list[tuple[int, int, str]]]:
+    """Extract changed symbols and their imports from sorted changed lines."""
     try:
         tree = ast.parse(source, filename=path)
     except SyntaxError:
         return {}, []
 
-    nodes = list(ast.walk(tree))
     symbols = []
-    for node in nodes:
+    import_nodes = []
+    loads = []
+    for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             start = node.lineno
             if node.decorator_list:
@@ -46,23 +68,29 @@ def _python_spans(
                 while not lines[start - 1].lstrip().startswith("@"):
                     start -= 1
             symbols.append((start, node.end_lineno or node.lineno))
-    changed_spans = _changed_symbol_spans(symbols, changed_lines)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            import_nodes.append(node)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            loads.append(node)
+
     changed = set(changed_lines)
+    enclosing = _enclosing_spans(symbols, changed.union(node.lineno for node in import_nodes))
+    changed_spans = _changed_symbol_spans(enclosing, changed_lines)
+    covered = _enclosing_spans(changed_spans, {node.lineno for node in loads} - changed)
     names = {
-        node.id for node in nodes
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
-        and (node.lineno in changed or any(start <= node.lineno <= end for start, end in changed_spans))
+        node.id for node in loads if node.lineno in changed or node.lineno in covered
     }
 
     imports = []
-    for node in nodes:
-        if not isinstance(node, (ast.Import, ast.ImportFrom)):
-            continue
+    for node in import_nodes:
         referenced = any((alias.asname or alias.name.split(".")[0]) in names for alias in node.names)
-        scope = _enclosing_span(symbols, node.lineno)
-        if scope is None or (referenced and any(scope[0] <= line <= scope[1] for line in changed_lines)):
-            reason = "direct-import" if referenced else "module-import"
-            imports.append((node.lineno, node.end_lineno or node.lineno, reason))
+        scope = enclosing.get(node.lineno)
+        if scope is not None:
+            index = bisect_left(changed_lines, scope[0])
+            if not referenced or index == len(changed_lines) or changed_lines[index] > scope[1]:
+                continue
+        reason = "direct-import" if referenced else "module-import"
+        imports.append((node.lineno, node.end_lineno or node.lineno, reason))
     return changed_spans, imports
 
 
@@ -141,7 +169,8 @@ class ContextBuilder:
                 tool = "python-ast"
             else:
                 symbols, module_imports = tree_sitter_spans(source, suffix)
-                changed_spans = _changed_symbol_spans(symbols, changed_lines)
+                enclosing = _enclosing_spans(symbols, changed_lines)
+                changed_spans = _changed_symbol_spans(enclosing, changed_lines)
                 dependency_spans = [(start, end, "module-import") for start, end in module_imports]
                 tool = "tree-sitter"
             for (start, end), anchors in sorted(changed_spans.items()):
