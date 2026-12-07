@@ -175,6 +175,8 @@ Compose 默认只将 Web 服务绑定到 `127.0.0.1:8080`。
 
 升级使用同一 Redis Stream 的服务实例时，先停止旧版实例，再启动新版实例。新版可处理旧队列消息，新消息只携带任务和租户 ID，并从数据库读取审查参数。
 
+旧数据库在新版首次启动时会创建任务轨迹和 Agent 消息索引。历史数据较多时，首次启动耗时会增加。
+
 ## 模型配置
 
 配置继续兼容 `EVOAGENT_*` 环境变量前缀。默认 `local` provider 使用确定性规则审查，不需要外部模型。需要多 Agent 模式时，选择一个 OpenAI Chat Completions 兼容 provider，并把密钥放在环境变量或本地 `.env` 中：
@@ -302,6 +304,6 @@ python -m unittest discover -s tests -v
 python -m compileall -q diffledger evoagent scripts tests
 ```
 
-在仓库根目录运行 `python -m scripts.benchmark_review_hotspots`，可测量本地文件分组、Python 上下文构建、ASCII token 估算和证据校验的耗时中位数。脚本同时输出结果指纹，便于比较不同版本的输出。此基准使用合成输入，测量范围限于本地 Python 处理。
+在仓库根目录运行 `python -m scripts.benchmark_review_hotspots`，可测量文件分组、Python 上下文构建、ASCII token 估算、证据校验、SQLite 任务历史读取和评测发现匹配的耗时中位数。脚本同时输出结果指纹，便于比较不同版本的输出。数据库基准用临时库生成合成历史，耗时统计从读取开始。模型和网络延迟需要独立测量。
 
 提交前请确认 `.env`、数据库文件、缓存和本地密钥没有进入 Git；可参考 `.gitignore` 和 `.env.example`。

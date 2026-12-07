@@ -1,4 +1,4 @@
-"""Measure local review planning, context processing, and evidence checks."""
+"""Measure local review, scoring, and task history hotspots."""
 
 import hashlib
 import json
@@ -8,6 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from diffledger.evaluation.scoring import one_to_one_match
 from evoagent.context_manager import estimate_tokens
 from evoagent.diff_parser import ParsedDiff
 from evoagent.gates import FindingGate
@@ -16,6 +17,7 @@ from evoagent.review.context import ContextBuilder
 from evoagent.review.pipeline import ReviewPipeline
 from evoagent.review.planner import ChangePlanner
 from evoagent.review.types import ChangedFile, ChangeSet, ReviewGroup
+from evoagent.store import TaskStore
 
 
 def measure(run, repeats):
@@ -62,6 +64,43 @@ def token_estimate_workload(repeats):
     return measure(lambda: [estimate_tokens(text) for _ in range(20)], repeats)
 
 
+def task_history_workload(task_count, repeats):
+    with TemporaryDirectory() as directory:
+        store = TaskStore(str(Path(directory) / "history.db"))
+        ids = [f"task-{index:06}" for index in range(task_count)]
+        with store._connection() as conn:
+            conn.executemany(
+                "INSERT INTO tasks(id,state,repository,input_json,created_at,updated_at,tenant_id) "
+                "VALUES(?,'SUCCESS','demo/project','{}','2026-01-01','2026-01-01','bench')",
+                ((task_id,) for task_id in ids),
+            )
+            conn.executemany(
+                "INSERT INTO trace_events(task_id,step,state,message,created_at) "
+                "VALUES(?,?,'REVIEWING','review step','2026-01-01')",
+                ((task_id, step) for task_id in ids for step in range(8)),
+            )
+            conn.executemany(
+                "INSERT INTO agent_messages(task_id,sender,recipient,kind,correlation_id,content_json,created_at) "
+                "VALUES(?,'lead','worker','request','id','{}','2026-01-01')",
+                ((task_id,) for task_id in ids for _ in range(4)),
+            )
+        return measure(lambda: store.get(ids[-1], "bench"), repeats)
+
+
+def scoring_workload(finding_count, repeats):
+    path = "src/app.py"
+    lines = range(1, 10 * finding_count, 10)
+    predictions = [
+        Finding("TOTAL", Severity.LOW, "Incorrect total", "Expected a calculated total",
+                path, line, "total = 1", "", "")
+        for line in lines
+    ]
+    expected = [
+        {"path": path, "start_line": line, "end_line": line, "rule_id": "TOTAL"} for line in lines
+    ]
+    return measure(lambda: [asdict(match) for match in one_to_one_match(expected, predictions)], repeats)
+
+
 def gate_workload(line_count, finding_count, repeats):
     path = "src/app.py"
     parsed = ParsedDiff(
@@ -92,6 +131,10 @@ if __name__ == "__main__":
         "context_40_symbols": context_workload(40, 7),
         "context_8000_symbols": context_workload(8000, 3),
         "token_estimation_ascii_20_calls": token_estimate_workload(7),
+        "task_history_40_tasks": task_history_workload(40, 15),
+        "task_history_160000_tasks": task_history_workload(160_000, 15),
+        "scoring_16_findings": scoring_workload(16, 15),
+        "scoring_2000_findings": scoring_workload(2_000, 3),
         "gate_1000_lines_25_findings": gate_workload(1000, 25, 7),
         "gate_50000_lines_3000_findings": gate_workload(50000, 3000, 3),
     }, indent=2))

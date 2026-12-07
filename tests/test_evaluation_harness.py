@@ -18,6 +18,33 @@ from evoagent.models import Finding, Severity
 
 
 class EndToEndEvaluationTests(unittest.TestCase):
+    def test_matching_normalizes_each_predicted_path_once(self):
+        class CountedPath(str):
+            calls = 0
+
+            def replace(self, *args):
+                CountedPath.calls += 1
+                return super().replace(*args)
+
+        lines = range(1, 1000, 10)
+        expected = [
+            {"path": "src/a.py", "start_line": line, "end_line": line, "rule_id": "TOTAL"}
+            for line in lines
+        ]
+        predicted = [
+            Finding("TOTAL", Severity.LOW, "Unexpected total", "Expected calculated total",
+                    CountedPath("src\\a.py"), line, "", "", "")
+            for line in lines
+        ]
+
+        matches = one_to_one_match(expected, predicted)
+
+        self.assertEqual(len(lines), len(matches))
+        self.assertEqual([(i, i, 0) for i in range(len(lines))], [
+            (match.expected_index, match.predicted_index, match.location_distance) for match in matches
+        ])
+        self.assertEqual(len(lines), CountedPath.calls)
+
     def test_generated_cases_match_checked_in_corpora(self):
         self.assertEqual(generate_controlled_cases(), load_controlled_pr_cases())
         self.assertEqual(

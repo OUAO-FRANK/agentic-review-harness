@@ -3,7 +3,10 @@ import hashlib
 import json
 import re
 import time
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
 from dataclasses import dataclass
+from itertools import chain
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from evoagent.diff_parser import parse_unified_diff
@@ -65,23 +68,24 @@ def validate_case(case: dict, line_number: int = 0) -> None:
         raise ValueError("%s does not contain a scoreable unified diff" % prefix)
     if not isinstance(case["expected_findings"], list):
         raise ValueError("%s expected_findings must be an array" % prefix)
-    added_locations = {
-        (_normalized_path(item.path), int(item.line)) for item in parsed.added_lines
-    }
+    added_lines_by_path: dict[str, list[int]] = defaultdict(list)
+    for item in parsed.added_lines:
+        added_lines_by_path[_normalized_path(item.path)].append(int(item.line))
+    for lines in added_lines_by_path.values():
+        lines.sort()
     for expected in case["expected_findings"]:
         for field in ("path", "start_line", "end_line", "cwe", "severity"):
             if field not in expected:
                 raise ValueError("%s finding is missing %s" % (prefix, field))
         if str(expected["severity"]).lower() not in SEVERITY_RANK:
             raise ValueError("%s finding has invalid severity" % prefix)
-        if int(expected["start_line"]) > int(expected["end_line"]):
+        start, end = int(expected["start_line"]), int(expected["end_line"])
+        if start > end:
             raise ValueError("%s finding has an inverted line range" % prefix)
         expected_path = _normalized_path(str(expected["path"]))
-        if not any(
-            path == expected_path
-            and int(expected["start_line"]) <= line <= int(expected["end_line"])
-            for path, line in added_locations
-        ):
+        lines = added_lines_by_path.get(expected_path, [])
+        index = bisect_left(lines, start)
+        if index == len(lines) or lines[index] > end:
             raise ValueError("%s finding does not cover an added line" % prefix)
 
 
@@ -93,6 +97,20 @@ def _normalized_path(path: str) -> str:
 def _candidate_edges(
     expected: List[dict], predicted: List[Finding], line_tolerance: int,
 ) -> Dict[int, List[Tuple[int, int]]]:
+    if not expected:
+        return {}
+
+    by_path: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    by_identity: dict[tuple[str, str], list[tuple[int, int]]] = defaultdict(list)
+    for index, finding in enumerate(predicted):
+        path = _normalized_path(finding.path)
+        identity = canonical_identity(finding.rule_id, getattr(finding, "cwe", ""))
+        location = (finding.line, index)
+        by_path[path].append(location)
+        by_identity[path, identity].append(location)
+    for locations in chain(by_path.values(), by_identity.values()):
+        locations.sort()
+
     edges: Dict[int, List[Tuple[int, int]]] = {}
     for expected_index, truth in enumerate(expected):
         start = int(truth["start_line"])
@@ -101,18 +119,18 @@ def _candidate_edges(
         truth_identity = canonical_identity(
             truth.get("rule_id", ""), truth.get("cwe", "")
         )
+        locations = (
+            by_identity.get((truth_path, truth_identity), []) if truth_identity
+            else by_path.get(truth_path, [])
+        )
+        first = bisect_left(locations, (min(start, end) - line_tolerance,))
+        last = bisect_right(locations, (max(start, end) + line_tolerance, len(predicted)))
         options = []
-        for predicted_index, finding in enumerate(predicted):
-            if _normalized_path(finding.path) != truth_path:
-                continue
-            if truth_identity and canonical_identity(
-                finding.rule_id, getattr(finding, "cwe", "")
-            ) != truth_identity:
-                continue
-            if start <= finding.line <= end:
+        for line, predicted_index in locations[first:last]:
+            if start <= line <= end:
                 distance = 0
             else:
-                distance = min(abs(finding.line - start), abs(finding.line - end))
+                distance = min(abs(line - start), abs(line - end))
             if distance <= line_tolerance:
                 options.append((predicted_index, distance))
         edges[expected_index] = sorted(options, key=lambda item: (item[1], item[0]))

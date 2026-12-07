@@ -10,6 +10,7 @@ from .finding_state_store import FindingStateStore
 from .models import ReviewReport, TaskState, TraceEvent
 from .outbox_store import PublicationOutbox
 from .review_revision_store import ReviewRevisionStore
+from .task_history import initialize_task_history_indexes, read_task_history
 from .task_payload import write_task_payload
 
 
@@ -318,6 +319,7 @@ class TaskStore:
                 )"""
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_tenant_created ON tasks(tenant_id, created_at)")
+            initialize_task_history_indexes(conn)
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_agent_memories_lookup "
                 "ON agent_memories(tenant_id, repository, scope, created_at)"
@@ -402,13 +404,7 @@ class TaskStore:
                 ).fetchone()
             if row is None:
                 return None
-            events = conn.execute(
-                "SELECT step, state, message, created_at FROM trace_events WHERE task_id = ? ORDER BY id", (task_id,)
-            ).fetchall()
-            messages = conn.execute(
-                "SELECT sender,recipient,kind,correlation_id,content_json,created_at "
-                "FROM agent_messages WHERE task_id=? ORDER BY id", (task_id,)
-            ).fetchall()
+            events, messages = read_task_history(conn, task_id, "?")
         value = dict(row)
         value["input"] = json.loads(value.pop("input_json"))
         report_json = value.pop("report_json")

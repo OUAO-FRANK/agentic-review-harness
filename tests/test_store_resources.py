@@ -9,6 +9,27 @@ from evoagent.store import TaskStore, utc_now
 
 
 class TaskStoreResourceTests(unittest.TestCase):
+    def test_task_history_uses_indexes_for_existing_databases(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "review.db")
+            store = TaskStore(path)
+            store.create("task", "org/repo", 7, {}, "team")
+            store.transition("task", TraceEvent(1, TaskState.PLANNING, "Start", utc_now()))
+            store.record_agent_message("task", {"sender": "lead", "recipient": "worker", "kind": "request"})
+            original = store.get("task", "team")
+
+            with store._connection() as conn:
+                conn.execute("DROP INDEX IF EXISTS idx_trace_events_task_id")
+                conn.execute("DROP INDEX IF EXISTS idx_agent_messages_task_id")
+
+            upgraded = TaskStore(path)
+            with upgraded._connection() as conn:
+                for table in ("trace_events", "agent_messages"):
+                    query = f"EXPLAIN QUERY PLAN SELECT created_at FROM {table} WHERE task_id=? ORDER BY id"
+                    [plan] = conn.execute(query, ("task",)).fetchall()
+                    self.assertIn(f"USING INDEX idx_{table}_task_id", plan["detail"])
+            self.assertEqual(original, upgraded.get("task", "team"))
+
     def test_legacy_unscoped_finding_rows_are_not_adopted(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "old.db")
