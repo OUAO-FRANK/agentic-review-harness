@@ -662,38 +662,6 @@ class FairAblationSuite:
             totals.update(case.get("model_roles") or {})
         return dict(sorted(totals.items()))
 
-    def _paired_delta(
-        self, left: dict, right: dict, metric: str, seed_offset: int,
-    ) -> dict:
-        left_cases = left["case_results"]
-        right_cases = right["case_results"]
-        if [item["id"] for item in left_cases] != [item["id"] for item in right_cases]:
-            raise ValueError("paired comparison requires identical ordered case ids")
-        count = len(left_cases)
-        if not count:
-            return {"delta": 0.0, "ci95": [0.0, 0.0], "iterations": 0}
-        rng = random.Random(self.bootstrap_seed + seed_offset)
-        deltas = []
-        for _ in range(self.bootstrap_iterations):
-            left_totals = ProductionEvaluationHarness._empty_totals()
-            right_totals = ProductionEvaluationHarness._empty_totals()
-            for _sample in range(count):
-                index = rng.randrange(count)
-                ProductionEvaluationHarness._accumulate(left_totals, left_cases[index])
-                ProductionEvaluationHarness._accumulate(right_totals, right_cases[index])
-            left_value = ProductionEvaluationHarness._metrics(left_totals)[metric]
-            right_value = ProductionEvaluationHarness._metrics(right_totals)[metric]
-            deltas.append(float(right_value) - float(left_value))
-        deltas.sort()
-        lower = deltas[int((len(deltas) - 1) * 0.025)]
-        upper = deltas[int((len(deltas) - 1) * 0.975)]
-        point = float(right["metrics"][metric]) - float(left["metrics"][metric])
-        return {
-            "delta": round(point, 4),
-            "ci95": [round(lower, 4), round(upper, 4)],
-            "iterations": self.bootstrap_iterations,
-        }
-
     def _comparison(self, left: dict, right: dict, seed_offset: int) -> dict:
         return paired_bootstrap_comparison(
             left, right, self.bootstrap_iterations,
