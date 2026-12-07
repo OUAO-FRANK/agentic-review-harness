@@ -173,6 +173,8 @@ docker compose up --build
 
 Compose 默认只将 Web 服务绑定到 `127.0.0.1:8080`。
 
+升级使用同一 Redis Stream 的服务实例时，先停止旧版实例，再启动新版实例。新版可处理旧队列消息，新消息只携带任务和租户 ID，并从数据库读取审查参数。
+
 ## 模型配置
 
 配置继续兼容 `EVOAGENT_*` 环境变量前缀。默认 `local` provider 使用确定性规则审查，不需要外部模型。需要多 Agent 模式时，选择一个 OpenAI Chat Completions 兼容 provider，并把密钥放在环境变量或本地 `.env` 中：

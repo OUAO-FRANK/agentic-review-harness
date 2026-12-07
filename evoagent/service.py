@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import re
 import uuid
 from typing import Any, Dict, Optional
@@ -17,7 +18,7 @@ from .metrics import metrics
 from .llm import JsonChatClient
 from .modes import RunMode
 from .memory import MemoryManager
-from .models import TaskState, TraceEvent
+from .models import ReviewReport, TaskState, TraceEvent
 from .observability import AlertManager, Observability
 from .postgres_store import create_store
 from .publication_outbox import PublicationWorker
@@ -31,6 +32,14 @@ from .store import utc_now
 from .task_queue import PermanentTaskError, TaskQueue
 from .rollout import ReleaseManager
 from .verifier import RepairVerifier
+
+
+log = logging.getLogger(__name__)
+
+
+def _diff_metadata(diff: str) -> dict:
+    encoded = diff.encode("utf-8")
+    return {"diff_bytes": len(encoded), "diff_sha256": hashlib.sha256(encoded).hexdigest()}
 
 
 class ReviewService:
@@ -188,15 +197,6 @@ class ReviewService:
             self._active_agent_skills,
         )
 
-    def _run_review(
-        self, task_id: str, repository: str, pull_request: Optional[int],
-        diff: str, tenant_id: str, *, publication=None, finding_head=None,
-    ):
-        return self.harness.run(
-            task_id, repository, pull_request, diff, tenant_id,
-            publication=publication, finding_head=finding_head,
-        )
-
     def reload_skills(self) -> list:
         if self.llm_config:
             active = self.store.get_active_skill_version("llm-review")
@@ -248,33 +248,35 @@ class ReviewService:
             raise RuntimeError("agentic review requires a configured model")
 
     def _create_task(
-        self, repository: str, diff: str, pull_request: Optional[int], source: str,
-        tenant_id: str = "default", repository_root: str = "",
-        enabled_agents: Optional[list] = None,
-        enabled_skills: Optional[list] = None,
-        base_sha: Optional[str] = None, head_sha: Optional[str] = None,
+        self, repository: str, diff: str, pull_request: int | None, *, source: str,
+        tenant_id: str, mode: str, repository_root: str, enabled_agents: list | None,
+        enabled_skills: list | None, base_sha: str | None, head_sha: str | None,
+        github_issue_url: str = "", installation_id: int | None = None,
     ) -> str:
+        self._validate_review(repository, diff)
+        RunMode.parse(mode)
+        self._require_agentic_model()
+        self._validate_repository_root(repository_root)
+        self._validate_enabled_agents(enabled_agents)
+        self._validate_enabled_skills(enabled_skills, tenant_id)
+        self._authorize_repository(tenant_id, repository)
+
         revisions = {}
         if base_sha is not None or head_sha is not None:
-            if not all(
-                isinstance(sha, str) and re.fullmatch(r"[0-9a-fA-F]{40}", sha)
-                for sha in (base_sha, head_sha)
-            ):
+            base, head = normalize_sha(base_sha), normalize_sha(head_sha)
+            if base is None or head is None:
                 raise ValueError("base_sha and head_sha must both be 40-character hex SHAs")
-            revisions = {"base_sha": base_sha.lower(), "head_sha": head_sha.lower()}
+            revisions = {"base_sha": base, "head_sha": head}
         task_id = str(uuid.uuid4())
-        encoded = diff.encode("utf-8")
-        assignment = self.releases.assignment(tenant_id, "llm-review", task_id)
-        self.store.create(task_id, repository, pull_request, {
-            "source": source, "diff_bytes": len(encoded), "diff_sha256": hashlib.sha256(encoded).hexdigest(),
-            "release_lane": assignment["lane"], "shadow": assignment["shadow"],
-            "mode": RunMode.AGENTIC.value,
+        self._persist_review_task(task_id, repository, pull_request, tenant_id, source, {
+            **_diff_metadata(diff),
             "repository_root": repository_root,
             "enabled_agents": enabled_agents or [],
             "enabled_skills": enabled_skills or [],
+            "github_issue_url": github_issue_url,
+            "installation_id": installation_id,
             **revisions,
-        }, tenant_id)
-        self.store.save_task_payload(task_id, diff)
+        }, diff=diff)
         return task_id
 
     def _create_deferred_task(
@@ -285,14 +287,23 @@ class ReviewService:
             revision_task_id(tenant_id, repository, pull_request, revision)
             if revision else str(uuid.uuid4())
         )
-        assignment = self.releases.assignment(tenant_id, "llm-review", task_id)
-        created = self.store.create(task_id, repository, pull_request, {
-            "source": source, "diff_pending": True,
-            "release_lane": assignment["lane"], "shadow": assignment["shadow"],
-            **payload,
-            "mode": RunMode.AGENTIC.value,
-        }, tenant_id, revision=revision)
+        created = self._persist_review_task(
+            task_id, repository, pull_request, tenant_id, source,
+            {**payload, "diff_pending": True}, revision=revision,
+        )
         return task_id, created
+
+    def _persist_review_task(
+        self, task_id: str, repository: str, pull_request: int | None, tenant_id: str,
+        source: str, options: dict, *, diff: str | None = None, revision=None,
+    ) -> bool:
+        assignment = self.releases.assignment(tenant_id, "llm-review", task_id)
+        return self.store.create(task_id, repository, pull_request, {
+            **options,
+            "source": source,
+            "release_lane": assignment["lane"], "shadow": assignment["shadow"],
+            "mode": RunMode.AGENTIC.value,
+        }, tenant_id, revision=revision, diff=diff)
 
     def create_review(
         self, repository: str, diff: str, pull_request: Optional[int] = None,
@@ -301,43 +312,14 @@ class ReviewService:
         enabled_skills: Optional[list] = None,
         base_sha: Optional[str] = None, head_sha: Optional[str] = None,
     ) -> Dict[str, Any]:
-        self._validate_review(repository, diff)
-        RunMode.parse(mode) if mode else None
-        self._require_agentic_model()
-        self._validate_repository_root(repository_root)
-        self._validate_enabled_agents(enabled_agents)
-        self._validate_enabled_skills(enabled_skills, tenant_id)
-        self._authorize_repository(tenant_id, repository)
         task_id = self._create_task(
-            repository, diff, pull_request, source, tenant_id,
-            repository_root, enabled_agents, enabled_skills,
-            base_sha, head_sha,
+            repository, diff, pull_request, source=source, tenant_id=tenant_id, mode=mode,
+            repository_root=repository_root, enabled_agents=enabled_agents, enabled_skills=enabled_skills,
+            base_sha=base_sha, head_sha=head_sha,
         )
-        try:
-            with self.observability.span(
-                "review", task_id, task_id=task_id, tenant_id=tenant_id,
-                repository=repository,
-            ), metrics.timer("review_duration"):
-                finding_head = None
-                if pull_request is not None:
-                    finding_head = (
-                        head_sha.lower() if head_sha else hashlib.sha256(diff.encode("utf-8")).hexdigest()
-                    )
-                report = self._run_review(
-                    task_id, repository, pull_request, diff, tenant_id, finding_head=finding_head,
-                )
-            metrics.inc("reviews_total")
-            lane = (self.store.get(task_id, tenant_id).get("input") or {}).get(
-                "release_lane", "stable"
-            )
-            self.releases.observe(tenant_id, "llm-review", False, lane)
-            return {"task_id": task_id, "state": "SUCCESS", "report": report.to_dict()}
-        except Exception:
-            task = self.store.get(task_id, tenant_id) or {}
-            lane = (task.get("input") or {}).get("release_lane", "stable")
-            self.releases.observe(tenant_id, "llm-review", True, lane)
-            self.alerts.evaluate(tenant_id)
-            raise
+        task = self.store.get(task_id, tenant_id)
+        report = self._execute_review(task, diff, span_name="review")
+        return {"task_id": task_id, "state": "SUCCESS", "report": report.to_dict()}
 
     def enqueue_review(
         self, repository: str, diff: str, pull_request: Optional[int] = None,
@@ -347,61 +329,90 @@ class ReviewService:
         enabled_skills: Optional[list] = None,
         base_sha: Optional[str] = None, head_sha: Optional[str] = None,
     ) -> Dict[str, Any]:
-        self._validate_review(repository, diff)
-        RunMode.parse(mode) if mode else None
-        self._require_agentic_model()
-        self._validate_repository_root(repository_root)
-        self._validate_enabled_agents(enabled_agents)
-        self._validate_enabled_skills(enabled_skills, tenant_id)
-        self._authorize_repository(tenant_id, repository)
         task_id = self._create_task(
-            repository, diff, pull_request, source, tenant_id,
-            repository_root, enabled_agents, enabled_skills,
-            base_sha, head_sha,
+            repository, diff, pull_request, source=source, tenant_id=tenant_id, mode=mode,
+            repository_root=repository_root, enabled_agents=enabled_agents, enabled_skills=enabled_skills,
+            base_sha=base_sha, head_sha=head_sha,
+            github_issue_url=github_issue_url, installation_id=installation_id,
         )
-        self.queue.submit({
-            "task_id": task_id, "repository": repository, "pull_request": pull_request,
-            "github_issue_url": github_issue_url, "installation_id": installation_id,
-            "tenant_id": tenant_id,
-        }, message_id=task_id)
-        metrics.inc("reviews_enqueued_total")
+        self._enqueue_task(task_id, tenant_id, initial=True)
         return {"task_id": task_id, "state": "PENDING", "queue": self.queue.backend}
+
+    def _enqueue_task(self, task_id: str, tenant_id: str, *, initial: bool = False) -> None:
+        try:
+            self.queue.submit({"task_id": task_id, "tenant_id": tenant_id}, message_id=task_id)
+        except Exception:
+            if initial:
+                error = "Could not enqueue review"
+                self.store.fail(
+                    task_id, error, TraceEvent(1, TaskState.FAILED, error, utc_now()), pending_only=True,
+                )
+            raise
+        metrics.inc("reviews_enqueued_total")
 
     def _process_queued(self, payload: Dict[str, Any]) -> None:
         task_id = payload["task_id"]
-        task = self.store.get(task_id)
-        if not task:
+        task = self.store.get(task_id, payload.get("tenant_id"))
+        if task is None:
             raise PermanentTaskError("task record no longer exists")
-        tenant_id = payload.get("tenant_id") or task.get("tenant_id") or "default"
+        if task["state"] == TaskState.SUCCESS.value:
+            return
+
+        options = task["input"]
+        # Older producers stored these options in the queued message.
+        diff_url = options.get("diff_url", payload.get("diff_url"))
+        issue_url = options.get("github_issue_url", payload.get("github_issue_url"))
+        installation_id = options.get("installation_id", payload.get("installation_id"))
         diff = self.store.get_task_payload(task_id)
-        if diff is None and payload.get("diff_url"):
-            diff = self._capture_review_diff(
-                task_id, task, tenant_id, payload["diff_url"], payload.get("installation_id"),
-            )
+        if diff is None and diff_url:
+            diff = self._capture_review_diff(task, diff_url, installation_id)
         if diff is None:
             raise PermanentTaskError("task payload no longer exists")
+
         publication = None
-        if self.settings.auto_post_review and payload.get("github_issue_url") and task.get("pull_request"):
-            publication = {"installation_id": payload.get("installation_id")}
+        if self.settings.auto_post_review and issue_url and task["pull_request"]:
+            publication = {"installation_id": installation_id}
+        self._execute_review(task, diff, span_name="review.async", publication=publication)
+
+    def _execute_review(
+        self, task: dict, diff: str, *, span_name: str, publication=None,
+    ) -> ReviewReport:
+        task_id, tenant_id = task["id"], task["tenant_id"]
+        repository, pull_request = task["repository"], task["pull_request"]
+        options = task["input"]
+        finding_head = None
+        # Deferred GitHub reviews can see only a delta and cannot resolve absent findings.
+        if pull_request is not None and "diff_pending" not in options:
+            finding_head = options.get("head_sha") or options.get("diff_sha256")
+
         try:
             with self.observability.span(
-                "review.async", task_id, task_id=task_id, tenant_id=tenant_id,
+                span_name, task_id, task_id=task_id, tenant_id=tenant_id, repository=repository,
             ), metrics.timer("review_duration"):
-                self._run_review(
-                    task_id, payload["repository"], payload.get("pull_request"), diff,
-                    tenant_id, publication=publication,
+                report = self.harness.run(
+                    task_id, repository, pull_request, diff, tenant_id,
+                    publication=publication, finding_head=finding_head,
                 )
-            metrics.inc("reviews_total")
-            lane = (task.get("input") or {}).get("release_lane", "stable")
-            self.releases.observe(tenant_id, "llm-review", False, lane)
         except Exception:
             metrics.inc("reviews_failed_total")
-            lane = (task.get("input") or {}).get("release_lane", "stable")
-            self.releases.observe(tenant_id, "llm-review", True, lane)
-            self.alerts.evaluate(tenant_id)
+            self._observe_review(task, failed=True)
             raise
+        metrics.inc("reviews_total")
+        self._observe_review(task, failed=False)
+        return report
 
-    def _capture_review_diff(self, task_id, task, tenant_id, diff_url, installation_id):
+    def _observe_review(self, task: dict, *, failed: bool) -> None:
+        tenant_id = task["tenant_id"]
+        lane = task["input"].get("release_lane", "stable")
+        try:
+            self.releases.observe(tenant_id, "llm-review", failed, lane)
+            if failed:
+                self.alerts.evaluate(tenant_id)
+        except Exception:
+            log.exception("Could not record the rollout outcome for review %s", task["id"])
+
+    def _capture_review_diff(self, task, diff_url, installation_id):
+        task_id, tenant_id = task["id"], task["tenant_id"]
         repository, number = task["repository"], task["pull_request"]
         client = self.github_client_for_installation(installation_id)
         client.ensure_repository_access(repository)
@@ -422,8 +433,7 @@ class ReviewService:
             diff = client.fetch_diff(diff_url)
         if diff or not revision:
             self._validate_review(repository, diff)
-        encoded = diff.encode("utf-8")
-        updates.update(diff_bytes=len(encoded), diff_sha256=hashlib.sha256(encoded).hexdigest())
+        updates.update(_diff_metadata(diff))
         self.store.save_task_payload(task_id, diff, input_updates=updates)
         return self.store.get_task_payload(task_id)
 
@@ -492,18 +502,7 @@ class ReviewService:
             revision=revision,
         )
         if created:
-            try:
-                self.queue.submit({
-                    "task_id": task_id, "repository": repository, "pull_request": number,
-                    "tenant_id": tenant_id, **github,
-                }, message_id=task_id)
-            except Exception:
-                self.store.fail(
-                    task_id, "Could not enqueue GitHub review",
-                    TraceEvent(1, TaskState.FAILED, "Could not enqueue GitHub review", utc_now()),
-                )
-                raise
-            metrics.inc("reviews_enqueued_total")
+            self._enqueue_task(task_id, tenant_id, initial=True)
         self.store.complete_webhook(delivery_id, task_id)
         result = {"task_id": task_id, "state": self.store.get(task_id, tenant_id)["state"],
                   "queue": self.queue.backend, "reused": not created}
@@ -564,17 +563,9 @@ class ReviewService:
             raise ValueError("task not found")
         if task["state"] == "SUCCESS":
             return {"task_id": task_id, "state": "SUCCESS", "report": task["report"]}
-        diff = self.store.get_task_payload(task_id)
-        github = {key: task["input"][key] for key in ("diff_url", "github_issue_url", "installation_id")
-                  if key in task["input"]}
-        if diff is None and not github.get("diff_url"):
+        if not task["input"].get("diff_url") and self.store.get_task_payload(task_id) is None:
             raise ValueError("task payload is no longer available")
-        self.queue.submit({
-            "task_id": task_id, "repository": task["repository"],
-            "pull_request": task.get("pull_request"),
-            "tenant_id": task.get("tenant_id", "default"),
-            **github,
-        }, message_id=task_id)
+        self._enqueue_task(task_id, task["tenant_id"])
         return {"task_id": task_id, "state": "PENDING", "resumed": True}
 
     def cancel_task(self, task_id: str, tenant_id: Optional[str] = None) -> bool:
