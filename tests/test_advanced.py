@@ -1,8 +1,8 @@
 import ast
 import os
 import tempfile
-import time
 import unittest
+from threading import Event
 
 from evoagent.config import Settings
 from evoagent.evolution import EvolutionEngine, RegressionEvaluator
@@ -291,15 +291,22 @@ class AdvancedFeatureTests(unittest.TestCase):
 
     def test_async_multi_agent_review(self):
         service = enable_agentic_service(ReviewService(settings(self.path)))
+        self.addCleanup(service.queue.close)
+        completed = Event()
+        process = service.queue.handler
+
+        def signal_completion(payload):
+            try:
+                process(payload)
+            finally:
+                completed.set()
+
+        service.queue.handler = signal_completion
         diff = "--- a/a.py\n+++ b/a.py\n@@ -1 +1,2 @@\n-old\n+eval(data)\n+# TODO finish validation\n"
         result = service.enqueue_review("org/repo", diff, 2)
-        task = None
-        for _ in range(50):
-            task = service.store.get(result["task_id"])
-            if task["state"] in {"SUCCESS", "FAILED"}:
-                break
-            time.sleep(0.02)
-        service.queue.close()
+
+        self.assertTrue(completed.wait(5), "review worker did not finish")
+        task = service.store.get(result["task_id"])
         self.assertEqual("SUCCESS", task["state"])
         self.assertEqual({"SEC-EVAL", "QUALITY-UNFINISHED"},
                          {item["rule_id"] for item in task["report"]["findings"]})

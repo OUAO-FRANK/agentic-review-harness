@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import unittest
 from dataclasses import replace
@@ -7,6 +8,9 @@ from unittest.mock import Mock
 from evoagent.config import Settings
 from evoagent.service import ReviewService
 from agentic_fake import enable_agentic_service
+
+
+FINDING_DIFF = "--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-old\n+eval(data)\n"
 
 
 class ServiceTests(unittest.TestCase):
@@ -144,6 +148,108 @@ class ServiceTests(unittest.TestCase):
         service = enable_agentic_service(ReviewService(self.settings))
         with self.assertRaises(ValueError):
             service.create_review("org/repo", "x" * 10001)
+
+    def test_task_creation_rolls_back_if_the_diff_cannot_be_written(self):
+        service = enable_agentic_service(ReviewService(self.settings))
+        self.addCleanup(service.queue.close)
+        with service.store._connection() as conn:
+            conn.execute("""
+                CREATE TRIGGER reject_diff BEFORE INSERT ON task_payloads
+                BEGIN SELECT RAISE(ABORT, 'simulated diff failure'); END
+            """)
+
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "simulated diff failure"):
+            service.enqueue_review("org/repo", FINDING_DIFF, 1)
+
+        self.assertEqual([], service.store.list_tasks())
+
+    def test_resumed_api_review_keeps_revision_and_publication_settings(self):
+        settings = replace(self.settings, auto_post_review=True)
+        service = enable_agentic_service(ReviewService(settings))
+        self.addCleanup(service.queue.close)
+        service.queue.submit = Mock()
+        pending = service.enqueue_review(
+            "org/repo", FINDING_DIFF, 1, base_sha="a" * 40, head_sha="B" * 40,
+            github_issue_url="https://api.github.com/repos/org/repo/issues/1", installation_id=17,
+        )
+        task_id = pending["task_id"]
+        service.queue.submit.assert_called_once_with(
+            {"task_id": task_id, "tenant_id": "default"}, message_id=task_id,
+        )
+        restarted = enable_agentic_service(ReviewService(settings))
+        self.addCleanup(restarted.queue.close)
+        restarted.queue.submit = Mock()
+
+        restarted.resume_task(task_id, "default")
+        restarted._process_queued(restarted.queue.submit.call_args.args[0])
+
+        saved = restarted.store.get(task_id, "default")
+        self.assertEqual("SUCCESS", saved["state"])
+        [finding] = saved["report"]["collaboration"]["finding_lifecycle"]
+        self.assertEqual("b" * 40, finding["head_sha"])
+        with restarted.store._connection() as conn:
+            row = conn.execute(
+                "SELECT installation_id,status FROM publication_outbox WHERE task_id=?", (task_id,),
+            ).fetchone()
+        self.assertEqual((17, "PENDING"), tuple(row))
+
+    def test_failed_submission_keeps_a_resumable_task(self):
+        service = enable_agentic_service(ReviewService(self.settings))
+        self.addCleanup(service.queue.close)
+        service.queue.submit = Mock(side_effect=OSError("queue unavailable"))
+
+        with self.assertRaisesRegex(OSError, "queue unavailable"):
+            service.enqueue_review("org/repo", FINDING_DIFF, 1)
+
+        [saved] = service.store.list_tasks()
+        self.assertEqual("FAILED", saved["state"])
+        self.assertEqual(FINDING_DIFF, service.store.get_task_payload(saved["id"]))
+        service.queue.submit.side_effect = None
+        service.resume_task(saved["id"])
+        service._process_queued(service.queue.submit.call_args.args[0])
+        self.assertEqual("SUCCESS", service.store.get(saved["id"])["state"])
+
+    def test_submit_timeout_does_not_overwrite_a_completed_task(self):
+        service = enable_agentic_service(ReviewService(self.settings))
+        self.addCleanup(service.queue.close)
+
+        def accept_then_timeout(payload, *, message_id):
+            service._process_queued(payload)
+            raise TimeoutError("queue response was lost")
+
+        service.queue.submit = Mock(side_effect=accept_then_timeout)
+        with self.assertRaisesRegex(TimeoutError, "queue response was lost"):
+            service.enqueue_review("org/repo", FINDING_DIFF)
+
+        [saved] = service.store.list_tasks()
+        task = service.store.get(saved["id"])
+        self.assertEqual("SUCCESS", task["state"])
+        self.assertNotIn("FAILED", [event["state"] for event in task["trace"]])
+
+    def test_rollout_observation_failure_cannot_change_successful_review_response(self):
+        service = enable_agentic_service(ReviewService(self.settings))
+        self.addCleanup(service.queue.close)
+        service.releases.observe = Mock(side_effect=OSError("rollout database unavailable"))
+
+        with self.assertLogs("evoagent.service", level="ERROR"):
+            result = service.create_review("org/repo", FINDING_DIFF, 1)
+
+        self.assertEqual("SUCCESS", result["state"])
+        self.assertEqual("SUCCESS", service.store.get(result["task_id"])["state"])
+        service.releases.observe.assert_called_once()
+
+    def test_completed_queued_review_does_not_record_another_rollout_result(self):
+        service = enable_agentic_service(ReviewService(self.settings))
+        self.addCleanup(service.queue.close)
+        service.queue.submit = Mock()
+        service.releases.observe = Mock()
+        service.enqueue_review("org/repo", FINDING_DIFF)
+        payload = service.queue.submit.call_args.args[0]
+
+        service._process_queued(payload)
+        service._process_queued(payload)
+
+        service.releases.observe.assert_called_once_with("default", "llm-review", False, "stable")
 
     def test_completed_review_feedback_is_persisted_and_listed_per_task(self):
         diff = "--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-old\n+eval(data)\n"

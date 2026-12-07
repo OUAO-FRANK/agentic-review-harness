@@ -13,6 +13,7 @@ from .models import ReviewReport, TaskState, TraceEvent
 from .outbox_store import PublicationOutbox
 from .review_revision_store import ReviewRevisionStore
 from .store import utc_now
+from .task_payload import write_task_payload
 
 
 class PostgresTaskStore:
@@ -139,7 +140,7 @@ class PostgresTaskStore:
 
     def create(
         self, task_id: str, repository: str, pull_request: Optional[int],
-        payload: Dict[str, Any], tenant_id: str = "default", *, revision=None,
+        payload: Dict[str, Any], tenant_id: str = "default", *, revision=None, diff: str | None = None,
     ) -> bool:
         now = utc_now()
         conflict = " ON CONFLICT(id) DO NOTHING" if revision else ""
@@ -153,6 +154,8 @@ class PostgresTaskStore:
             )
             if not cursor.rowcount:
                 return False
+            if diff is not None:
+                write_task_payload(conn, task_id, diff, now, "%s")
             if revision:
                 self.review_revisions.register(conn, task_id, tenant_id, repository, pull_request, revision)
             return True
@@ -181,12 +184,15 @@ class PostgresTaskStore:
             if publication is not None:
                 self.publications.enqueue(conn, task_id, publication["installation_id"], event.created_at)
 
-    def fail(self, task_id: str, error: str, event: TraceEvent) -> None:
+    def fail(self, task_id: str, error: str, event: TraceEvent, *, pending_only: bool = False) -> None:
+        state_clause = " AND state = 'PENDING'" if pending_only else ""
         with self._connect() as conn:
-            conn.execute(
-                "UPDATE tasks SET state=%s,error=%s,updated_at=%s WHERE id=%s",
+            cursor = conn.execute(
+                "UPDATE tasks SET state=%s,error=%s,updated_at=%s WHERE id=%s" + state_clause,
                 (TaskState.FAILED.value, error[:2000], event.created_at, task_id),
             )
+            if not cursor.rowcount:
+                return
             conn.execute(
                 "INSERT INTO trace_events(task_id,step,state,message,created_at) VALUES (%s,%s,%s,%s,%s)",
                 (task_id, event.step, event.state.value, event.message, event.created_at),
@@ -639,16 +645,10 @@ class PostgresTaskStore:
 
     def save_task_payload(self, task_id: str, diff: str, *, input_updates=None) -> None:
         with self._connect() as conn:
-            conflict = (
-                "DO NOTHING" if input_updates is not None
-                else "DO UPDATE SET diff=EXCLUDED.diff,created_at=EXCLUDED.created_at"
+            written = write_task_payload(
+                conn, task_id, diff, utc_now(), "%s", keep_existing=input_updates is not None,
             )
-            cursor = conn.execute(
-                "INSERT INTO task_payloads(task_id,diff,created_at) VALUES (%s,%s,%s) "
-                "ON CONFLICT(task_id) " + conflict,
-                (task_id, diff, utc_now()),
-            )
-            if cursor.rowcount and input_updates is not None:
+            if written and input_updates is not None:
                 self._update_task_input(conn, task_id, input_updates)
 
     def update_task_input(self, task_id: str, updates: Dict[str, Any]) -> None:
