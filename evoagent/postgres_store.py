@@ -13,6 +13,7 @@ from .models import ReviewReport, TaskState, TraceEvent
 from .outbox_store import PublicationOutbox
 from .review_revision_store import ReviewRevisionStore
 from .store import utc_now
+from .task_history import initialize_task_history_indexes, read_task_history
 from .task_payload import write_task_payload
 
 
@@ -134,6 +135,7 @@ class PostgresTaskStore:
             with conn.cursor() as cur:
                 for statement in statements:
                     cur.execute(statement)
+            initialize_task_history_indexes(conn)
             self.finding_states.initialize(conn)
             self.publications.initialize(conn)
             self.review_revisions.initialize(conn)
@@ -208,13 +210,7 @@ class PostgresTaskStore:
             row = conn.execute(query, params).fetchone()
             if not row:
                 return None
-            events = conn.execute(
-                "SELECT step,state,message,created_at FROM trace_events WHERE task_id=%s ORDER BY id", (task_id,)
-            ).fetchall()
-            messages = conn.execute(
-                "SELECT sender,recipient,kind,correlation_id,content_json,created_at "
-                "FROM agent_messages WHERE task_id=%s ORDER BY id", (task_id,)
-            ).fetchall()
+            events, messages = read_task_history(conn, task_id, "%s")
         value = dict(row)
         value["input"] = value.pop("input_json")
         value["report"] = value.pop("report_json")
