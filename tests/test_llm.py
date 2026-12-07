@@ -2,7 +2,9 @@ import json
 import unittest
 from unittest.mock import patch
 
+from evoagent.diff_parser import parse_unified_diff
 from evoagent.llm import JsonChatClient
+from evoagent.reviewer import OpenAICompatibleReviewer
 
 
 class _Response:
@@ -20,6 +22,28 @@ class _Response:
 
 
 class JsonChatClientTests(unittest.TestCase):
+    def test_single_reviewer_uses_shared_deepseek_request_and_response_handling(self):
+        content = json.dumps({"findings": [{"path": "a.py", "line": 1, "title": "Incorrect total"}]})
+        response = _Response(json.dumps({
+            "choices": [{"message": {"content": f"```json\n{content}\n```"}}],
+        }).encode())
+        reviewer = OpenAICompatibleReviewer(
+            "https://example.com/v1/", "test-key", "test-model", provider="deepseek",
+            extra_headers={"X-Request-Source": "review"},
+        )
+        diff = "--- /dev/null\n+++ b/a.py\n@@ -0,0 +1 @@\n+total = 1\n"
+
+        with patch("urllib.request.urlopen", return_value=response) as urlopen:
+            findings = reviewer.review(diff, parse_unified_diff(diff))
+
+        self.assertEqual([("a.py", 1, "Incorrect total")], [
+            (finding.path, finding.line, finding.title) for finding in findings
+        ])
+        request = urlopen.call_args.args[0]
+        self.assertEqual("https://example.com/v1/chat/completions", request.full_url)
+        self.assertEqual("review", request.get_header("X-request-source"))
+        self.assertEqual({"type": "disabled"}, json.loads(request.data)["thinking"])
+
     def test_retries_and_extracts_json_object_from_wrapped_model_content(self):
         malformed = _Response(
             b'{"choices":[{"message":{"content":""}}]}'

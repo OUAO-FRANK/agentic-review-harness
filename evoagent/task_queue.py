@@ -1,12 +1,14 @@
 """Durable task delivery with ACK, leases, retry backoff and a dead-letter queue."""
 import json
-import queue
+import logging
 import socket
 import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, Optional
+
+log = logging.getLogger(__name__)
 
 
 class PermanentTaskError(RuntimeError):
@@ -30,7 +32,6 @@ class TaskQueue:
         self.on_dead_letter = on_dead_letter
         self._executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="evoagent-worker")
         self._redis = None
-        self._memory: queue.Queue = queue.Queue()
         self._memory_dlq = []
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -67,14 +68,12 @@ class TaskQueue:
             self._executor.submit(self._deliver, envelope)
         return envelope["message_id"]
 
-    def _deliver(self, envelope: Dict[str, Any]) -> bool:
-        envelope["attempt"] = int(envelope.get("attempt", 0)) + 1
+    def _deliver(self, envelope: Dict[str, Any]) -> None:
+        envelope["attempt"] += 1
         try:
             self.handler(envelope["payload"])
-            return True
         except PermanentTaskError as exc:
             self._dead_letter(envelope, str(exc))
-            return False
         except Exception as exc:
             if envelope["attempt"] >= self.max_attempts:
                 self._dead_letter(envelope, str(exc))
@@ -87,52 +86,67 @@ class TaskQueue:
                 timer = threading.Timer(delay, self._submit_memory, args=(envelope,))
                 timer.daemon = True
                 timer.start()
-            return False
 
     def _submit_memory(self, envelope: Dict[str, Any]) -> None:
         if not self._stop.is_set():
             self._executor.submit(self._deliver, envelope)
 
     def _redis_worker(self) -> None:
+        from redis.exceptions import RedisError, ResponseError
+
+        can_reclaim = True
         while not self._stop.is_set():
-            self._reclaim_stale()
-            messages = self._redis.xreadgroup(
-                self.GROUP, self.consumer, {self.STREAM: ">"}, count=1, block=1000
-            )
+            if can_reclaim:
+                try:
+                    self._reclaim_stale()
+                except RedisError as exc:
+                    if isinstance(exc, ResponseError) and "unknown command" in str(exc).lower():
+                        can_reclaim = False
+                        log.warning("Redis does not support XAUTOCLAIM; pending messages cannot be recovered")
+                    else:
+                        log.exception("Could not reclaim pending Redis messages")
+            try:
+                messages = self._redis.xreadgroup(
+                    self.GROUP, self.consumer, {self.STREAM: ">"}, count=1, block=1000,
+                )
+            except RedisError:
+                log.exception("Could not read from the Redis task stream")
+                self._stop.wait(1)
+                continue
             for _stream, entries in messages:
-                for redis_id, fields in entries:
-                    try:
-                        envelope = json.loads(fields["envelope"])
-                    except Exception as exc:
-                        envelope = {
-                            "message_id": redis_id, "attempt": self.max_attempts,
-                            "payload": {}, "submitted_at": time.time(),
-                        }
-                        self._dead_letter(envelope, "invalid queue envelope: %s" % exc)
-                        self._redis.xack(self.STREAM, self.GROUP, redis_id)
-                        continue
-                    try:
-                        self._deliver(envelope)
-                        # ACK only after work completed or was safely requeued/DLQed.
-                        self._redis.xack(self.STREAM, self.GROUP, redis_id)
-                    except Exception:
-                        # Infrastructure failure: leave pending for lease recovery.
-                        continue
+                self._consume_redis_entries(entries)
 
     def _reclaim_stale(self) -> None:
+        result = self._redis.xautoclaim(
+            self.STREAM, self.GROUP, self.consumer,
+            min_idle_time=self.lease_seconds * 1000, start_id="0-0", count=10,
+        )
+        self._consume_redis_entries(result[1])
+
+    def _consume_redis_entries(self, entries) -> None:
+        for redis_id, fields in entries:
+            try:
+                self._deliver_redis_entry(redis_id, fields)
+            except Exception:
+                # A failed ACK, requeue, or dead-letter write leaves the entry pending.
+                log.exception("Redis task entry %s remains pending", redis_id)
+
+    def _deliver_redis_entry(self, redis_id: str, fields: dict) -> None:
         try:
-            result = self._redis.xautoclaim(
-                self.STREAM, self.GROUP, self.consumer,
-                min_idle_time=self.lease_seconds * 1000, start_id="0-0", count=10,
-            )
-            entries = result[1] if len(result) > 1 else []
-            for redis_id, fields in entries:
-                envelope = json.loads(fields["envelope"])
-                self._deliver(envelope)
-                self._redis.xack(self.STREAM, self.GROUP, redis_id)
-        except Exception:
-            # Redis versions without XAUTOCLAIM still process new entries.
-            return
+            envelope = json.loads(fields["envelope"])
+            if not isinstance(envelope, dict) or not isinstance(envelope.get("payload"), dict):
+                raise TypeError("expected an envelope with an object payload")
+            envelope["attempt"] = int(envelope.get("attempt", 0))
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            invalid = {
+                "message_id": redis_id, "attempt": self.max_attempts,
+                "payload": {}, "submitted_at": time.time(),
+            }
+            self._dead_letter(invalid, "invalid queue envelope: %s" % exc)
+        else:
+            self._deliver(envelope)
+        # ACK only after work completed or was safely requeued or dead-lettered.
+        self._redis.xack(self.STREAM, self.GROUP, redis_id)
 
     def _dead_letter(self, envelope: Dict[str, Any], error: str) -> None:
         item = {**envelope, "error": error[:2000], "failed_at": time.time()}
