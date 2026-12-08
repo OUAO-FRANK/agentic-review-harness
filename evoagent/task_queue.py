@@ -5,10 +5,25 @@ import socket
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Callable, Dict, Optional
+from typing import Any
 
 log = logging.getLogger(__name__)
+
+# Check the current owner and mutate the entry in one Redis operation.
+_OWNED_ENTRY = """
+local stream, group, consumer, id = KEYS[1], ARGV[1], ARGV[2], ARGV[3]
+local pending = redis.call('XPENDING', stream, group, id, id, 1)
+if #pending == 0 or pending[1][2] ~= consumer then return 0 end
+if ARGV[4] == 'renew' then
+    return #redis.call('XCLAIM', stream, group, consumer, 0, id, 'JUSTID')
+end
+if #KEYS == 2 then
+    redis.call('XADD', KEYS[2], '*', 'envelope', ARGV[5])
+end
+return redis.call('XACK', stream, group, id)
+"""
 
 
 class PermanentTaskError(RuntimeError):
@@ -21,10 +36,12 @@ class TaskQueue:
     GROUP = "evoagent-workers"
 
     def __init__(
-        self, handler: Callable[[Dict[str, Any]], None], workers: int = 2,
+        self, handler: Callable[[dict[str, Any]], None], workers: int = 2,
         redis_url: str = "", max_attempts: int = 3, lease_seconds: int = 60,
-        on_dead_letter: Optional[Callable[[Dict[str, Any], str], None]] = None,
+        on_dead_letter: Callable[[dict[str, Any], str], None] | None = None,
     ):
+        if lease_seconds <= 0:
+            raise ValueError("queue lease must be positive")
         self.handler = handler
         self.redis_url = redis_url
         self.max_attempts = max_attempts
@@ -35,27 +52,29 @@ class TaskQueue:
         self._memory_dlq = []
         self._lock = threading.Lock()
         self._stop = threading.Event()
-        self.consumer = "%s-%s" % (socket.gethostname(), uuid.uuid4().hex[:8])
+        self.consumer = f"{socket.gethostname()}-{uuid.uuid4().hex}"
         if redis_url:
             try:
                 import redis
             except ImportError as exc:
                 raise RuntimeError("Redis mode requires: pip install redis") from exc
-            self._redis = redis.Redis.from_url(redis_url, decode_responses=True)
+            self._redis = redis.Redis.from_url(
+                redis_url, decode_responses=True, socket_timeout=5, socket_connect_timeout=5,
+            )
             self._redis.ping()
             try:
                 self._redis.xgroup_create(self.STREAM, self.GROUP, id="0", mkstream=True)
             except redis.ResponseError as exc:
                 if "BUSYGROUP" not in str(exc):
                     raise
-            for _ in range(workers):
-                self._executor.submit(self._redis_worker)
+            for index in range(workers):
+                self._executor.submit(self._redis_worker, f"{self.consumer}-{index}")
 
     @property
     def backend(self) -> str:
         return "redis-streams" if self._redis else "memory-acked"
 
-    def submit(self, payload: Dict[str, Any], message_id: str = "") -> str:
+    def submit(self, payload: dict[str, Any], message_id: str = "") -> str:
         envelope = {
             "message_id": message_id or str(payload.get("task_id") or uuid.uuid4()),
             "attempt": 0,
@@ -68,37 +87,42 @@ class TaskQueue:
             self._executor.submit(self._deliver, envelope)
         return envelope["message_id"]
 
-    def _deliver(self, envelope: Dict[str, Any]) -> None:
+    def _run_handler(self, envelope: dict[str, Any]) -> tuple[str | None, bool]:
         envelope["attempt"] += 1
         try:
             self.handler(envelope["payload"])
         except PermanentTaskError as exc:
-            self._dead_letter(envelope, str(exc))
-        except Exception as exc:
-            if envelope["attempt"] >= self.max_attempts:
-                self._dead_letter(envelope, str(exc))
-            elif self._redis:
-                self._redis.xadd(self.STREAM, {
-                    "envelope": json.dumps(envelope, ensure_ascii=False)
-                })
-            else:
-                delay = min(2 ** (envelope["attempt"] - 1), 10)
-                timer = threading.Timer(delay, self._submit_memory, args=(envelope,))
-                timer.daemon = True
-                timer.start()
+            return str(exc), False
+        except Exception as exc:  # noqa: BLE001 - handlers can fail with application exceptions
+            return str(exc), envelope["attempt"] < self.max_attempts
+        return None, False
 
-    def _submit_memory(self, envelope: Dict[str, Any]) -> None:
+    def _deliver(self, envelope: dict[str, Any]) -> None:
+        error, retry = self._run_handler(envelope)
+        if retry:
+            delay = min(2 ** (envelope["attempt"] - 1), 10)
+            timer = threading.Timer(delay, self._submit_memory, args=(envelope,))
+            timer.daemon = True
+            timer.start()
+        elif error is not None:
+            item = self._dead_letter_record(envelope, error)
+            with self._lock:
+                self._memory_dlq.append(item)
+            self._notify_dead_letter(item)
+
+    def _submit_memory(self, envelope: dict[str, Any]) -> None:
         if not self._stop.is_set():
             self._executor.submit(self._deliver, envelope)
 
-    def _redis_worker(self) -> None:
+    def _redis_worker(self, consumer: str) -> None:
         from redis.exceptions import RedisError, ResponseError
 
         can_reclaim = True
+        cursor = "0-0"
         while not self._stop.is_set():
             if can_reclaim:
                 try:
-                    self._reclaim_stale()
+                    cursor = self._reclaim_stale(consumer, cursor)
                 except RedisError as exc:
                     if isinstance(exc, ResponseError) and "unknown command" in str(exc).lower():
                         can_reclaim = False
@@ -107,56 +131,99 @@ class TaskQueue:
                         log.exception("Could not reclaim pending Redis messages")
             try:
                 messages = self._redis.xreadgroup(
-                    self.GROUP, self.consumer, {self.STREAM: ">"}, count=1, block=1000,
+                    self.GROUP, consumer, {self.STREAM: ">"}, count=1, block=1000,
                 )
             except RedisError:
                 log.exception("Could not read from the Redis task stream")
                 self._stop.wait(1)
                 continue
             for _stream, entries in messages:
-                self._consume_redis_entries(entries)
+                self._consume_redis_entries(entries, consumer)
 
-    def _reclaim_stale(self) -> None:
+    def _reclaim_stale(self, consumer: str, cursor: str = "0-0") -> str:
         result = self._redis.xautoclaim(
-            self.STREAM, self.GROUP, self.consumer,
-            min_idle_time=self.lease_seconds * 1000, start_id="0-0", count=10,
+            self.STREAM, self.GROUP, consumer,
+            min_idle_time=self.lease_seconds * 1000, start_id=cursor, count=1,
         )
-        self._consume_redis_entries(result[1])
+        self._consume_redis_entries(result[1], consumer)
+        return result[0]
 
-    def _consume_redis_entries(self, entries) -> None:
+    def _consume_redis_entries(self, entries, consumer: str) -> None:
         for redis_id, fields in entries:
             try:
-                self._deliver_redis_entry(redis_id, fields)
+                self._deliver_redis_entry(redis_id, fields, consumer)
             except Exception:
-                # A failed ACK, requeue, or dead-letter write leaves the entry pending.
-                log.exception("Redis task entry %s remains pending", redis_id)
+                log.exception("Could not process Redis task entry %s", redis_id)
 
-    def _deliver_redis_entry(self, redis_id: str, fields: dict) -> None:
+    def _deliver_redis_entry(self, redis_id: str, fields: dict, consumer: str) -> None:
+        if not self._renew_lease(redis_id, consumer):
+            return
+        finished = threading.Event()
+        renewer = threading.Thread(
+            target=self._renew_while_running, args=(redis_id, consumer, finished), daemon=True,
+        )
+        renewer.start()
+        try:
+            self._process_owned_redis_entry(redis_id, fields, consumer)
+        finally:
+            finished.set()
+
+    def _process_owned_redis_entry(self, redis_id: str, fields: dict, consumer: str) -> None:
         try:
             envelope = json.loads(fields["envelope"])
             if not isinstance(envelope, dict) or not isinstance(envelope.get("payload"), dict):
                 raise TypeError("expected an envelope with an object payload")
             envelope["attempt"] = int(envelope.get("attempt", 0))
         except (KeyError, TypeError, ValueError, OverflowError) as exc:
-            invalid = {
+            envelope = {
                 "message_id": redis_id, "attempt": self.max_attempts,
                 "payload": {}, "submitted_at": time.time(),
             }
-            self._dead_letter(invalid, "invalid queue envelope: %s" % exc)
+            error, retry = f"invalid queue envelope: {exc}", False
         else:
-            self._deliver(envelope)
-        # ACK only after work completed or was safely requeued or dead-lettered.
-        self._redis.xack(self.STREAM, self.GROUP, redis_id)
+            error, retry = self._run_handler(envelope)
+        self._finish_redis_entry(redis_id, consumer, envelope, error, retry)
 
-    def _dead_letter(self, envelope: Dict[str, Any], error: str) -> None:
-        item = {**envelope, "error": error[:2000], "failed_at": time.time()}
-        if self._redis:
-            self._redis.xadd(self.DLQ, {"envelope": json.dumps(item, ensure_ascii=False)})
-        else:
-            with self._lock:
-                self._memory_dlq.append(item)
+    def _renew_lease(self, redis_id: str, consumer: str) -> bool:
+        return bool(self._redis.eval(_OWNED_ENTRY, 1, self.STREAM, self.GROUP, consumer, redis_id, "renew"))
+
+    def _renew_while_running(self, redis_id: str, consumer: str, finished: threading.Event) -> None:
+        from redis.exceptions import RedisError
+
+        while not finished.wait(self.lease_seconds / 3):
+            try:
+                if not self._renew_lease(redis_id, consumer):
+                    return
+            except RedisError:
+                log.exception("Could not renew lease for Redis task entry %s", redis_id)
+
+    def _finish_redis_entry(
+        self, redis_id: str, consumer: str, envelope: dict, error: str | None, retry: bool,
+    ) -> None:
+        dead_letter = error is not None and not retry
+        item = self._dead_letter_record(envelope, error) if dead_letter else envelope
+        if dead_letter and self.on_dead_letter:
+            # A failed task-state update must leave the message available for recovery.
+            if not self._renew_lease(redis_id, consumer):
+                return
+            self._notify_dead_letter(item)
+        keys = [self.STREAM]
+        if retry or dead_letter:
+            keys.append(self.DLQ if dead_letter else self.STREAM)
+        acknowledged = self._redis.eval(
+            _OWNED_ENTRY, len(keys), *keys, self.GROUP, consumer, redis_id, "finish",
+            json.dumps(item, ensure_ascii=False) if len(keys) == 2 else "",
+        )
+        if not acknowledged:
+            log.warning("Redis task entry %s is no longer owned by %s", redis_id, consumer)
+
+    @staticmethod
+    def _dead_letter_record(envelope: dict, error: str) -> dict:
+        return {**envelope, "error": error[:2000], "failed_at": time.time()}
+
+    def _notify_dead_letter(self, item: dict) -> None:
         if self.on_dead_letter:
-            self.on_dead_letter(envelope.get("payload") or {}, item["error"])
+            self.on_dead_letter(item.get("payload") or {}, item["error"])
 
     def dead_letters(self, limit: int = 100) -> list:
         if self._redis:
