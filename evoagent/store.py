@@ -369,7 +369,7 @@ class TaskStore:
             if finding_head is not None and report.pull_request is not None:
                 self.finding_states.record_report(conn, task_id, report, finding_head)
             conn.execute(
-                "UPDATE tasks SET state = ?, report_json = ?, updated_at = ? WHERE id = ?",
+                "UPDATE tasks SET state = ?, report_json = ?, error = NULL, updated_at = ? WHERE id = ?",
                 (TaskState.SUCCESS.value, json.dumps(report.to_dict(), ensure_ascii=False), event.created_at, task_id),
             )
             conn.execute(

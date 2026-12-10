@@ -179,6 +179,8 @@ Redis 可达时，worker 在任务执行期间续租。任务确认、重试入�
 
 旧数据库在新版首次启动时会创建任务轨迹和 Agent 消息索引。历史数据较多时，首次启动耗时会增加。
 
+SQLite 存储合约随单元测试运行。要同时验证 PostgreSQL，将 `DIFFLEDGER_TEST_POSTGRES_DSN` 指向有权创建 schema 的测试数据库，再运行 `python -m unittest discover -s tests -p test_storage_contract.py -v`。每项测试使用独立的临时 schema，并在结束后清理它。
+
 ## 模型配置
 
 配置继续兼容 `EVOAGENT_*` 环境变量前缀。默认 `local` provider 使用确定性规则审查，不需要外部模型。需要多 Agent 模式时，选择一个 OpenAI Chat Completions 兼容 provider，并把密钥放在环境变量或本地 `.env` 中：
