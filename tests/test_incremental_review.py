@@ -5,10 +5,11 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from agentic_fake import enable_agentic_service
+
 from evoagent.config import Settings
+from evoagent.review.incremental import comparison_covers_diff
 from evoagent.service import ReviewService
 from evoagent.task_queue import PermanentTaskError
-
 
 BASE, FIRST, NEXT, REWRITTEN = (digit * 40 for digit in "abcd")
 FULL = "--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-old\n+first = 1\n"
@@ -107,6 +108,22 @@ class IncrementalReviewTests(unittest.TestCase):
         report = self.service.store.get(result["task_id"])["report"]
         self.assertEqual("unusable-delta", report["collaboration"]["review_scope"]["reason"])
 
+    def test_matching_totals_for_the_wrong_file_fall_back_to_full_review(self):
+        self.trigger(FIRST, "first")
+        self.complete(FIRST)
+        self.service.github.compare_commits.return_value = {
+            "status": "ahead", "merge_base_commit": {"sha": FIRST},
+            "files": [{"filename": "different.py", "additions": 1, "deletions": 1}],
+        }
+        self.service.github.fetch_compare_diff.return_value = DELTA
+        result = self.trigger(NEXT, "next")
+        self.complete(NEXT)
+
+        task = self.service.store.get(result["task_id"])
+        scope = task["report"]["collaboration"]["review_scope"]
+        self.assertEqual(("full", "unusable-delta"), (scope["mode"], scope["reason"]))
+        self.assertEqual(FULL, self.service.store.get_task_payload(result["task_id"]))
+
     def test_empty_commit_reuses_scope_without_model_calls(self):
         self.trigger(FIRST, "first")
         self.complete(FIRST)
@@ -141,3 +158,45 @@ class IncrementalReviewTests(unittest.TestCase):
         self.service.github.fetch_compare_diff.assert_not_called()
         report = self.service.store.get(result["task_id"])["report"]
         self.assertEqual("non-ancestor", report["collaboration"]["review_scope"]["reason"])
+
+
+class ComparisonCoverageTests(unittest.TestCase):
+    def test_rejects_matching_totals_when_counts_are_swapped_between_files(self):
+        added = "--- /dev/null\n+++ b/new.py\n@@ -0,0 +1 @@\n+total = 1\n"
+        removed = "--- a/old.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-total = 2\n"
+        comparison = {"files": [
+            {"filename": "new.py", "additions": 0, "deletions": 1},
+            {"filename": "old.py", "additions": 1, "deletions": 0},
+        ]}
+        self.assertFalse(comparison_covers_diff(added + removed, comparison))
+        for file in comparison["files"]:
+            file["additions"], file["deletions"] = file["deletions"], file["additions"]
+        self.assertTrue(comparison_covers_diff(added + removed, comparison))
+
+    def test_accepts_rename_deletion_and_binary_sections(self):
+        renamed = '--- a/old.py\n+++ "b/r\\303\\251sum\\303\\251.py"\n@@ -1 +1 @@\n-old\n+new\n'
+        deleted = "--- a/remove.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n"
+        binary = "diff --git a/banner.png b/banner.png\nBinary files a/banner.png and b/banner.png differ\n"
+        comparison = {"files": [
+            {"filename": "résumé.py", "previous_filename": "old.py", "additions": 1, "deletions": 1},
+            {"filename": "remove.py", "additions": 0, "deletions": 1},
+            {"filename": "banner.png", "additions": 0, "deletions": 0},
+        ]}
+        self.assertTrue(comparison_covers_diff(renamed + deleted + binary, comparison))
+        self.assertFalse(comparison_covers_diff(renamed + deleted, comparison))
+        wrong_source = renamed.replace("--- a/old.py", "--- a/different.py")
+        self.assertFalse(comparison_covers_diff(wrong_source + deleted + binary, comparison))
+
+    def test_rejects_a_duplicate_file_section(self):
+        comparison = {"files": [{"filename": "a.py", "additions": 2, "deletions": 2}]}
+        self.assertFalse(comparison_covers_diff(DELTA + DELTA, comparison))
+
+    def test_rejects_an_unexpected_old_path_in_a_modification(self):
+        comparison = {"files": [{"filename": "a.py", "additions": 1, "deletions": 1}]}
+        self.assertFalse(comparison_covers_diff(DELTA.replace("--- a/a.py", "--- a/different.py"), comparison))
+
+    def test_rejects_an_ambiguous_metadata_header(self):
+        comparison = {"files": [
+            {"filename": "y b/z", "previous_filename": "x", "additions": 0, "deletions": 0},
+        ]}
+        self.assertFalse(comparison_covers_diff("diff --git a/x b/y b/z\n", comparison))

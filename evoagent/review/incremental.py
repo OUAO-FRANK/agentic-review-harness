@@ -5,8 +5,7 @@ import re
 import uuid
 from urllib.error import HTTPError
 
-from ..diff_parser import iter_diff_lines
-
+from ..diff_parser import file_header_path, iter_diff_lines
 
 _SHA = re.compile(r"[0-9a-f]{40}", re.IGNORECASE)
 
@@ -75,22 +74,70 @@ def comparison_covers_diff(diff, comparison):
     # The compare endpoint caps the file list at 300.
     if not isinstance(files, list) or len(files) >= 300:
         return False
-    if any(
-        not isinstance(file, dict)
-        or any(type(file.get(key)) is not int or file[key] < 0 for key in ("additions", "deletions"))
-        for file in files
-    ):
-        return False
-    added = removed = 0
+
+    expected = {}
+    rename_sources = {}
+    metadata_paths = {}
+    for file in files:
+        if not isinstance(file, dict):
+            return False
+        path = file.get("filename")
+        counts = [file.get("additions"), file.get("deletions")]
+        if not isinstance(path, str) or not path or path in expected:
+            return False
+        if any(type(count) is not int or count < 0 for count in counts):
+            return False
+        expected[path] = counts
+        previous = file.get("previous_filename", path)
+        if not isinstance(previous, str) or not previous:
+            return False
+        if previous != path:
+            rename_sources[path] = previous
+        if counts == [0, 0]:
+            header = f"diff --git a/{previous} b/{path}"
+            # An unquoted path can contain the same text as the separator.
+            if header.count(" b/") == 1:
+                metadata_paths[header] = path
+
+    observed = {}
+    metadata_sections = []
+    boundary = current = None
+    old_path = ""
     for kind, content in iter_diff_lines(diff, strict=True):
-        if kind == "body":
-            added += content.startswith("+")
-            removed += content.startswith("-")
-    return (
-        added == sum(file["additions"] for file in files)
-        and removed == sum(file["deletions"] for file in files)
-        and (bool(diff.strip()) or not files)
-    )
+        if kind == "boundary":
+            if boundary is not None:
+                metadata_sections.append(boundary)
+            boundary, current = content, None
+        elif kind == "old-file":
+            old_path = file_header_path(content)
+        elif kind == "new-file":
+            new_path = file_header_path(content)
+            path = old_path if new_path == "/dev/null" else new_path
+            counts = expected.get(path)
+            if counts is None or path in observed:
+                return False
+            previous = rename_sources.get(path)
+            if old_path == "/dev/null":
+                if previous or counts[1]:
+                    return False
+            elif old_path != (previous or path):
+                return False
+            if new_path == "/dev/null" and (previous or counts[0]):
+                return False
+            current = observed[path] = [0, 0]
+            boundary = None
+        elif kind == "body" and current is not None:
+            current[0] += content.startswith("+")
+            current[1] += content.startswith("-")
+
+    if boundary is not None:
+        metadata_sections.append(boundary)
+    for header in metadata_sections:
+        path = metadata_paths.get(header)
+        if path is None or path in observed:
+            return False
+        observed[path] = [0, 0]
+    return observed == expected and (bool(observed) or not diff.strip())
 
 
 def _scope(revision, mode, anchor, reason):

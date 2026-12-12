@@ -81,3 +81,18 @@ class BenchmarkManifestTests(unittest.TestCase):
                 "expected_findings": [], "label_reference": "reviewed-labels-v1",
             }, remote)
         self.assertEqual([], remote.mock_calls)
+
+    def test_importer_rejects_a_diff_for_the_wrong_file(self):
+        remote = Mock()
+        remote.compare_commits.return_value = {
+            "status": "ahead", "merge_base_commit": {"sha": BASE},
+            "files": [{"filename": "different.py", "additions": 1, "deletions": 1}],
+        }
+        remote.fetch_compare_diff.return_value = DIFF
+
+        with self.assertRaisesRegex(ValueError, "incomplete comparison diff"):
+            build_record({
+                "repository": "org/repo", "pull_request": 1, "split": "holdout",
+                "base_sha": BASE, "head_sha": HEAD, "label_reference": "reviewed-labels-v1",
+                "expected_findings": [],
+            }, remote)
