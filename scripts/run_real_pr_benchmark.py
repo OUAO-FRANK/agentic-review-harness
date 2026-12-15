@@ -29,8 +29,8 @@ def _stable_result_json(artifact: dict) -> str:
     evidence = deepcopy(artifact)
     report = evidence["report"]
     report.pop("duration_seconds", None)
-    report["metrics"].pop("average_latency_ms_per_pr", None)
-    for metrics in report["by_split"].values():
+    for metrics in (report["metrics"], *report["by_split"].values()):
+        metrics.pop("latency_ms", None)
         metrics.pop("average_latency_ms_per_pr", None)
     for case in report["case_results"]:
         case.pop("latency_ms", None)

@@ -36,8 +36,11 @@ class BenchmarkReplayTests(unittest.TestCase):
         report = self.artifact["report"]
         report["duration_seconds"] = 12345
         report["case_results"][0]["latency_ms"] = 12345
-        report["metrics"]["average_latency_ms_per_pr"] = 12345
-        report["by_split"][report["case_results"][0]["split"]]["average_latency_ms_per_pr"] = 12345
+        metrics = report["metrics"]
+        split_metrics = report["by_split"][report["case_results"][0]["split"]]
+        for measurements in (metrics, split_metrics):
+            measurements["latency_ms"] = 12345
+            measurements["average_latency_ms_per_pr"] = 12345
 
         replay = self.verify_reference()
 
