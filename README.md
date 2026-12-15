@@ -28,10 +28,12 @@ python scripts/run_accuracy_experiment.py --output output/accuracy/evaluation.js
 ```powershell
 python scripts/import_github_pr_dataset.py labels.jsonl public-prs.jsonl
 python scripts/run_real_pr_benchmark.py public-prs.jsonl --output output/pr-benchmark.json
-python scripts/run_real_pr_benchmark.py public-prs.jsonl --output output/pr-replay.json --verify-manifest output/pr-benchmark.json
+python scripts/run_real_pr_benchmark.py public-prs.jsonl --output output/pr-replay.json --verify-results output/pr-benchmark.json
 ```
 
 报告包含输入和实现指纹、逐 PR 评分、延迟与成本字段，以及 precision、recall 和 F1 的 PR 级 95% bootstrap 区间。此命令运行本地规则基线，成本字段反映该运行；模型表现需要单独评测。可用 `--offline-fixture` 对项目自带数据验证报告与重放流程。
+
+`--verify-results` 在相同的代码、数据和配置下核对逐 PR 评分、汇总指标和置信区间，允许实测耗时浮动。核对失败时，命令退出并保留现有输出。`--verify-manifest` 可单独核对运行清单。
 
 ## 一次审查如何运行
 
