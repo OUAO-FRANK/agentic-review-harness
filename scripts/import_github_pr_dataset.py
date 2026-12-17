@@ -18,7 +18,7 @@ from diffledger.evaluation.manifest import validate_pinned_cases
 from diffledger.evaluation.scoring import validate_case
 from evoagent.diff_parser import parse_unified_diff
 from evoagent.github import GitHubClient
-from evoagent.review.incremental import comparison_covers_diff
+from evoagent.review.incremental import comparison_covers_diff, normalize_sha
 
 
 def build_record(item, client):
@@ -41,6 +41,15 @@ def build_record(item, client):
         "repair_validation": item.get("repair_validation", {}),
     }
     validate_pinned_cases([record])
+    pull = client.get_pull_request(repository, number)
+    base_ref = pull.get("base") or {}
+    base_repository = base_ref.get("repo") or {}
+    if base_repository.get("private") is not False:
+        raise ValueError(f"PR {record['id']} requires a public repository")
+    observed_head = normalize_sha((pull.get("head") or {}).get("sha"))
+    if observed_head != head:
+        raise ValueError(f"PR {record['id']} does not match the labelled head")
+
     comparison = client.compare_commits(repository, base, head)
     if (
         comparison.get("status") != "ahead"

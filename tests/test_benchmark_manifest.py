@@ -12,6 +12,10 @@ from scripts.import_github_pr_dataset import build_record
 BASE = "a" * 40
 HEAD = "b" * 40
 DIFF = "--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-old\n+total = 1\n"
+PUBLIC_PULL = {
+    "base": {"sha": "c" * 40, "repo": {"private": False}},
+    "head": {"sha": HEAD},
+}
 
 
 def case(**updates):
@@ -59,6 +63,7 @@ class BenchmarkManifestTests(unittest.TestCase):
 
     def test_importer_reads_the_labelled_revision_range(self):
         remote = Mock()
+        remote.get_pull_request.return_value = PUBLIC_PULL
         remote.compare_commits.return_value = {
             "status": "ahead", "merge_base_commit": {"sha": BASE},
             "files": [{"filename": "app.py", "additions": 1, "deletions": 1}],
@@ -69,7 +74,10 @@ class BenchmarkManifestTests(unittest.TestCase):
             "base_sha": BASE, "head_sha": HEAD, "label_reference": "reviewed-labels-v1",
             "expected_findings": [],
         }, remote)
+        remote.get_pull_request.assert_called_once_with("org/repo", 1)
+        remote.compare_commits.assert_called_once_with("org/repo", BASE, HEAD)
         remote.fetch_compare_diff.assert_called_once_with("org/repo", BASE, HEAD)
+        self.assertEqual(BASE, record["source"]["base_sha"])
         self.assertEqual(HEAD, record["source"]["head_sha"])
         self.assertEqual(DIFF, record["diff"])
 
@@ -82,8 +90,32 @@ class BenchmarkManifestTests(unittest.TestCase):
             }, remote)
         self.assertEqual([], remote.mock_calls)
 
+    def test_importer_rejects_an_unverified_pull_request_before_fetching_its_diff(self):
+        for pull, message in (
+            ({**PUBLIC_PULL, "head": {"sha": "d" * 40}}, "does not match the labelled head"),
+            ({**PUBLIC_PULL, "head": {}}, "does not match the labelled head"),
+            ({**PUBLIC_PULL, "base": {"repo": {"private": True}}}, "requires a public repository"),
+        ):
+            with self.subTest(pull=pull):
+                remote = Mock()
+                remote.get_pull_request.return_value = pull
+                remote.compare_commits.return_value = {
+                    "status": "ahead", "merge_base_commit": {"sha": BASE},
+                    "files": [{"filename": "app.py", "additions": 1, "deletions": 1}],
+                }
+                remote.fetch_compare_diff.return_value = DIFF
+                with self.assertRaisesRegex(ValueError, message):
+                    build_record({
+                        "repository": "org/repo", "pull_request": 1, "split": "holdout",
+                        "base_sha": BASE, "head_sha": HEAD, "label_reference": "reviewed-labels-v1",
+                        "expected_findings": [],
+                    }, remote)
+                remote.compare_commits.assert_not_called()
+                remote.fetch_compare_diff.assert_not_called()
+
     def test_importer_rejects_a_diff_for_the_wrong_file(self):
         remote = Mock()
+        remote.get_pull_request.return_value = PUBLIC_PULL
         remote.compare_commits.return_value = {
             "status": "ahead", "merge_base_commit": {"sha": BASE},
             "files": [{"filename": "different.py", "additions": 1, "deletions": 1}],

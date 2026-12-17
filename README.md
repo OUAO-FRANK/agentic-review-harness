@@ -23,7 +23,7 @@ DiffLedger 是面向 GitHub Pull Request 的证据审查工具。提交一份 un
 python scripts/run_accuracy_experiment.py --output output/accuracy/evaluation.json
 ```
 
-可复现的 PR 评测使用固定提交。给 `scripts/import_github_pr_dataset.py` 的 JSONL 标注清单需提供 `repository`、`pull_request`、`split`、`base_sha`、`head_sha`、`label_reference` 和人工标记的 `expected_findings`。其中 `base_sha` 是标注所用的 merge base，`label_reference` 应指向可供核查的标注版本或记录。导入按这两个 SHA 对应的 diff 进行。
+可复现的 PR 评测使用固定提交。给 `scripts/import_github_pr_dataset.py` 的 JSONL 标注清单需提供 `repository`、`pull_request`、`split`、`base_sha`、`head_sha`、`label_reference` 和人工标记的 `expected_findings`。其中 `base_sha` 是标注所用的 merge base，`label_reference` 应指向可供核查的标注版本或记录。导入时先通过 GitHub 核对 PR 所在仓库的公开状态以及当前记录的 head SHA，再下载两个固定 SHA 对应的 diff。请选择与 GitHub 当前记录的 head 一致的标注快照。
 
 ```powershell
 python scripts/import_github_pr_dataset.py labels.jsonl public-prs.jsonl
