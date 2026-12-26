@@ -44,19 +44,27 @@ def plan_workload(pairs, repeats):
     return measure(lambda: [asdict(group) for group in planner.plan(change)], repeats)
 
 
-def context_workload(symbol_count, repeats):
-    path = "module.py"
-    source = "import math as calc\n" + "".join(
-        f"def handler_{index}(value):\n    return calc.floor(value)\n\n"
-        for index in range(symbol_count)
-    )
-    changed = ChangedFile(path, tuple(range(3, 3 * symbol_count + 1, 3)))
+def _build_context(path, source, added_lines, token_budget, repeats):
+    changed = ChangedFile(path, added_lines)
     change = ChangeSet("a" * 40, "b" * 40, (changed,))
-    group = ReviewGroup.from_paths(change, (path,), "benchmark", token_budget=2400)
+    group = ReviewGroup.from_paths(change, (path,), "benchmark", token_budget=token_budget)
     with TemporaryDirectory() as directory:
         (Path(directory) / path).write_text(source, encoding="utf-8")
         builder = ContextBuilder(directory, change)
         return measure(lambda: asdict(builder.build(group)), repeats)
+
+
+def context_workload(symbol_count, repeats):
+    source = "import math as calc\n" + "".join(
+        f"def handler_{index}(value):\n    return calc.floor(value)\n\n"
+        for index in range(symbol_count)
+    )
+    return _build_context("module.py", source, tuple(range(3, 3 * symbol_count + 1, 3)), 2400, repeats)
+
+
+def changed_lines_workload(line_count, token_budget, repeats):
+    source = "".join(f"value_{index} = {index}\n" for index in range(line_count))
+    return _build_context("values.txt", source, tuple(range(1, line_count + 1)), token_budget, repeats)
 
 
 def token_estimate_workload(repeats):
@@ -130,6 +138,8 @@ if __name__ == "__main__":
         "planner_8000_files": plan_workload(4000, 3),
         "context_40_symbols": context_workload(40, 7),
         "context_8000_symbols": context_workload(8000, 3),
+        "context_12000_lines_8000_tokens": changed_lines_workload(12000, 8000, 3),
+        "context_12000_lines_200000_tokens": changed_lines_workload(12000, 200000, 3),
         "token_estimation_ascii_20_calls": token_estimate_workload(7),
         "task_history_40_tasks": task_history_workload(40, 15),
         "task_history_160000_tasks": task_history_workload(160_000, 15),

@@ -971,8 +971,11 @@ class AgenticReviewer(Reviewer):
             return result
 
         def save(results):
+            failed = []
             for result in results:
                 session["worker_results"][result["run_id"]] = result
+                if result["status"] == "failed":
+                    failed.append(result["run_id"])
                 ledger.trace(
                     "lead-session", "worker_reported",
                     assignment_id=result["assignment_id"], run_id=result["run_id"],
@@ -982,29 +985,27 @@ class AgenticReviewer(Reviewer):
                 self._save_lead_session(task_id, session, ledger)
             saver = getattr(self.store, "save_checkpoint", None)
             if saver and groups:
-                for group_id, scope in groups.items():
-                    assignments_for_group = [
-                        item for item in assignments if item.get("group_id") == group_id
-                    ]
-                    group_results = {
-                        str(item.get("run_id") or item["assignment_id"]):
-                        session["worker_results"].get(
-                            str(item.get("run_id") or item["assignment_id"])
-                        )
-                        for item in assignments_for_group
-                    }
-                    statuses = [item.get("status") for item in group_results.values() if item]
-                    status = (
-                        "failed" if "failed" in statuses else
-                        "completed" if statuses and len(statuses) == len(assignments_for_group)
-                        and all(value == "completed" for value in statuses) else "in_progress"
-                    )
+                # A revision replaces just its original assignment in the group snapshot.
+                revisions = {item["assignment_id"]: item["run_id"] for item in assignments if "run_id" in item}
+                by_group = {item["group_id"]: {} for item in pending}
+                for item in session["delegations"]:
+                    group_id = item["group_id"]
+                    if group_id in by_group:
+                        key = item["assignment_id"]
+                        run_id = revisions.get(key, key)
+                        by_group[group_id][run_id] = session["worker_results"][run_id]
+                for group_id, group_results in by_group.items():
+                    scope = groups[group_id]
+                    complete = all(row["status"] == "completed" for row in group_results.values())
                     saver(
                         task_id, "review-group-" + group_id,
                         {"group_id": group_id, "paths": list(scope.group.paths),
                          "worker_results": group_results},
-                        status, max(1, len(ledger.model_calls)),
+                        "completed" if complete else "failed", max(1, len(ledger.model_calls)),
                     )
+            # Drain all groups and persist successes before the runtime retries this stage.
+            if groups and failed:
+                raise RuntimeError("incomplete group review: " + ", ".join(failed))
 
         if groups is None:
             with ThreadPoolExecutor(max_workers=len(pending)) as pool:

@@ -128,6 +128,95 @@ class LeadWorkerCollaborationTests(unittest.TestCase):
         self.assertEqual([assignments[1]], pending_assignments(assignments, results))
         self.assertEqual([{"rule_id": "SAFE"}], results["group-a:ok"]["findings"])
 
+    def test_group_failure_blocks_finalization_and_resume_only_retries_failed_work(self):
+        paths = ["alpha/app.py", "bravo/app.py"]
+        diff = "".join(DIFF.replace("app.py", path) for path in paths)
+        self.store.update_task_input("task", {
+            "base_sha": "a" * 40, "head_sha": "b" * 40, "enabled_agents": ["lead", "security"],
+        })
+        calls = []
+
+        class Client:
+            def complete_json(self, role, _system, user, ledger=None, max_tokens=None):
+                task = json.loads(json.loads(user)["task"])
+                if role == "lead":
+                    calls.append(task["phase"])
+                    return {"action": "final", "risk_level": "normal", "accepted_finding_indices": []}
+                path = task["changed_files"][0]
+                calls.append(path)
+                if path == paths[0] and calls.count(path) == 1:
+                    raise RuntimeError("temporary model failure")
+                return {"action": "final", "findings": []}
+
+        def harness():
+            reviewer = AgenticReviewer(self.store, Client(), max_concurrent_groups=1)
+            return ReviewHarness(self.store, reviewer, node_retries=0)
+
+        with self.assertRaisesRegex(RuntimeError, "incomplete group review"):
+            harness().run("task", "org/repo", 1, diff)
+        checkpoints = self.store.load_checkpoints("task")
+        self.assertEqual("failed", checkpoints["executing"]["status"])
+        self.assertEqual("FAILED", self.store.get("task")["state"])
+        self.assertNotIn("agentic-summary", checkpoints)
+        self.assertEqual("in_progress", checkpoints["agentic-lead-session"]["status"])
+        self.assertCountEqual(["failed", "completed"], [
+            row["status"] for name, row in checkpoints.items() if name.startswith("review-group-")
+        ])
+        self.assertEqual(["delegate", *paths], calls)
+        harness().resume("task", "org/repo", 1, diff)
+        self.assertEqual(["delegate", *paths, paths[0], "finalize"], calls)
+        checkpoints = self.store.load_checkpoints("task")
+        self.assertEqual("SUCCESS", self.store.get("task")["state"])
+        self.assertEqual("completed", checkpoints["agentic-summary"]["status"])
+        self.assertTrue(all(row["status"] == "completed" for name, row in checkpoints.items()
+                            if name.startswith("review-group-")))
+
+    def test_failed_revision_preserves_peer_results_and_other_group_checkpoints(self):
+        diff = DIFF.replace("app.py", "a/app.py") + DIFF.replace("app.py", "b/app.py")
+        self.store.update_task_input("task", {
+            "base_sha": "a" * 40, "head_sha": "b" * 40,
+            "enabled_agents": ["lead", "security", "correctness-reliability"],
+        })
+
+        class Client(HierarchicalClient):
+            revisions = 0
+
+            def complete_json(self, role, system, user, ledger=None, max_tokens=None):
+                task = json.loads(json.loads(user)["task"])
+                if task.get("phase") == "assess-workers":
+                    self.calls.append((role, task["phase"]))
+                    revision = next(row for row in task["assignments"] if row["worker"] == "security")
+                    return {"action": "final", "revision_requests": [
+                        {"assignment_id": revision["assignment_id"], "guidance": "Check again."},
+                    ]}
+                if role in ("security", "correctness-reliability"):
+                    self.calls.append((role, task["changed_files"][0]))
+                    if task["lead_feedback"]:
+                        self.revisions += 1
+                        if self.revisions == 1:
+                            raise RuntimeError("temporary revision failure")
+                    return {"action": "final", "findings": []}
+                return super().complete_json(role, system, user, ledger, max_tokens)
+
+        def snapshots():
+            return {row["state"]["paths"][0]: row for name, row in self.store.load_checkpoints("task").items()
+                    if name.startswith("review-group-")}
+
+        client = Client()
+        reviewer = AgenticReviewer(self.store, client)
+        ReviewHarness(self.store, reviewer, node_retries=1).run("task", "org/repo", 1, diff)
+        self.assertEqual(2, self.store.load_checkpoints("task")["executing"]["attempt"])
+        self.assertEqual(2, client.revisions)
+        self.assertEqual(3, client.calls.count(("security", "a/app.py")))
+        self.assertEqual(1, client.calls.count(("security", "b/app.py")))
+        self.assertEqual(1, client.calls.count(("correctness-reliability", "a/app.py")))
+        self.assertEqual(1, client.calls.count(("lead", "assess-workers")))
+        self.assertEqual(1, client.calls.count(("lead", "finalize")))
+        self.assertEqual(2, len(snapshots()))
+        for row in snapshots().values():
+            self.assertEqual("completed", row["status"])
+            self.assertEqual(2, len(row["state"]["worker_results"]))
+
     def test_lead_delegates_requests_revision_and_synthesizes(self):
         client = HierarchicalClient()
         reviewer = AgenticReviewer(self.store, client)
