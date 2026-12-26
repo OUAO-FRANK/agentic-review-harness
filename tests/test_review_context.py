@@ -63,6 +63,23 @@ class ContextBuilderTest(unittest.TestCase):
         self.assertEqual(len({item.content_hash for item in bundle.items}), 2)
         self.assertEqual(bundle.total_tokens, sum(estimate_tokens(item.content) for item in bundle.items))
 
+    def test_deep_python_expression_falls_back_without_losing_other_files(self):
+        self.write("a.py", "result = " + "+".join(["1"] * 5000) + "\nshort = 1\n")
+        self.write("b.py", "def other():\n    return 2\n")
+        builder, group = self.context({"a.py": (1, 2), "b.py": (2,)})
+        bundle = builder.build(group, token_budget=100)
+        self.assertEqual([(item.path, item.reason) for item in bundle.items],
+                         [("b.py", "changed-symbol"), ("a.py", "changed-line")])
+
+    def test_large_fallback_only_hashes_selected_lines(self):
+        lines = [f"value_{index} = {index}\n" for index in range(3000)]
+        self.write("values.txt", "".join(lines))
+        builder, group = self.context({"values.txt": tuple(range(1, len(lines) + 1))})
+        with patch("evoagent.review.context.hashlib.sha256", wraps=hashlib.sha256) as digest:
+            bundle = builder.build(group, token_budget=estimate_tokens(lines[0]))
+        self.assertEqual([lines[0]], [item.content for item in bundle.items])
+        self.assertEqual(1, digest.call_count)
+
     def test_exact_budget_prefers_changed_symbol_to_import(self):
         changed = "def fetch():\n    return pathlib.Path.cwd()\n"
         self.write("module.py", "import pathlib\n" + changed)

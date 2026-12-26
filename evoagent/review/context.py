@@ -6,6 +6,7 @@ from bisect import bisect_left
 from collections.abc import Iterable
 from heapq import heappop, heappush
 from io import StringIO
+from itertools import chain
 from pathlib import Path
 
 from ..context_manager import estimate_tokens
@@ -53,7 +54,7 @@ def _python_spans(
     """Extract changed symbols and their imports from sorted changed lines."""
     try:
         tree = ast.parse(source, filename=path)
-    except SyntaxError:
+    except (SyntaxError, RecursionError):
         return {}, []
 
     symbols = []
@@ -94,16 +95,6 @@ def _python_spans(
     return changed_spans, imports
 
 
-def _item(
-    path: str, lines: list[str], start: int, end: int, reason: str, tool: str = "source-line",
-) -> ContextItem:
-    content = "".join(lines[start - 1:end])
-    return ContextItem(
-        path, start, end, content, reason, tool,
-        estimate_tokens(content), hashlib.sha256(content.encode("utf-8")).hexdigest(),
-    )
-
-
 class ContextBuilder:
     """Read source snippets from the supplied checkout of the change's head."""
 
@@ -127,28 +118,34 @@ class ContextBuilder:
 
         items: list[ContextItem] = []
         seen: set[str] = set()
+        covered: dict[tuple[str, int], int] = {}
         total = 0
+        minimum = estimate_tokens("x")
 
-        def keep(item: ContextItem) -> bool:
+        def keep(path: str, start: int, end: int, content: str, reason: str, tool: str = "source-line") -> bool:
             nonlocal total
-            if item.content_hash in seen or any(
-                previous.path == item.path
-                and previous.start_line <= item.start_line
-                and item.end_line <= previous.end_line
-                for previous in items
-            ):
+            if end <= covered.get((path, start), 0) or content in seen:
                 return True
-            if total + item.estimated_tokens > budget:
+            tokens = estimate_tokens(content)
+            if total + tokens > budget:
                 return False
-            items.append(item)
-            seen.add(item.content_hash)
-            total += item.estimated_tokens
+            items.append(ContextItem(
+                path, start, end, content, reason, tool, tokens,
+                hashlib.sha256(content.encode("utf-8")).hexdigest(),
+            ))
+            seen.add(content)
+            total += tokens
+            # Only a single accepted span may cover a candidate. Adjacent spans do not combine.
+            if start < end:
+                for line in range(start, end + 1):
+                    covered[path, line] = max(end, covered.get((path, line), 0))
             return True
 
-        fallback_lines: list[ContextItem] = []
-        imports: list[ContextItem] = []
+        fallback_lines: list[tuple[str, int, str]] = []
+        direct_imports = []
+        other_imports = []
         for path in sorted(group.paths):
-            if total == budget:
+            if budget - total < minimum:
                 break
             added = files[path].added_lines
             if not added:
@@ -174,17 +171,29 @@ class ContextBuilder:
                 dependency_spans = [(start, end, "module-import") for start, end in module_imports]
                 tool = "tree-sitter"
             for (start, end), anchors in sorted(changed_spans.items()):
-                if not keep(_item(path, lines, start, end, "changed-symbol", tool)):
-                    fallback_lines.extend(_item(path, lines, line, line, "changed-line") for line in anchors)
+                if budget - total < minimum:
+                    break
+                if end <= covered.get((path, start), 0):
+                    continue
+                content = "".join(lines[start - 1:end])
+                if not keep(path, start, end, content, "changed-symbol", tool):
+                    fallback_lines.extend((path, line, lines[line - 1]) for line in anchors)
+            if budget - total < minimum:
+                break
             enclosed = {line for anchors in changed_spans.values() for line in anchors}
             fallback_lines.extend(
-                _item(path, lines, line, line, "changed-line")
-                for line in changed_lines if line not in enclosed
+                (path, line, lines[line - 1]) for line in changed_lines if line not in enclosed
             )
-            imports.extend(_item(path, lines, start, end, reason, tool) for start, end, reason in dependency_spans)
+            for start, end, reason in sorted(dependency_spans):
+                queue = direct_imports if reason == "direct-import" else other_imports
+                queue.append((path, start, end, "".join(lines[start - 1:end]), reason, tool))
 
-        for item in fallback_lines:
-            keep(item)
-        for item in sorted(imports, key=lambda item: (item.reason != "direct-import", item.path, item.start_line)):
-            keep(item)
+        for path, line, content in fallback_lines:
+            if budget - total < minimum:
+                break
+            keep(path, line, line, content, "changed-line")
+        for item in chain(direct_imports, other_imports):
+            if budget - total < minimum:
+                break
+            keep(*item)
         return ContextBundle(group.group_id, group.head_sha, budget, total, tuple(items))
