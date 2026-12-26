@@ -32,10 +32,10 @@ class PublicationWorker:
             self._threads.append(thread)
             thread.start()
 
-    def close(self):
+    def close(self, *, wait=False):
         self._stop.set()
         for thread in self._threads:
-            thread.join(timeout=1)
+            thread.join(timeout=None if wait else 1)
 
     def _run(self):
         while not self._stop.is_set():

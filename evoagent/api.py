@@ -595,6 +595,5 @@ def run() -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        service.publisher.close()
-        service.queue.close()
         server.server_close()
+        service.close()

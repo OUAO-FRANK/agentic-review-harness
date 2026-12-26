@@ -3,7 +3,7 @@ import sqlite3
 import tempfile
 import unittest
 from dataclasses import replace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 from evoagent.config import Settings
 from evoagent.service import ReviewService
@@ -25,6 +25,17 @@ class ServiceTests(unittest.TestCase):
 
     def tearDown(self):
         os.unlink(self.path)
+
+    def test_shutdown_drains_workers_before_closing_pool(self):
+        service = ReviewService.__new__(ReviewService)
+        operations = Mock()
+        service.queue = operations.queue
+        service.publisher = operations.publisher
+        service.store = operations.store
+        service.close()
+        self.assertEqual(operations.mock_calls, [
+            call.queue.close(wait=True), call.publisher.close(wait=True), call.store.close(),
+        ])
 
     def test_queued_pr_review_reconciles_comments_after_ambiguous_write(self):
         service = enable_agentic_service(
