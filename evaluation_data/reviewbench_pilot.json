@@ -1,0 +1,53 @@
+{
+  "revision": "64281f31df0863f584544d481463d9efe14d8dfb",
+  "samples": {
+    "konturio_disaster-ninja-fe_1082-a54020e9": {
+      "diff_sha256": "2a238131628e34c686109e9462ff9f006ecef13cc78b5d67a33d628e62d4b21d",
+      "labels_sha256": "4bb8b575d04522069ce714d157b5da196323d09a8725a32c342f168b7d6d3fad"
+    },
+    "konturio_disaster-ninja-fe_1166-72806601": {
+      "diff_sha256": "5c028fa5e57c2784f70f87af20b307aca5889c50488788e22a09a1f88d6c4971",
+      "labels_sha256": "1435a951667bb6bd8c556735315befea82e0f14c8359321b3780954c0e866e47"
+    },
+    "basecamp_omarchy_5203-617eca58": {
+      "diff_sha256": "62740c61ab23afc4958c1db27c3470dbeac594619affc31cade4bf04cb6c058b",
+      "labels_sha256": "64a5c9ee46945c4411f8c88a985677a1ef25bed0be7e52b0231efbd8c0a29bbe"
+    },
+    "FreeRTOS_FreeRTOS-Kernel_1379-c926adcf": {
+      "diff_sha256": "2b714b29ba0a23ccb7fef082ea27d0373c3eb1485c354c515505f506e21b80c0",
+      "labels_sha256": "ac7e6cbdff74a1edae86b34e7b7e9f431cbdd7217a9b51667ef91ad5415be695"
+    },
+    "renedierking_LANdalf_88-bc1698f4": {
+      "diff_sha256": "cbff271a4bca948dfcff5470703aa00988b170b85fb43c2ece85363fa418303a",
+      "labels_sha256": "527ab78b8d3e9c41378716113be7c590d8e8c2a53d0bc89230cf39548580a368"
+    },
+    "semitexa_semitexa-demo_17-2449142d": {
+      "diff_sha256": "d17bff58d6910fed9e16dea4952453a07a434bb59c75357decb8e0334f21918b",
+      "labels_sha256": "6fc5fb1c4282281841746554fb221a9a4c849c1fb93ad8c4edcf3c6396369c21"
+    },
+    "capawesome-team_cli_127-5c1cc1c9": {
+      "diff_sha256": "89aea156462ddea28255dfa7030d6e9f918a86af2dc2cfbd860701ed921876f5",
+      "labels_sha256": "24ff83bc1b8d6d49bed22d8ed98dad7a8287611065131020ccf84d1ab6a31490"
+    },
+    "AA-Factory_aafactory-prototype_17-a1978cb7": {
+      "diff_sha256": "536044f32a3720b70e20720ca88ff0b6320e04baf3dd1f0d6f16420c0a3c50ab",
+      "labels_sha256": "ae659d056f8ef9f43f81133bce6cc679f719e98979551e97d46d870c17efa60c"
+    },
+    "nipoppy_nipoppy_964-9421a714": {
+      "diff_sha256": "217607cbfccd0f6115279be34fe0169488d079d16dcc276bb2ff787d50fec26a",
+      "labels_sha256": "56b2089038740a361b714368db9e46b8a731b3c7d416b5e52ed78dcbb0394f2d"
+    },
+    "hughdidit_DAISy-Agency_274-1c88a238": {
+      "diff_sha256": "40547289c53cff7199378e7dffe2d687615f3a90957823038c60080ab440a54a",
+      "labels_sha256": "e63482cc2626dea25dcc45e94f11de40bb64801f0ab27c10d6a8e4be0c607fda"
+    },
+    "k1LoW_gh-copilot-review_9-f9828193": {
+      "diff_sha256": "092fbbc4c45e368cfff0149316323c9298d43961e061607371f83bfa2a40b3cb",
+      "labels_sha256": "514a3c56c0af31172ba1f435c98668ad4e7e64fa23b3142c39c1028e8ee28a80"
+    },
+    "mareklesko_ProxmoxMCP-Plus_1-b44013c3": {
+      "diff_sha256": "35ba95f2355b5394d265aad2bc373eee6095d7d3350d257c8ae47a4111926e0a",
+      "labels_sha256": "d42c2160b91b72c2979afaea7f1379fb76df773a27d700e66312f0d45a427557"
+    }
+  }
+}

@@ -18,6 +18,12 @@ class RedisTaskQueueTests(unittest.TestCase):
         self.redis.eval.return_value = 1
         self.queue._redis = self.redis
 
+    def test_graceful_close_waits_for_workers_before_releasing_the_stream(self):
+        with patch.object(self.queue, "_executor") as executor:
+            self.queue.close(wait=True)
+            self.assertTrue(self.queue._stop.is_set())
+            executor.shutdown.assert_called_once_with(wait=True)
+
     def finished_entries(self):
         return [call.args[-3] for call in self.redis.eval.call_args_list if call.args[-2] == "finish"]
 

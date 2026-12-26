@@ -126,4 +126,16 @@ class PostgresReviewStorageTests(ReviewStorageContract, unittest.TestCase):
         self.store = self.open_store()
 
     def open_store(self):
-        return PostgresTaskStore(self.dsn)
+        store = PostgresTaskStore(self.dsn)
+        self.addCleanup(store.close)
+        return store
+
+    def test_sequential_transactions_reuse_a_clean_connection(self):
+        from psycopg.pq import TransactionStatus
+
+        with self.store._connect() as conn:
+            first = conn.info.backend_pid
+            conn.execute("SELECT 1")
+        with self.store._connect() as conn:
+            self.assertEqual(first, conn.info.backend_pid)
+            self.assertEqual(TransactionStatus.IDLE, conn.info.transaction_status)

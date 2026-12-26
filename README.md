@@ -35,6 +35,8 @@ python scripts/run_real_pr_benchmark.py public-prs.jsonl --output output/pr-repl
 
 `--verify-results` 在相同的代码、数据和配置下核对逐 PR 评分、汇总指标和置信区间，允许实测耗时浮动。核对失败时，命令退出并保留现有输出。`--verify-manifest` 可单独核对运行清单。
 
+[真实 PR 评测与发布压测](docs/validation/README.md) 包含 12 个公开 PR 的逐项评分、模型 token 用量、Redis 与 PostgreSQL 并发实测、进程中断恢复以及从入队到本机收到评论的 P95。可按同一口径在新机器复跑。
+
 ## 一次审查如何运行
 
 ```text

@@ -20,20 +20,28 @@ from .task_payload import write_task_payload
 class PostgresTaskStore:
     def __init__(self, url: str):
         try:
-            import psycopg
+            from psycopg_pool import ConnectionPool
             from psycopg.rows import dict_row
         except ImportError as exc:
-            raise RuntimeError("PostgreSQL mode requires: pip install psycopg[binary]") from exc
-        self.psycopg = psycopg
-        self.dict_row = dict_row
-        self.url = url
+            raise RuntimeError("PostgreSQL mode requires: pip install psycopg[binary] psycopg-pool") from exc
+        self._pool = ConnectionPool(
+            url, min_size=0, max_size=8, open=True, kwargs={"row_factory": dict_row},
+            check=ConnectionPool.check_connection,
+        )
         self.finding_states = FindingStateStore(self._connect, "%s")
         self.publications = PublicationOutbox(self._connect, "%s")
         self.review_revisions = ReviewRevisionStore(self._connect, "%s")
-        self._init()
+        try:
+            self._init()
+        except Exception:
+            self.close()
+            raise
 
     def _connect(self):
-        return self.psycopg.connect(self.url, row_factory=self.dict_row)
+        return self._pool.connection()
+
+    def close(self) -> None:
+        self._pool.close()
 
     def _init(self) -> None:
         statements = [

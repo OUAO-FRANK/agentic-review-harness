@@ -143,6 +143,14 @@ class ReviewService:
             self._on_dead_letter,
         )
 
+    def close(self) -> None:
+        """Drain task and publication workers before releasing pooled storage."""
+        self.queue.close(wait=True)
+        self.publisher.close(wait=True)
+        close_store = getattr(self.store, "close", None)
+        if close_store:
+            close_store()
+
     def _build_llm_reviewer(self, prompt: str = "") -> OpenAICompatibleReviewer:
         if not self.llm_config:
             raise RuntimeError("no LLM provider is configured")
