@@ -1,0 +1,85 @@
+{
+  "revision": "64281f31df0863f584544d481463d9efe14d8dfb",
+  "samples": {
+    "dotnet_android_11084-ac02d09a": {
+      "diff_sha256": "a258fb4741585ac4b08c1111e8ee25e8c367202ff31380fa04652ec14c92f7ac",
+      "labels_sha256": "1164e8b6afa9e9277adf3dc614e71b4c46b0a125e0ebcafdf663a6056281ed10"
+    },
+    "Nixbug_entebus-android-operator_67-21b50bbb": {
+      "diff_sha256": "bfd4f9ffaf2e5b8b5a9dd9ed49466e98b9f1759ae7c135dee52b83a1e1f624b3",
+      "labels_sha256": "5928eb2a226fe754ceb79540d89f944107c69b1d19523a961d0924300a31dc37"
+    },
+    "wspulse_client-kt_24-bc2ac1a4": {
+      "diff_sha256": "bd58e86493afc2fb0961ed313e0a00054f19030fa0d8d222589176b0fe1c1596",
+      "labels_sha256": "6968931eb334e94a6be7aefd6277cb18fbcd01d07475c00b9deb8eee51124cb7"
+    },
+    "EtienneLescot_n8n-as-code_295-c85d30b5": {
+      "diff_sha256": "776d0ddabba0f3786893a4d11f57733b0dd994dec26c1a9c0f821b7bb8723538",
+      "labels_sha256": "2f674571f94286031768652e21e9938d72574ba4889db053239e021497a2ffd1"
+    },
+    "demaconsulting_TemplateDotNetLibrary_84-917f008d": {
+      "diff_sha256": "bf7588278d6e3ce9628fb9c029402f38a0dec2b1f9c7228fdc52fc0ad2e72add",
+      "labels_sha256": "327e645752355a708e15a69e9409c656942f84692017c6441c8dbe71d573a45c"
+    },
+    "EdV4H_usketch_534-719aa834": {
+      "diff_sha256": "0d77f42ee420870c0832d9882ba5d86cf4389a6c3ef83e36a63729fd35624c23",
+      "labels_sha256": "8815fb924d392e5d6813e8aa6da23254bf8a891dd9e385d5759e52c35785fed0"
+    },
+    "thomHayner_bicycle-repair-stations_6-567f44d4": {
+      "diff_sha256": "5af2078cd0ab7419360f7afecbfb3919c3cb428797059ac648723dce8e1208c5",
+      "labels_sha256": "19bf0d22222f51827b3d90476a43783310a2db5d3c8209c211c1d1029182e806"
+    },
+    "cybershoe_PingBar_4-e40744b3": {
+      "diff_sha256": "e319aa2f848f3a2ecca4408745ec1b35c0ea654c687a9e4e81eff02263c832db",
+      "labels_sha256": "d9b6d70a5cc5fd80c2f7d651f65bc0999f80a5c9eb674c2e7bce7a43fc11b41b"
+    },
+    "PaulStSmith_figlet-comment-generator_32-1d0b6642": {
+      "diff_sha256": "2fd9e45a62dfad1c13ebafa3d0e16ef8d54b3d8a29b8009ccc0830d8992d8ba4",
+      "labels_sha256": "756208738f353a1bfe27ac7f179ffa4ae0de1762eb610a5a5aea9b61380bac24"
+    },
+    "AY2526S2-CS2103T-W14-3_tp_152-e0a9ce03": {
+      "diff_sha256": "f4855378277ed81a99ac26e40bc210e16b5220737bbbcb510897aabd0bd5f907",
+      "labels_sha256": "f8c1fcc76bc318b8f110cc46fd3869a2f201d2b6faf91e27f6429b5f540f70ef"
+    },
+    "muir_libschema_353-0cc504c4": {
+      "diff_sha256": "d81e70e76e5143d83584ffe395102afab7f32d3af4431725d5cb7a6c10f01b5e",
+      "labels_sha256": "d147209310fe6dd79a822b1cb88d6c3471eaef618466fc71923f26a1754ff8a8"
+    },
+    "concord-consortium_collaborative-learning_2816-16329ddc": {
+      "diff_sha256": "d6ec885f6dbce45f81f0d76dcff097b62b6a63eaad17193701dcdf08ca16fbbc",
+      "labels_sha256": "14fc1d1f26597b2e972518b58b24c598f714d3ca2b35f31c00f5693889afb11a"
+    },
+    "ls1intum_Artemis_12479-237b3656": {
+      "diff_sha256": "a499732d75757c75e79c3d98b2087784c0a44bf82e9952bab38b80d970bbdff2",
+      "labels_sha256": "902caadddebbea2d0f92e9ccbdf66dae50b2c8da37dbae5106f4761f5ef1d20f"
+    },
+    "openai_openai-dotnet_1104-1f8fb4c6": {
+      "diff_sha256": "6a95cff89a2e5eb445916ee8fda82b0dc1f8b08ffcf2e2f5bb15ca47bcdb5a6d",
+      "labels_sha256": "3029be6b97e3bd940fdbff1666f1b0851c400b050288642e5690544f0fbd156f"
+    },
+    "bndF1_wavely_198-38986612": {
+      "diff_sha256": "72db1f9aeeb37086e860094a416efda1255b64c90dc5e81f4feff8ab06210936",
+      "labels_sha256": "d2203ee01ce03c7aa17c4e9ff9b8f69dd16dde43f5a6937021e7919479862887"
+    },
+    "ComposioHQ_agent-orchestrator_1277-76652c7c": {
+      "diff_sha256": "41ed954054248583a76d8a557ee9dd50d0344f346b24d523e986e5a661e5ffb5",
+      "labels_sha256": "323375fca0727ca581fc661079f5a924d9a1d45cfb1c76880001981f6ff86d8f"
+    },
+    "Martian-Engineering_lossless-claw_307-9b9a04b6": {
+      "diff_sha256": "6315a7581da72ebebc93c94661d83ce2e11484c84df46b49fffd0f870e38a8d6",
+      "labels_sha256": "311375f67d773fdb922c500a1f9939e8c4ad01fb17f466c25a6599ced5f3f1c1"
+    },
+    "github_copilot-sdk_1049-4f18d31b": {
+      "diff_sha256": "7f5879f71b21797db5277dfc4db4e179b7f78540ce22abb94c91f056130a4210",
+      "labels_sha256": "12c8f90530982694081dbec27670b929d9abd90e42c3334a3e6bbcf706d9ce30"
+    },
+    "jongalloway_DiagramForge_101-8be727e4": {
+      "diff_sha256": "2ec2349ebf97f6de41cd6a673aa7599d95c3fdd18adfdf0a5180b11ae4e4d882",
+      "labels_sha256": "cc8c9461a4584c3056d1c8dd6105264147bcc2924588ac86c42e2ac70c490acb"
+    },
+    "stuckj_mkvdup_180-4177c9e4": {
+      "diff_sha256": "cabddad0c94baa2b042ef66ba91d5d59f62f020f56217aaebce8758f24ead262",
+      "labels_sha256": "47bff04138cc866a3d128899186ea5d157dfb585cc78d4928a4476ff38277251"
+    }
+  }
+}

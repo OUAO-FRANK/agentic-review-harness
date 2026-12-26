@@ -24,7 +24,7 @@ def checked_bytes(data, digest):
     return data
 
 
-def build_case(record, diff, revision):
+def build_case(record, diff, revision, *, split="validation"):
     pr = record["pr"]
     repository = pr["repo"].removeprefix("https://github.com/")
     number = pr["pr_number"]
@@ -45,11 +45,11 @@ def build_case(record, diff, revision):
             "cwe": "", "should_comment": True, "category": label["category"],
         })
     key = record["pr_key"]
-    if not expected:
+    if not expected and split != "holdout":
         raise ValueError(f"{key} has no scoreable labels")
     case = {
         "id": key, "repository": repository, "pull_request": number, "diff": diff,
-        "split": "validation", "expected_findings": expected,
+        "split": split, "expected_findings": expected,
         "source": {
             "kind": "public-github-pr", "public_url": f"https://github.com/{repository}/pull/{number}",
             "base_sha": pr["base"], "head_sha": pr["head"], "label_indices": indices,
@@ -60,8 +60,8 @@ def build_case(record, diff, revision):
     return case
 
 
-def load_pilot(cache):
-    index = json.loads(INDEX.read_bytes())
+def load_pilot(cache, *, manifest=None):
+    index = json.loads((manifest or INDEX).read_bytes())
     revision = index["revision"]
     cache.mkdir(parents=True, exist_ok=True)
 
@@ -82,7 +82,8 @@ def load_pilot(cache):
         mirror = pr["repo"].removeprefix("https://github.com/").replace("/", "_")
         diff = snapshot(key + ".diff", f"repos/review-bench/{mirror}/compare/{pr['base']}...{pr['head']}",
                         hashes["diff_sha256"], "diff")
-        cases.append(build_case(record, diff.decode(), revision))
+        split = "validation" if manifest is None else "holdout"
+        cases.append(build_case(record, diff.decode(), revision, split=split))
     validate_pinned_cases(cases)
     return cases
 
