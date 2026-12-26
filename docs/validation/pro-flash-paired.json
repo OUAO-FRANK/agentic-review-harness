@@ -1,0 +1,1270 @@
+{
+  "protocol": "paired-diff-only-v2",
+  "dataset": "reviewbench_pro_flash_confirm.json",
+  "fixture_count": 20,
+  "models": {
+    "pro": "xopdeepseekv4pro0813",
+    "flash": "xopdeepseekv4flash0731"
+  },
+  "rates_cny_per_million": {
+    "pro": [
+      9,
+      27
+    ],
+    "flash": [
+      3,
+      9
+    ]
+  },
+  "summary": {
+    "pro": {
+      "ms": 265766,
+      "calls": 20,
+      "input_tokens": 217572,
+      "output_tokens": 15552,
+      "location_hits": 10,
+      "location_unmatched": 32,
+      "expected": 92,
+      "comments": 42,
+      "price_cny": 2.378052,
+      "mean_ms": 13288.3,
+      "median_ms": 13423.0,
+      "p95_ms": 22301,
+      "audit": {
+        "unresolved": 27,
+        "confirmed_false": 12,
+        "reference": 3
+      }
+    },
+    "pro_flash": {
+      "ms": 357283,
+      "calls": 40,
+      "input_tokens": 439360,
+      "output_tokens": 19499,
+      "location_hits": 8,
+      "location_unmatched": 22,
+      "expected": 92,
+      "comments": 30,
+      "price_cny": 3.078939,
+      "mean_ms": 17864.2,
+      "median_ms": 17551.5,
+      "p95_ms": 25932,
+      "audit": {
+        "unresolved": 23,
+        "confirmed_false": 4,
+        "reference": 3
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "dotnet_android_11084-ac02d09a",
+      "url": "https://github.com/dotnet/android/pull/11084",
+      "references": [
+        0,
+        1,
+        4,
+        5
+      ],
+      "pro": {
+        "ms": 17513,
+        "calls": 1,
+        "input_tokens": 10473,
+        "output_tokens": 1130
+      },
+      "flash": {
+        "ms": 6179,
+        "calls": 1,
+        "input_tokens": 10726,
+        "output_tokens": 376
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 3,
+          "unmatched": 1,
+          "missed": 1,
+          "matches": [
+            {
+              "candidate": 1,
+              "reference": 0
+            },
+            {
+              "candidate": 3,
+              "reference": 4
+            },
+            {
+              "candidate": 0,
+              "reference": 5
+            }
+          ]
+        },
+        "pro_flash": {
+          "position_hits": 3,
+          "unmatched": 0,
+          "missed": 1,
+          "matches": [
+            {
+              "candidate": 2,
+              "reference": 0
+            },
+            {
+              "candidate": 3,
+              "reference": 4
+            },
+            {
+              "candidate": 0,
+              "reference": 5
+            }
+          ]
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "src/Xamarin.Android.Build.Tasks/Microsoft.Android.Sdk/targets/Microsoft.Android.Sdk.TypeMap.LlvmIr.targets",
+          "line": 274,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        },
+        {
+          "index": 1,
+          "path": "src/Xamarin.Android.Build.Tasks/Tasks/PreTrimmingFixLegacyDesigner.cs",
+          "line": 62,
+          "verdict": "contradicted",
+          "evidence_line": 52,
+          "audit": "unresolved"
+        },
+        {
+          "index": 2,
+          "path": "src/Xamarin.Android.Build.Tasks/Tasks/PreTrimmingFixLegacyDesigner.cs",
+          "line": 68,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        },
+        {
+          "index": 3,
+          "path": "src/Xamarin.Android.Build.Tasks/Tasks/PreTrimmingFixLegacyDesigner.cs",
+          "line": 78,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        }
+      ]
+    },
+    {
+      "id": "Nixbug_entebus-android-operator_67-21b50bbb",
+      "url": "https://github.com/Nixbug/entebus-android-operator/pull/67",
+      "references": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        10
+      ],
+      "pro": {
+        "ms": 19651,
+        "calls": 1,
+        "input_tokens": 11251,
+        "output_tokens": 1108
+      },
+      "flash": {
+        "ms": 5159,
+        "calls": 1,
+        "input_tokens": 11511,
+        "output_tokens": 267
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 0,
+          "unmatched": 3,
+          "missed": 6,
+          "matches": []
+        },
+        "pro_flash": {
+          "position_hits": 0,
+          "unmatched": 1,
+          "missed": 6,
+          "matches": []
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "app/src/main/java/com/nixbug/entebus/data/repository/OperatorAccountRepositoryImpl.kt",
+          "line": 48,
+          "verdict": "contradicted",
+          "evidence_line": 71,
+          "audit": "unresolved"
+        },
+        {
+          "index": 1,
+          "path": "app/src/main/java/com/nixbug/entebus/presentation/screens/personaldetails/PersonalDetailsScreen.kt",
+          "line": 445,
+          "verdict": "contradicted",
+          "evidence_line": 446,
+          "audit": "unresolved"
+        },
+        {
+          "index": 2,
+          "path": "app/src/main/java/com/nixbug/entebus/data/repository/OperatorAccountRepositoryImpl.kt",
+          "line": 57,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        }
+      ]
+    },
+    {
+      "id": "wspulse_client-kt_24-bc2ac1a4",
+      "url": "https://github.com/wspulse/client-kt/pull/24",
+      "references": [
+        13
+      ],
+      "pro": {
+        "ms": 13410,
+        "calls": 1,
+        "input_tokens": 10690,
+        "output_tokens": 745
+      },
+      "flash": {
+        "ms": 4234,
+        "calls": 1,
+        "input_tokens": 10857,
+        "output_tokens": 146
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 0,
+          "unmatched": 2,
+          "missed": 1,
+          "matches": []
+        },
+        "pro_flash": {
+          "position_hits": 0,
+          "unmatched": 2,
+          "missed": 1,
+          "matches": []
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "src/test/kotlin/com/wspulse/client/component/ComponentTestBase.kt",
+          "line": 29,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        },
+        {
+          "index": 1,
+          "path": "src/test/kotlin/com/wspulse/client/component/BasicTest.kt",
+          "line": 84,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        }
+      ]
+    },
+    {
+      "id": "EtienneLescot_n8n-as-code_295-c85d30b5",
+      "url": "https://github.com/EtienneLescot/n8n-as-code/pull/295",
+      "references": [
+        2,
+        3,
+        4,
+        5,
+        9
+      ],
+      "pro": {
+        "ms": 17226,
+        "calls": 1,
+        "input_tokens": 9633,
+        "output_tokens": 1159
+      },
+      "flash": {
+        "ms": 5154,
+        "calls": 1,
+        "input_tokens": 9845,
+        "output_tokens": 189
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 0,
+          "unmatched": 2,
+          "missed": 5,
+          "matches": []
+        },
+        "pro_flash": {
+          "position_hits": 0,
+          "unmatched": 2,
+          "missed": 5,
+          "matches": []
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "packages/cli/src/services/config-service.ts",
+          "line": 861,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        },
+        {
+          "index": 1,
+          "path": "packages/cli/src/core/services/sync-manager.ts",
+          "line": 352,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        }
+      ]
+    },
+    {
+      "id": "demaconsulting_TemplateDotNetLibrary_84-917f008d",
+      "url": "https://github.com/demaconsulting/TemplateDotNetLibrary/pull/84",
+      "references": [
+        0,
+        1,
+        5,
+        6
+      ],
+      "pro": {
+        "ms": 19396,
+        "calls": 1,
+        "input_tokens": 7245,
+        "output_tokens": 1143
+      },
+      "flash": {
+        "ms": 5745,
+        "calls": 1,
+        "input_tokens": 7843,
+        "output_tokens": 343
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 1,
+          "unmatched": 2,
+          "missed": 3,
+          "matches": [
+            {
+              "candidate": 1,
+              "reference": 6
+            }
+          ]
+        },
+        "pro_flash": {
+          "position_hits": 1,
+          "unmatched": 0,
+          "missed": 3,
+          "matches": [
+            {
+              "candidate": 1,
+              "reference": 6
+            }
+          ]
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "lint.bat",
+          "line": 87,
+          "verdict": "contradicted",
+          "evidence_line": 94,
+          "audit": "confirmed_false",
+          "audit_reason": "Batch jumps to the end before the abort handler. The claimed fall-through reverses the actual branch."
+        },
+        {
+          "index": 1,
+          "path": "lint.bat",
+          "line": 41,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        },
+        {
+          "index": 2,
+          "path": "lint.bat",
+          "line": 73,
+          "verdict": "contradicted",
+          "evidence_line": 63,
+          "audit": "unresolved"
+        }
+      ]
+    },
+    {
+      "id": "EdV4H_usketch_534-719aa834",
+      "url": "https://github.com/EdV4H/usketch/pull/534",
+      "references": [
+        2,
+        3,
+        4,
+        6,
+        11,
+        12,
+        13,
+        14
+      ],
+      "pro": {
+        "ms": 22301,
+        "calls": 1,
+        "input_tokens": 11716,
+        "output_tokens": 1300
+      },
+      "flash": {
+        "ms": 3631,
+        "calls": 1,
+        "input_tokens": 11737,
+        "output_tokens": 90
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 0,
+          "unmatched": 1,
+          "missed": 8,
+          "matches": []
+        },
+        "pro_flash": {
+          "position_hits": 0,
+          "unmatched": 1,
+          "missed": 8,
+          "matches": []
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "packages/shared/src/utils/rotation.ts",
+          "line": 18,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        }
+      ]
+    },
+    {
+      "id": "thomHayner_bicycle-repair-stations_6-567f44d4",
+      "url": "https://github.com/thomHayner/bicycle-repair-stations/pull/6",
+      "references": [
+        3,
+        8
+      ],
+      "pro": {
+        "ms": 5433,
+        "calls": 1,
+        "input_tokens": 9514,
+        "output_tokens": 276
+      },
+      "flash": {
+        "ms": 2617,
+        "calls": 1,
+        "input_tokens": 9549,
+        "output_tokens": 97
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 0,
+          "unmatched": 1,
+          "missed": 2,
+          "matches": []
+        },
+        "pro_flash": {
+          "position_hits": 0,
+          "unmatched": 1,
+          "missed": 2,
+          "matches": []
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "src/components/Map/StationMarker.tsx",
+          "line": 88,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        }
+      ]
+    },
+    {
+      "id": "cybershoe_PingBar_4-e40744b3",
+      "url": "https://github.com/cybershoe/PingBar/pull/4",
+      "references": [
+        0,
+        1,
+        3,
+        10,
+        12
+      ],
+      "pro": {
+        "ms": 9347,
+        "calls": 1,
+        "input_tokens": 10410,
+        "output_tokens": 529
+      },
+      "flash": {
+        "ms": 4170,
+        "calls": 1,
+        "input_tokens": 10533,
+        "output_tokens": 106
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 0,
+          "unmatched": 1,
+          "missed": 5,
+          "matches": []
+        },
+        "pro_flash": {
+          "position_hits": 0,
+          "unmatched": 0,
+          "missed": 5,
+          "matches": []
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "settings.py",
+          "line": 70,
+          "verdict": "contradicted",
+          "evidence_line": 62,
+          "audit": "confirmed_false",
+          "audit_reason": "Python binds self._option_selected when the method is read on the instance. The alleged missing receiver does not follow."
+        }
+      ]
+    },
+    {
+      "id": "PaulStSmith_figlet-comment-generator_32-1d0b6642",
+      "url": "https://github.com/PaulStSmith/figlet-comment-generator/pull/32",
+      "references": [
+        0,
+        2,
+        3,
+        5,
+        6,
+        8,
+        9
+      ],
+      "pro": {
+        "ms": 5900,
+        "calls": 1,
+        "input_tokens": 13199,
+        "output_tokens": 267
+      },
+      "flash": {
+        "ms": 3662,
+        "calls": 1,
+        "input_tokens": 13197,
+        "output_tokens": 102
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 0,
+          "unmatched": 1,
+          "missed": 7,
+          "matches": []
+        },
+        "pro_flash": {
+          "position_hits": 0,
+          "unmatched": 1,
+          "missed": 7,
+          "matches": []
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": ".github/workflows/ci.yml",
+          "line": 84,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "confirmed_false",
+          "audit_reason": "The comment withdraws its own enum mismatch and points at an unrelated workflow."
+        }
+      ]
+    },
+    {
+      "id": "AY2526S2-CS2103T-W14-3_tp_152-e0a9ce03",
+      "url": "https://github.com/AY2526S2-CS2103T-W14-3/tp/pull/152",
+      "references": [
+        3,
+        32
+      ],
+      "pro": {
+        "ms": 13436,
+        "calls": 1,
+        "input_tokens": 11678,
+        "output_tokens": 741
+      },
+      "flash": {
+        "ms": 4023,
+        "calls": 1,
+        "input_tokens": 11721,
+        "output_tokens": 145
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 1,
+          "unmatched": 1,
+          "missed": 1,
+          "matches": [
+            {
+              "candidate": 1,
+              "reference": 3
+            }
+          ]
+        },
+        "pro_flash": {
+          "position_hits": 1,
+          "unmatched": 1,
+          "missed": 1,
+          "matches": [
+            {
+              "candidate": 1,
+              "reference": 3
+            }
+          ]
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "src/main/java/seedu/address/model/ModelManager.java",
+          "line": 279,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        },
+        {
+          "index": 1,
+          "path": "src/main/java/seedu/address/storage/JsonSerializableAddressBook.java",
+          "line": 29,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "reference",
+          "semantic_reference": 3
+        }
+      ]
+    },
+    {
+      "id": "muir_libschema_353-0cc504c4",
+      "url": "https://github.com/muir/libschema/pull/353",
+      "references": [
+        0,
+        1,
+        2,
+        5,
+        7,
+        28,
+        31
+      ],
+      "pro": {
+        "ms": 6247,
+        "calls": 1,
+        "input_tokens": 9174,
+        "output_tokens": 263
+      },
+      "flash": {
+        "ms": 3953,
+        "calls": 1,
+        "input_tokens": 9218,
+        "output_tokens": 117
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 1,
+          "unmatched": 0,
+          "missed": 6,
+          "matches": [
+            {
+              "candidate": 0,
+              "reference": 0
+            }
+          ]
+        },
+        "pro_flash": {
+          "position_hits": 1,
+          "unmatched": 0,
+          "missed": 6,
+          "matches": [
+            {
+              "candidate": 0,
+              "reference": 0
+            }
+          ]
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "apply.go",
+          "line": 462,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        }
+      ]
+    },
+    {
+      "id": "concord-consortium_collaborative-learning_2816-16329ddc",
+      "url": "https://github.com/concord-consortium/collaborative-learning/pull/2816",
+      "references": [
+        0,
+        3,
+        4,
+        6,
+        10,
+        24
+      ],
+      "pro": {
+        "ms": 14443,
+        "calls": 1,
+        "input_tokens": 10877,
+        "output_tokens": 885
+      },
+      "flash": {
+        "ms": 6502,
+        "calls": 1,
+        "input_tokens": 11227,
+        "output_tokens": 348
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 1,
+          "unmatched": 3,
+          "missed": 5,
+          "matches": [
+            {
+              "candidate": 2,
+              "reference": 0
+            }
+          ]
+        },
+        "pro_flash": {
+          "position_hits": 0,
+          "unmatched": 2,
+          "missed": 6,
+          "matches": []
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "src/components/tiles/editable-tile-title.tsx",
+          "line": 95,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        },
+        {
+          "index": 1,
+          "path": "src/components/tiles/tile-component.tsx",
+          "line": 628,
+          "verdict": "contradicted",
+          "evidence_line": 624,
+          "audit": "confirmed_false",
+          "audit_reason": "The comment explicitly rules out the alleged loop and withdraws the claim."
+        },
+        {
+          "index": 2,
+          "path": "src/plugins/bar-graph/chart-area.tsx",
+          "line": 124,
+          "verdict": "contradicted",
+          "evidence_line": 105,
+          "audit": "confirmed_false",
+          "audit_reason": "The last sentence explicitly rules out the claimed null dereference."
+        },
+        {
+          "index": 3,
+          "path": "src/hooks/create-clue-tile-strategy.ts",
+          "line": 29,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "confirmed_false",
+          "audit_reason": "It requests a preference in focus ordering and explicitly disclaims a defect."
+        }
+      ]
+    },
+    {
+      "id": "ls1intum_Artemis_12479-237b3656",
+      "url": "https://github.com/ls1intum/Artemis/pull/12479",
+      "references": [
+        0,
+        1,
+        5,
+        6,
+        19
+      ],
+      "pro": {
+        "ms": 7850,
+        "calls": 1,
+        "input_tokens": 12752,
+        "output_tokens": 404
+      },
+      "flash": {
+        "ms": 2773,
+        "calls": 1,
+        "input_tokens": 12778,
+        "output_tokens": 101
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 0,
+          "unmatched": 1,
+          "missed": 5,
+          "matches": []
+        },
+        "pro_flash": {
+          "position_hits": 0,
+          "unmatched": 1,
+          "missed": 5,
+          "matches": []
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "run-e2e-tests-local-fast.sh",
+          "line": 125,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "confirmed_false",
+          "audit_reason": "The punctuation is inside a shell comment, with no change to executable syntax."
+        }
+      ]
+    },
+    {
+      "id": "openai_openai-dotnet_1104-1f8fb4c6",
+      "url": "https://github.com/openai/openai-dotnet/pull/1104",
+      "references": [
+        4
+      ],
+      "pro": {
+        "ms": 8290,
+        "calls": 1,
+        "input_tokens": 8861,
+        "output_tokens": 387
+      },
+      "flash": {
+        "ms": 3872,
+        "calls": 1,
+        "input_tokens": 9000,
+        "output_tokens": 133
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 0,
+          "unmatched": 1,
+          "missed": 1,
+          "matches": []
+        },
+        "pro_flash": {
+          "position_hits": 0,
+          "unmatched": 0,
+          "missed": 1,
+          "matches": []
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "src/Utility/OpenAIClientUtilities.cs",
+          "line": 46,
+          "verdict": "contradicted",
+          "evidence_line": 48,
+          "audit": "confirmed_false",
+          "audit_reason": "The comment says the shared implementation already had this logic before the change."
+        }
+      ]
+    },
+    {
+      "id": "bndF1_wavely_198-38986612",
+      "url": "https://github.com/bndF1/wavely/pull/198",
+      "references": [
+        3,
+        4,
+        6,
+        13
+      ],
+      "pro": {
+        "ms": 11848,
+        "calls": 1,
+        "input_tokens": 9876,
+        "output_tokens": 657
+      },
+      "flash": {
+        "ms": 4466,
+        "calls": 1,
+        "input_tokens": 9951,
+        "output_tokens": 147
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 1,
+          "unmatched": 1,
+          "missed": 3,
+          "matches": [
+            {
+              "candidate": 0,
+              "reference": 3
+            }
+          ]
+        },
+        "pro_flash": {
+          "position_hits": 1,
+          "unmatched": 1,
+          "missed": 3,
+          "matches": [
+            {
+              "candidate": 0,
+              "reference": 3
+            }
+          ]
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "src/app/core/services/radio-api.service.ts",
+          "line": 46,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        },
+        {
+          "index": 1,
+          "path": "src/app/core/services/radio-api.service.ts",
+          "line": 73,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        }
+      ]
+    },
+    {
+      "id": "ComposioHQ_agent-orchestrator_1277-76652c7c",
+      "url": "https://github.com/ComposioHQ/agent-orchestrator/pull/1277",
+      "references": [
+        1,
+        2,
+        11,
+        13,
+        14
+      ],
+      "pro": {
+        "ms": 5178,
+        "calls": 1,
+        "input_tokens": 7899,
+        "output_tokens": 228
+      },
+      "flash": {
+        "ms": 3719,
+        "calls": 1,
+        "input_tokens": 7906,
+        "output_tokens": 94
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 0,
+          "unmatched": 1,
+          "missed": 5,
+          "matches": []
+        },
+        "pro_flash": {
+          "position_hits": 0,
+          "unmatched": 1,
+          "missed": 5,
+          "matches": []
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "packages/cli/src/lib/script-runner.ts",
+          "line": 42,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        }
+      ]
+    },
+    {
+      "id": "Martian-Engineering_lossless-claw_307-9b9a04b6",
+      "url": "https://github.com/Martian-Engineering/lossless-claw/pull/307",
+      "references": [
+        4
+      ],
+      "pro": {
+        "ms": 23297,
+        "calls": 1,
+        "input_tokens": 12506,
+        "output_tokens": 1476
+      },
+      "flash": {
+        "ms": 7176,
+        "calls": 1,
+        "input_tokens": 13203,
+        "output_tokens": 346
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 0,
+          "unmatched": 4,
+          "missed": 1,
+          "matches": []
+        },
+        "pro_flash": {
+          "position_hits": 0,
+          "unmatched": 4,
+          "missed": 1,
+          "matches": []
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "src/compaction.ts",
+          "line": 483,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        },
+        {
+          "index": 1,
+          "path": "src/compaction.ts",
+          "line": 505,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        },
+        {
+          "index": 2,
+          "path": "src/compaction.ts",
+          "line": 507,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        },
+        {
+          "index": 3,
+          "path": "src/compaction.ts",
+          "line": 486,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "confirmed_false",
+          "audit_reason": "Number.isFinite does not coerce a numeric string. The proposed premise is false."
+        }
+      ]
+    },
+    {
+      "id": "github_copilot-sdk_1049-4f18d31b",
+      "url": "https://github.com/github/copilot-sdk/pull/1049",
+      "references": [
+        0,
+        1,
+        2,
+        3,
+        5,
+        7,
+        9,
+        15,
+        21,
+        23
+      ],
+      "pro": {
+        "ms": 19233,
+        "calls": 1,
+        "input_tokens": 13603,
+        "output_tokens": 1304
+      },
+      "flash": {
+        "ms": 6350,
+        "calls": 1,
+        "input_tokens": 14065,
+        "output_tokens": 418
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 1,
+          "unmatched": 3,
+          "missed": 9,
+          "matches": [
+            {
+              "candidate": 2,
+              "reference": 7
+            }
+          ]
+        },
+        "pro_flash": {
+          "position_hits": 1,
+          "unmatched": 2,
+          "missed": 9,
+          "matches": [
+            {
+              "candidate": 2,
+              "reference": 7
+            }
+          ]
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "go/definetool.go",
+          "line": 111,
+          "verdict": "supported",
+          "evidence_line": null,
+          "audit": "reference",
+          "semantic_reference": 5
+        },
+        {
+          "index": 1,
+          "path": "nodejs/src/types.ts",
+          "line": 260,
+          "verdict": "supported",
+          "evidence_line": null,
+          "audit": "unresolved"
+        },
+        {
+          "index": 2,
+          "path": "python/copilot/tools.py",
+          "line": 283,
+          "verdict": "supported",
+          "evidence_line": null,
+          "audit": "unresolved"
+        },
+        {
+          "index": 3,
+          "path": "nodejs/src/types.ts",
+          "line": 290,
+          "verdict": "contradicted",
+          "evidence_line": 300,
+          "audit": "confirmed_false",
+          "audit_reason": "The stated cross-language difference conflicts with all three truthiness checks."
+        }
+      ]
+    },
+    {
+      "id": "jongalloway_DiagramForge_101-8be727e4",
+      "url": "https://github.com/jongalloway/DiagramForge/pull/101",
+      "references": [
+        0,
+        2,
+        3,
+        18,
+        20
+      ],
+      "pro": {
+        "ms": 18841,
+        "calls": 1,
+        "input_tokens": 7757,
+        "output_tokens": 1228
+      },
+      "flash": {
+        "ms": 4600,
+        "calls": 1,
+        "input_tokens": 8290,
+        "output_tokens": 267
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 0,
+          "unmatched": 3,
+          "missed": 5,
+          "matches": []
+        },
+        "pro_flash": {
+          "position_hits": 0,
+          "unmatched": 2,
+          "missed": 5,
+          "matches": []
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "src/DiagramForge/Rendering/SvgNodeWriter.cs",
+          "line": 153,
+          "verdict": "contradicted",
+          "evidence_line": 142,
+          "audit": "confirmed_false",
+          "audit_reason": "The analyst withdraws this claim and describes the guard that still renders labels."
+        },
+        {
+          "index": 1,
+          "path": "src/DiagramForge/Rendering/SvgNodeWriter.cs",
+          "line": 153,
+          "verdict": "supported",
+          "evidence_line": null,
+          "audit": "reference",
+          "semantic_reference": 0
+        },
+        {
+          "index": 2,
+          "path": "src/DiagramForge/Rendering/SvgNodeWriter.cs",
+          "line": 329,
+          "verdict": "unproven",
+          "evidence_line": null,
+          "audit": "unresolved"
+        }
+      ]
+    },
+    {
+      "id": "stuckj_mkvdup_180-4177c9e4",
+      "url": "https://github.com/stuckj/mkvdup/pull/180",
+      "references": [
+        2,
+        5,
+        13,
+        14
+      ],
+      "pro": {
+        "ms": 6926,
+        "calls": 1,
+        "input_tokens": 18458,
+        "output_tokens": 322
+      },
+      "flash": {
+        "ms": 3532,
+        "calls": 1,
+        "input_tokens": 18631,
+        "output_tokens": 115
+      },
+      "comparison": {
+        "pro": {
+          "position_hits": 1,
+          "unmatched": 0,
+          "missed": 3,
+          "matches": [
+            {
+              "candidate": 0,
+              "reference": 5
+            }
+          ]
+        },
+        "pro_flash": {
+          "position_hits": 0,
+          "unmatched": 0,
+          "missed": 4,
+          "matches": []
+        }
+      },
+      "comments": [
+        {
+          "index": 0,
+          "path": "internal/matcher/matcher_parallel.go",
+          "line": 443,
+          "verdict": "contradicted",
+          "evidence_line": 429,
+          "audit": "confirmed_false",
+          "audit_reason": "The explanation explicitly demonstrates the bounded loop and withdraws its own comment."
+        }
+      ]
+    }
+  ]
+}

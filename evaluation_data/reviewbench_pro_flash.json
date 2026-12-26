@@ -1,0 +1,81 @@
+{
+  "revision": "64281f31df0863f584544d481463d9efe14d8dfb",
+  "samples": {
+    "NIAEFEUP_enei_194-0442935c": {
+      "diff_sha256": "ece1a16e621a62863cbef988b4ef6900a3fae64a11f9f68fec3a3312eb5f5462",
+      "labels_sha256": "46219548be8a0428578fe1bb30fcfb7b05f422473e598f387965ec1c79ffb2df"
+    },
+    "sdsykes_fastimage_165-8fc7cd32": {
+      "diff_sha256": "bc53c602368287b1ee4e2609d9efedaac3a6dc7b6de50205a024e7a392ef251c",
+      "labels_sha256": "c8b8ec35d969cabeed47f2b8ce48e3e42b7cccdcf7dcf72e4403a0fdb87a2707"
+    },
+    "cli_cli_13175-75909ed2": {
+      "diff_sha256": "511332f08e46bfbb2e08286a0ef2db66ce8128ded951bfa21706e8c66b01d3fa",
+      "labels_sha256": "243a0df9b4f167d29251992f8019c11f04bb753974b89720576f79318be64a23"
+    },
+    "Alan-Jowett_sonde_148-c58a06a5": {
+      "diff_sha256": "f2c372439cc150371e4b4028dfd3b14c449bd13e8d5f44bdd15803b7a851d735",
+      "labels_sha256": "51475e8a99b49762db77652f5daf3cc900ef00947b0990939fb2c3fb108ab46a"
+    },
+    "motif-ui_motifreact_34-cb636a17": {
+      "diff_sha256": "1e3e2ae0f6766e7edb6679f5f812c6875997b2ca659dd94fdd64c6bbda97eb0d",
+      "labels_sha256": "a014568d016ea692b310a63a1b81e41f4ddda66279b0e39ba8024aedcbe16eea"
+    },
+    "ROCm_TransferBench_256-1cfd8bd9": {
+      "diff_sha256": "c575c8fd4379f651b1510ba5177153d0651adcce8b7c36cdcaaf1f1aac6cdddd",
+      "labels_sha256": "63b9c369e025a830548da58117e4aa7dcda38cb1ab6ca116d92976a93ae562a0"
+    },
+    "rcrsr_rill_53-2ed44caf": {
+      "diff_sha256": "00c35f18070088080a8dc9b980af884fe363fda5cabf5fa5172b10b16beadb84",
+      "labels_sha256": "078d0dd38d01e6124479995513ef2d484065f8903aeb2ec1e3e70b46d0a28dc7"
+    },
+    "zircote_nsip-example_27-b6e16d4e": {
+      "diff_sha256": "890a838efc45969d4a89175c905bd1c1a3ac22cc7603a947f77b49b99d943786",
+      "labels_sha256": "05db45726b96e549a8cf22c614b37a5f5c943d29ef961239422d928c427427cd"
+    },
+    "OpenDevicePartnership_embedded-services_793-f63a0246": {
+      "diff_sha256": "50d2af01c44f1ac68435456a3e098228a617f9ec9b56423a6b2f726de8d4a982",
+      "labels_sha256": "39284e3752a47a8c6b35a9cb1bfb7c829ed7ea055e72f5797e5c882b5e4e1f1b"
+    },
+    "MatthewPeterKelly_fractal-renderer_163-0d3f5f18": {
+      "diff_sha256": "69889c824ad2da2374a9921cfc057d272e3931c559c6ef7c96d6fa88e50d5b84",
+      "labels_sha256": "c796a76e63b544000f5248da46e052fd23ad9f9f6b3a57fe15e78939f2c881a6"
+    },
+    "ZhuoZhuoCrayon_throttled-py_135-94c7df60": {
+      "diff_sha256": "a59dc493eddcf335e8da134bc9ab6107cd4ef4137e077bc37b673f2794d10a28",
+      "labels_sha256": "5475006436f33041d23aa6800d729daa78cfafc49a71b20840abdaa30f9512b0"
+    },
+    "andresharpe_dotbot_131-cf5016a1": {
+      "diff_sha256": "9843d80c5bd08fe038a5c13082478aababe93011cd05498462ec1c327941d5be",
+      "labels_sha256": "3ce55ef8f89452cc9029ccbee5090b6fcdfb230fdbab694a62c7d16d85edcd6a"
+    },
+    "wspulse_client-ts_20-2c7574bc": {
+      "diff_sha256": "ddec76c801cde8eb112223c71c788d679af25a1d7802ad8fac9cb9ee1997125f",
+      "labels_sha256": "f3b49fa390caf52caa816a029000b30a784c296a2bb00481722116027fe9c392"
+    },
+    "vndee_memex_6-e392a168": {
+      "diff_sha256": "96203365764a710464f9af221621f52f00d1064d5812cddbc74a07d1739bb1ab",
+      "labels_sha256": "33aab34e04cd24da0a1689ae13edf618e1bb52ba280537de112c81b2a7b20981"
+    },
+    "brianc_node-postgres_3650-b922f0dd": {
+      "diff_sha256": "72067ebf5b4416292c2213e9a985f0cb0cd58817d5832a6609c2694e20434bc8",
+      "labels_sha256": "dd94751733c1779a6006ee1cabef100097b12d9d7725f04bc767684b15c09c16"
+    },
+    "charmbracelet_catwalk_268-69124a43": {
+      "diff_sha256": "91d36617da744bc51f39e51cb9b81b6264325b3bedd1bf456ad3297afe7b71ec",
+      "labels_sha256": "9d9454e5940d8d77fb77e5a0310409891d52e018a276a8d20057d6fcb9bc41ad"
+    },
+    "semitexa_semitexa-core_38-bc76e026": {
+      "diff_sha256": "190a1709720e40509b15838c715f009c254b70334926c9ea7fa15b42064c7b47",
+      "labels_sha256": "1bb5a00be9b61dc39e7f34954d657ae68c84029d46933880f85a8bcaa4f87ebb"
+    },
+    "rulecom_rule-io-sdk_36-778a137b": {
+      "diff_sha256": "674f5975c2a451182ceb9f076bf07c368cbeca95e44790b7d4e5f44a0e14b3f5",
+      "labels_sha256": "5d09221fe95ba9578815627aa01ff989bb8909b3e12fea8309bc8051802771df"
+    },
+    "gtronset_tablo-legacy-m3u_30-051c9cf3": {
+      "diff_sha256": "ccdf5426d308570b45213f8f6bef9734208ea54592861dff5ad016068e6f887f",
+      "labels_sha256": "d86230a942be1b7f72e5c47b91645f18394ee7aab80e5c7a0e7ead9d8500bebf"
+    }
+  }
+}
