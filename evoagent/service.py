@@ -26,6 +26,7 @@ from .models import ReviewReport, TaskState, TraceEvent
 from .observability import AlertManager, Observability
 from .postgres_store import create_store
 from .publication_outbox import PublicationWorker
+from .review.coverage import inventory
 from .review.incremental import StalePullRequest, normalize_sha, pull_revision, select_diff
 from .review.policy import CAPACITY, Policies
 from .review.diagnostics import import_sarif
@@ -308,13 +309,22 @@ class ReviewService:
         } for skill in self._active_agent_skills(tenant_id)]
 
     def _validate_review(self, repository: str, diff: str) -> None:
-        if not repository or len(repository) > 250:
+        if not isinstance(repository, str) or not repository.strip() or len(repository) > 250:
             raise ValueError("repository is required and must be at most 250 characters")
-        size = len(diff.encode("utf-8"))
-        if size == 0:
+        if not isinstance(diff, str) or not diff.strip():
             raise ValueError("diff is required")
+        size = len(diff.encode("utf-8"))
         if size > self.settings.max_diff_bytes:
             raise ValueError("diff exceeds maximum size of %d bytes" % self.settings.max_diff_bytes)
+        # Recognizable partial patches still need a coverage report, including pure deletions.
+        files = inventory(diff)
+        if not files or any(not item.get("path") for item in files):
+            raise ValueError("expected a unified diff with file headers")
+
+    @staticmethod
+    def _validate_pr(number):
+        if type(number) is not int or not 0 < number < 2**31:
+            raise ValueError("pull_request must be a positive 32-bit integer")
 
     def _require_agentic_model(self) -> None:
         if self.settings.review_engine == "agentic" and self.chat_client is None:
@@ -325,10 +335,18 @@ class ReviewService:
         tenant_id: str, mode: str, repository_root: str, enabled_agents: list | None,
         enabled_skills: list | None, base_sha: str | None, head_sha: str | None,
         github_issue_url: str = "", installation_id: int | None = None, queued: bool = False, sarif=None,
+        actor=None,
     ) -> str:
         self._validate_review(repository, diff)
+        if pull_request is not None:
+            self._validate_pr(pull_request)
+        if not isinstance(repository_root, str) or not isinstance(mode, str):
+            raise ValueError("repository_root and mode must be strings")
+        for name, selected in (("enabled_agents", enabled_agents), ("enabled_skills", enabled_skills)):
+            if selected is not None and (not isinstance(selected, list) or not all(isinstance(v, str) for v in selected)):
+                raise ValueError(f"{name} must be an array of names")
         if self.settings.review_engine == "local":
-            if mode not in ("", "local", None) or enabled_skills or enabled_agents:
+            if mode not in ("", "local") or enabled_skills or enabled_agents:
                 raise ValueError("Local review does not use model roles or agent skills")
         else:
             RunMode.parse(mode)
@@ -350,6 +368,7 @@ class ReviewService:
         task_id = str(uuid.uuid4())
         self._persist_review_task(task_id, repository, pull_request, tenant_id, source, {
             **_diff_metadata(diff),
+            **({"requested_by": actor} if actor else {}),
             "repository_root": repository_root,
             "enabled_agents": enabled_agents or [],
             "enabled_skills": enabled_skills or [],
@@ -393,12 +412,12 @@ class ReviewService:
         source: str = "api", tenant_id: str = "default", mode: str = "",
         repository_root: str = "", enabled_agents: Optional[list] = None,
         enabled_skills: Optional[list] = None,
-        base_sha: Optional[str] = None, head_sha: Optional[str] = None, sarif=None,
+        base_sha: Optional[str] = None, head_sha: Optional[str] = None, sarif=None, actor=None,
     ) -> Dict[str, Any]:
         task_id = self._create_task(
             repository, diff, pull_request, source=source, tenant_id=tenant_id, mode=mode,
             repository_root=repository_root, enabled_agents=enabled_agents, enabled_skills=enabled_skills,
-            base_sha=base_sha, head_sha=head_sha, sarif=sarif,
+            base_sha=base_sha, head_sha=head_sha, sarif=sarif, actor=actor,
         )
         task = self.store.get(task_id, tenant_id)
         report = self._execute_review(task, diff, span_name="review")
@@ -410,12 +429,12 @@ class ReviewService:
         tenant_id: str = "default", mode: str = "", repository_root: str = "",
         enabled_agents: Optional[list] = None,
         enabled_skills: Optional[list] = None,
-        base_sha: Optional[str] = None, head_sha: Optional[str] = None, sarif=None,
+        base_sha: Optional[str] = None, head_sha: Optional[str] = None, sarif=None, actor=None,
     ) -> Dict[str, Any]:
         task_id = self._create_task(
             repository, diff, pull_request, source=source, tenant_id=tenant_id, mode=mode,
             repository_root=repository_root, enabled_agents=enabled_agents, enabled_skills=enabled_skills,
-            base_sha=base_sha, head_sha=head_sha, sarif=sarif,
+            base_sha=base_sha, head_sha=head_sha, sarif=sarif, actor=actor,
             github_issue_url=github_issue_url, installation_id=installation_id, queued=True,
         )
         self._enqueue_task(task_id, tenant_id, initial=True)
@@ -654,8 +673,9 @@ class ReviewService:
         repository = (payload.get("repository") or {}).get("full_name", "")
         number = payload.get("number")
         diff_url = pull.get("diff_url")
-        if not valid_repository(repository) or type(number) is not int or number < 1 or not diff_url:
+        if not valid_repository(repository) or not diff_url:
             raise ValueError("invalid GitHub pull_request payload")
+        self._validate_pr(number)
         self._authorize_repository(tenant_id, repository)
         revision = pull_revision(pull)
         github = {
@@ -803,8 +823,6 @@ class ReviewService:
     ) -> None:
         if enabled_skills is None:
             return
-        if not all(isinstance(item, str) for item in enabled_skills):
-            raise ValueError("enabled_skills must contain Agent Skill names")
         available = {skill.name for skill in self._active_agent_skills(tenant_id)}
         unknown = set(enabled_skills).difference(available)
         if unknown:

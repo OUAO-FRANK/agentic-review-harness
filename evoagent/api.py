@@ -1,9 +1,11 @@
 import hashlib
 import json
+import logging
 import mimetypes
 import os
 import re
 import urllib.parse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict
@@ -115,7 +117,33 @@ class ApiHandler(BaseHTTPRequestHandler):
             raise ValueError("JSON root must be an object")
         return value
 
+    @contextmanager
+    def _api_errors(self):
+        try:
+            yield
+        except ValueError as exc:
+            self._send_json(400, {"error": str(exc)})
+        except PermissionError as exc:
+            self._send_json(403, {"error": str(exc)})
+        except Exception:
+            metrics.inc("http_errors_total")
+            logging.getLogger(__name__).exception("Request failed in %s handler", self.command)
+            self._send_json(500, {"error": "operation failed"})
+
+    @staticmethod
+    def _limit(query, default):
+        raw = query.get("limit")
+        if raw is None:
+            return default
+        if len(raw) != 1 or not re.fullmatch(r"[0-9]{1,3}", raw[0]) or not 1 <= int(raw[0]) <= 500:
+            raise ValueError("limit must be an integer between 1 and 500")
+        return int(raw[0])
+
     def do_GET(self) -> None:
+        with self._api_errors():
+            self._get()
+
+    def _get(self) -> None:
         parsed_url = urllib.parse.urlparse(self.path)
         path = parsed_url.path
         query = urllib.parse.parse_qs(parsed_url.query)
@@ -215,7 +243,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/tasks":
             self._send_json(200, {"tasks": self.service.store.list_tasks(
-                int(query.get("limit", [50])[0]), principal.tenant_id)})
+                self._limit(query, 50), principal.tenant_id)})
             return
         if path == "/api/skills":
             self._send_json(200, {
@@ -240,7 +268,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                 self._send_json(403, {"error": "permission denied"})
                 return
             self._send_json(200, {"events": self.service.store.list_audit(
-                principal.tenant_id, int(query.get("limit", [100])[0])
+                principal.tenant_id, self._limit(query, 100)
             )})
             return
         if path == "/api/alerts":
@@ -262,7 +290,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                 self._send_json(403, {"error": "permission denied"})
                 return
             self._send_json(200, {"messages": self.service.dead_letters(
-                principal.tenant_id, int(query.get("limit", [100])[0])
+                principal.tenant_id, self._limit(query, 100)
             )})
             return
         if path == "/v1/evaluation/cases":
@@ -276,7 +304,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             return
         if path == "/v1/evolution/runs":
             self._send_json(200, {
-                "runs": self.service.store.list_evolution_runs(int(query.get("limit", [50])[0]))
+                "runs": self.service.store.list_evolution_runs(self._limit(query, 50))
             })
             return
         if path == "/v1/evolution/status":
@@ -299,7 +327,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                 self._send_json(403, {"error": "permission denied"})
                 return
             self._send_json(200, {"runs": self.service.store.list_skill_evolution_runs(
-                int(query.get("limit", [50])[0]), principal.tenant_id
+                self._limit(query, 50), principal.tenant_id
             )})
             return
         match = SKILL_ARTIFACT_VERSIONS.match(path)
@@ -356,14 +384,33 @@ class ApiHandler(BaseHTTPRequestHandler):
             return
         self._send_json(404, {"error": "not found"})
 
+    def _submit_review(self, principal, payload, query):
+        requested = query.get("async", ["false"])[0].lower()
+        if requested not in ("true", "false"):
+            raise ValueError("async must be true or false")
+        if "base_sha" in payload or "head_sha" in payload:
+            if not all(isinstance(payload.get(k), str) for k in ("base_sha", "head_sha")):
+                raise ValueError("base_sha and head_sha must both be 40-character hex SHAs")
+        queued = (self.settings.process_role == "api" or any(self.service.dispatcher.limits.values())
+                  or requested == "true")
+        submit = self.service.enqueue_review if queued else self.service.create_review
+        result = submit(
+            payload.get("repository"), payload.get("diff"), payload.get("pull_request"),
+            tenant_id=principal.tenant_id, actor=principal.username,
+            mode=payload.get("mode", ""), repository_root=payload.get("repository_root", ""),
+            enabled_agents=payload.get("enabled_agents"), enabled_skills=payload.get("enabled_skills"),
+            base_sha=payload.get("base_sha"), head_sha=payload.get("head_sha"), sarif=payload.get("sarif"),
+        )
+        self._send_json(202 if queued else 201, result)
+
     def do_POST(self) -> None:
         if self.settings.process_role in ("worker", "publisher"):
             self._send_json(404, {"error": "No API on this worker"})
             return
-        parsed_url = urllib.parse.urlparse(self.path)
-        path = parsed_url.path
-        query = urllib.parse.parse_qs(parsed_url.query)
-        try:
+        with self._api_errors():
+            parsed_url = urllib.parse.urlparse(self.path)
+            path = parsed_url.path
+            query = urllib.parse.parse_qs(parsed_url.query)
             body = self._read_body()
             if path == "/v1/auth/login":
                 if not self.settings.auth_required:
@@ -381,52 +428,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                 self._send_json(200, result)
                 return
             if path == "/v1/reviews":
-                principal = self._principal("review")
-                payload = self._read_json(body)
-                pr = payload.get("pull_request")
-                if pr is not None and not isinstance(pr, int):
-                    raise ValueError("pull_request must be an integer")
-                args = (str(payload.get("repository", "")), str(payload.get("diff", "")), pr)
-                enabled_agents = payload.get("enabled_agents")
-                if enabled_agents is not None and (
-                    not isinstance(enabled_agents, list)
-                    or not all(isinstance(item, str) for item in enabled_agents)
-                ):
-                    raise ValueError("enabled_agents must be an array of role names")
-                enabled_skills = payload.get("enabled_skills")
-                if enabled_skills is not None and (
-                    not isinstance(enabled_skills, list)
-                    or not all(isinstance(item, str) for item in enabled_skills)
-                ):
-                    raise ValueError("enabled_skills must be an array of Agent Skill names")
-                options = {
-                    "tenant_id": principal.tenant_id,
-                    "mode": str(payload.get("mode", "")),
-                    "repository_root": str(payload.get("repository_root", "")),
-                    "enabled_agents": enabled_agents,
-                    "enabled_skills": enabled_skills,
-                    "sarif": payload.get("sarif"),
-                }
-                if "base_sha" in payload or "head_sha" in payload:
-                    base_sha, head_sha = payload.get("base_sha"), payload.get("head_sha")
-                    if not isinstance(base_sha, str) or not isinstance(head_sha, str):
-                        raise ValueError("base_sha and head_sha must both be 40-character hex SHAs")
-                    options.update(base_sha=base_sha, head_sha=head_sha)
-                if (self.settings.process_role == "api" or any(self.service.dispatcher.limits.values())
-                        or query.get("async", ["false"])[0].lower() == "true"):
-                    result = self.service.enqueue_review(*args, **options)
-                    self._send_json(202, result)
-                else:
-                    self._send_json(201, self.service.create_review(
-                        *args, **options
-                    ))
-                self.service.store.audit(
-                    principal.tenant_id, principal.username, "review.create",
-                    str(payload.get("repository", "")), {
-                        "async": query.get("async", ["false"])[0],
-                        "mode": str(payload.get("mode", "")),
-                    },
-                )
+                self._submit_review(self._principal("review"), self._read_json(body), query)
                 return
             if path == "/webhooks/github":
                 event = self.headers.get("X-GitHub-Event", "")
@@ -668,13 +670,6 @@ class ApiHandler(BaseHTTPRequestHandler):
                 self._send_json(200 if ok else 404, {"activated": ok})
                 return
             self._send_json(404, {"error": "not found"})
-        except ValueError as exc:
-            self._send_json(400, {"error": str(exc)})
-        except PermissionError as exc:
-            self._send_json(403, {"error": str(exc)})
-        except Exception as exc:
-            metrics.inc("http_errors_total")
-            self._send_json(500, {"error": "operation failed", "detail": str(exc)})
 
 
 def run() -> None:

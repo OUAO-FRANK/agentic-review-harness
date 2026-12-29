@@ -42,6 +42,62 @@ class WorkflowHTTP(unittest.TestCase):
             self.assertEqual(response.status, status, body)
             return body
 
+    def test_invalid_review_inputs_leave_no_task_dispatch_or_audit(self):
+        base = {"repository": "team/app", "pull_request": 5, "diff": DIFF}
+        for overrides in ({"repository": 12}, {"repository": "  "}, {"diff": None},
+                          {"diff": {}}, {"diff": "no patch here"}, {"diff": "--- a/unfinished.py\n"},
+                          {"pull_request": True}, {"pull_request": 0}, {"pull_request": -1},
+                          {"pull_request": 2**40}, {"repository_root": False}, {"mode": {}},
+                          {"enabled_skills": {}}, {"enabled_agents": [1]}, {"base_sha": None}):
+            data = {**base, **overrides}
+            with self.subTest(overrides=overrides):
+                self.request("/v1/reviews?async=true", data, 400)
+        self.request("/v1/reviews?async=perhaps", base, 400)
+        self.assertFalse(self.service.store.list_tasks())
+        self.assertFalse(self.service.store.list_audit("default"))
+        self.assertEqual(self.service.operations("default")["queued"], 0)
+
+    def test_review_input_contract_is_shared_by_sync_async_and_http(self):
+        for submit in (self.service.create_review, self.service.enqueue_review):
+            for repo, diff, number in (("team/app", DIFF, False), (None, DIFF, 1), ("app", None, 2),
+                                       ("app", "plain text", 3), ([], DIFF, 1)):
+                with self.subTest(repo=repo, number=number), self.assertRaises(ValueError):
+                    submit(repo, diff, number)
+        self.assertFalse(self.service.store.list_tasks())
+        deletion = "--- a/drop.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-unused = 1\n"
+        binary = "diff --git a/old.png b/old.png\nBinary files a/old.png and b/old.png differ\n"
+        for change, expected in ((deletion, "partial"), (binary, "excluded")):
+            result = self.request("/v1/reviews", {"repository": "team/app", "diff": change}, 201)
+            self.assertEqual(result["report"]["execution"]["coverage"]["status"], expected)
+
+    def test_http_review_creation_and_audit_share_the_queued_transaction(self):
+        from unittest.mock import patch
+
+        db = self.service.store
+        data = {"repository": "org/app", "diff": DIFF}
+        with (patch.object(db, "write_audit", side_effect=RuntimeError("database diagnostic")),
+              self.assertLogs("evoagent.api", "ERROR")):
+            error = self.request("/v1/reviews?async=true", data, 500)
+        self.assertNotIn("database diagnostic", str(error))
+        self.assertFalse(db.list_tasks())
+        self.assertEqual(self.service.operations("default")["queued"], 0)
+        result = self.request("/v1/reviews?async=true", data, 202)
+        event, = db.list_audit("default")
+        self.assertEqual(event["detail"]["task_id"], result["task_id"])
+        self.assertTrue(event["detail"]["async"])
+
+    def test_http_read_errors_return_one_json_response_and_server_stays_ready(self):
+        from unittest.mock import patch
+
+        for limit in ("unknown", "-1", "0", "5000"):
+            body = self.request("/api/tasks?limit=" + limit, status=400)
+            self.assertIn("limit", body["error"])
+        with (patch.object(self.service.store, "list_tasks", side_effect=RuntimeError("database diagnostic")),
+              self.assertLogs("evoagent.api", "ERROR")):
+            body = self.request("/api/tasks", status=500)
+        self.assertNotIn("database diagnostic", str(body))
+        self.assertTrue(self.request("/ready")["ready"])
+
     def test_setup_redirect_does_not_provision_or_reassign_an_installation(self):
         self.service.store.save_installation(77, "org", "team")
         for installation in (77, 78):

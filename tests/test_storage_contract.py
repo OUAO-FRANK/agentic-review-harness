@@ -135,6 +135,21 @@ class ReviewStorageContract:
         prior = other.release_store.rollback(TENANT, "llm-review", deployment["generation"])
         self.assertEqual(prior["stable"], config["stable"])
 
+    def test_dispatch_and_review_input_roll_back_on_creation_audit_error(self):
+        payload = {"mode": "local", "requested_by": "owner"}
+        with (patch.object(self.store, "write_audit", side_effect=RuntimeError("audit down")),
+              self.assertRaisesRegex(RuntimeError, "audit down")):
+            self.store.create("unrecorded", REPOSITORY, 1, payload, TENANT, diff="fixture", queued=True)
+        other = self.open_store()
+        self.assertIsNone(other.get("unrecorded", TENANT))
+        self.assertIsNone(other.get_task_payload("unrecorded"))
+        self.assertIsNone(other.dispatch.get("unrecorded"))
+        other.create("unrecorded", REPOSITORY, 1, payload, TENANT, diff="fixture", queued=True)
+        event, = self.store.list_audit(TENANT)
+        self.assertEqual(event["actor"], "owner")
+        self.assertTrue(event["detail"]["async"])
+        self.assertEqual(event["detail"]["mode"], "local")
+
     def test_unaudited_deployment_or_rollback_cannot_commit(self):
         from evoagent.rollout import ReleaseManager
 

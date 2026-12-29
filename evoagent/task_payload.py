@@ -41,6 +41,9 @@ def insert_review(store, conn, task_id, repository, number, payload, tenant, now
         store.dispatch.register(conn, task_id, tenant, repository, payload.get("capacity"))
     if revision:
         store.review_revisions.register(conn, task_id, tenant, repository, number, revision)
+    if actor := payload.get("requested_by"):
+        store.write_audit(conn, tenant, actor, "review.create", repository,
+                          {"task_id": task_id, "async": queued, "mode": payload["mode"]})
     return True
 
 
@@ -59,7 +62,7 @@ def stage_review(store, conn, task_id, report, now):
         if not body:
             raise ValueError("shadow review requires a captured input")
         shadow = {k: v for k, v in options.items() if k not in (
-            "shadow_task_id", "shadow_release", "github_issue_url", "diff_url", "release",
+            "shadow_task_id", "shadow_release", "github_issue_url", "diff_url", "release", "requested_by",
         )}
         shadow.update(options["shadow_release"], source="shadow", release_lane="shadow",
                       shadow_of=task_id, shadow=False)
