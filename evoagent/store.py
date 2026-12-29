@@ -6,23 +6,40 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, Optional
 
+from . import schema
+from .access import TenantAccess
+from .dispatch import DispatchStore
+from .governance import DataPolicy
+from .repairs import RepairStore
+from .usage import UsageStore
+from .release_store import ReleaseStore
+from .inbox import ReviewInbox
+from .github_updates import UpdateQueue
 from .finding_state_store import FindingStateStore
 from .models import ReviewReport, TaskState, TraceEvent
 from .outbox_store import PublicationOutbox
 from .review_revision_store import ReviewRevisionStore
-from .task_history import initialize_task_history_indexes, read_task_history
-from .task_payload import write_task_payload
+from .task_history import feedback_list, initialize_task_history_indexes, read_task_history, task_list
+from .task_payload import insert_review, stage_review, write_task_payload
 
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-class TaskStore:
+class TaskStore(TenantAccess):
     def __init__(self, path: str):
         self.path = path
         self._lock = threading.Lock()
+        super().__init__(self._connection)
         self.finding_states = FindingStateStore(self._connection)
+        self.release_store = ReleaseStore(self._connection)
+        self.dispatch = DispatchStore(self._connection)
+        self.governance = DataPolicy(self._connection)
+        self.repairs = RepairStore(self._connection)
+        self.usage = UsageStore(self._connection)
+        self.inbox = ReviewInbox(self._connection)
+        self.updates = UpdateQueue(self._connection)
         self.publications = PublicationOutbox(self._connection)
         self.review_revisions = ReviewRevisionStore(self._connection)
         self._init()
@@ -43,6 +60,7 @@ class TaskStore:
 
     def _init(self) -> None:
         with self._connection() as conn:
+            previous = schema.begin(conn)
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS tasks (
                     id TEXT PRIMARY KEY,
@@ -160,6 +178,12 @@ class TaskStore:
             self._ensure_column(conn, "tasks", "tenant_id", "TEXT NOT NULL DEFAULT 'default'")
             self.finding_states.initialize(conn)
             self.publications.initialize(conn)
+            self.dispatch.initialize(conn)
+            self.usage.initialize(conn)
+            self.repairs.initialize(conn)
+            self.governance.initialize(conn)
+            self.inbox.initialize(conn)
+            self.updates.initialize(conn)
             self.review_revisions.initialize(conn)
             self._ensure_column(conn, "tasks", "cancel_requested", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column(conn, "installations", "tenant_id", "TEXT NOT NULL DEFAULT 'default'")
@@ -319,11 +343,13 @@ class TaskStore:
                 )"""
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_tenant_created ON tasks(tenant_id, created_at)")
+            self.release_store.initialize(conn)
             initialize_task_history_indexes(conn)
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_agent_memories_lookup "
                 "ON agent_memories(tenant_id, repository, scope, created_at)"
             )
+            schema.finish(conn, previous)
 
     @staticmethod
     def _ensure_column(conn: sqlite3.Connection, table: str, column: str, declaration: str) -> None:
@@ -334,27 +360,15 @@ class TaskStore:
     def create(
         self, task_id: str, repository: str, pull_request: Optional[int],
         payload: Dict[str, Any], tenant_id: str = "default", *, revision=None, diff: str | None = None,
+        queued: bool = False, delivery=None,
     ) -> bool:
-        now = utc_now()
-        conflict = " ON CONFLICT(id) DO NOTHING" if revision else ""
         with self._lock, self._connection() as conn:
-            cursor = conn.execute(
-                "INSERT INTO tasks(id,state,repository,pull_request,input_json,report_json,error,"
-                "created_at,updated_at,tenant_id,cancel_requested) "
-                "VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, 0)" + conflict,
-                (task_id, TaskState.PENDING.value, repository, pull_request,
-                 json.dumps(payload), now, now, tenant_id),
-            )
-            if not cursor.rowcount:
-                return False
-            if diff is not None:
-                write_task_payload(conn, task_id, diff, now, "?")
-            if revision:
-                self.review_revisions.register(conn, task_id, tenant_id, repository, pull_request, revision)
-            return True
+            return insert_review(self, conn, task_id, repository, pull_request, payload, tenant_id,
+                                 utc_now(), diff=diff, revision=revision, queued=queued, delivery=delivery)
 
     def transition(self, task_id: str, event: TraceEvent) -> None:
         with self._lock, self._connection() as conn:
+            self.dispatch.guard(conn, task_id)
             conn.execute(
                 "UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?",
                 (event.state.value, event.created_at, task_id),
@@ -366,7 +380,9 @@ class TaskStore:
 
     def succeed(self, task_id: str, report: ReviewReport, event: TraceEvent, *, publication=None, finding_head=None) -> None:
         with self._lock, self._connection() as conn:
-            if finding_head is not None and report.pull_request is not None:
+            self.dispatch.guard(conn, task_id, finish=True)
+            primary = stage_review(self, conn, task_id, report, event.created_at)
+            if primary and finding_head is not None and report.pull_request is not None:
                 self.finding_states.record_report(conn, task_id, report, finding_head)
             conn.execute(
                 "UPDATE tasks SET state = ?, report_json = ?, error = NULL, updated_at = ? WHERE id = ?",
@@ -377,12 +393,16 @@ class TaskStore:
                 (task_id, event.step, event.state.value, event.message, event.created_at),
             )
 
-            if publication is not None:
+            self.usage.complete(conn, task_id, report)
+            if primary and publication is not None:
                 self.publications.enqueue(conn, task_id, publication["installation_id"], event.created_at)
+                if publication.get("check_head"):
+                    self.updates.check(conn, task_id, publication["installation_id"], publication["check_head"])
 
     def fail(self, task_id: str, error: str, event: TraceEvent, *, pending_only: bool = False) -> None:
         state_clause = " AND state = 'PENDING'" if pending_only else ""
         with self._lock, self._connection() as conn:
+            self.dispatch.guard(conn, task_id)
             cursor = conn.execute(
                 "UPDATE tasks SET state = ?, error = ?, updated_at = ? WHERE id = ?" + state_clause,
                 (TaskState.FAILED.value, error[:2000], event.created_at, task_id),
@@ -419,6 +439,7 @@ class TaskStore:
 
     def record_agent_message(self, task_id: str, message: Dict[str, Any]) -> None:
         with self._lock, self._connection() as conn:
+            self.dispatch.guard(conn, task_id)
             conn.execute(
                 "INSERT INTO agent_messages(task_id,sender,recipient,kind,correlation_id,"
                 "content_json,created_at) VALUES (?,?,?,?,?,?,?)",
@@ -499,18 +520,7 @@ class TaskStore:
 
     def list_tasks(self, limit: int = 50, tenant_id: Optional[str] = None) -> list:
         with self._connection() as conn:
-            if tenant_id is None:
-                rows = conn.execute(
-                    "SELECT id,state,repository,pull_request,error,created_at,updated_at,tenant_id "
-                    "FROM tasks ORDER BY created_at DESC LIMIT ?", (max(1, min(limit, 200)),)
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT id,state,repository,pull_request,error,created_at,updated_at,tenant_id "
-                    "FROM tasks WHERE tenant_id=? ORDER BY created_at DESC LIMIT ?",
-                    (tenant_id, max(1, min(limit, 200))),
-                ).fetchall()
-        return [dict(item) for item in rows]
+            return task_list(conn, "?", tenant_id, limit)
 
     def record_failure_case(self, task_id: str, category: str, payload: Dict[str, Any]) -> None:
         with self._lock, self._connection() as conn:
@@ -545,27 +555,9 @@ class TaskStore:
             values.append(item)
         return values
 
-    def list_task_failure_cases(
-        self, task_id: str, tenant_id: Optional[str] = None,
-    ) -> list:
-        query = "SELECT f.* FROM failure_cases f"
-        params = []
-        if tenant_id is not None:
-            query += " JOIN tasks t ON t.id=f.task_id"
-            query += " WHERE f.task_id=? AND t.tenant_id=?"
-            params.extend([task_id, tenant_id])
-        else:
-            query += " WHERE f.task_id=?"
-            params.append(task_id)
-        query += " ORDER BY f.id DESC"
+    def list_task_failure_cases(self, task_id: str, tenant_id: Optional[str] = None) -> list:
         with self._connection() as conn:
-            rows = conn.execute(query, params).fetchall()
-        values = []
-        for row in rows:
-            item = dict(row)
-            item["payload"] = json.loads(item.pop("payload_json"))
-            values.append(item)
-        return values
+            return feedback_list(conn, "?", tenant_id, task_id)
 
     def resolve_failure_cases(self, case_ids: list) -> None:
         ids = [int(value) for value in case_ids]
@@ -844,28 +836,12 @@ class TaskStore:
             values.append(value)
         return values
 
-    def save_installation(
-        self, installation_id: int, account_login: str, tenant_id: str = "default"
-    ) -> None:
-        with self._lock, self._connection() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO installations"
-                "(installation_id,account_login,created_at,tenant_id) VALUES (?, ?, ?, ?)",
-                (installation_id, account_login, utc_now(), tenant_id),
-            )
-
-    def installation_tenant(self, installation_id: int) -> Optional[str]:
-        with self._connection() as conn:
-            row = conn.execute(
-                "SELECT tenant_id FROM installations WHERE installation_id=?", (installation_id,)
-            ).fetchone()
-        return str(row["tenant_id"]) if row else None
-
     def save_checkpoint(
         self, task_id: str, node: str, state: Dict[str, Any], status: str = "completed",
         attempt: int = 1, error: str = "",
     ) -> None:
         with self._lock, self._connection() as conn:
+            self.dispatch.guard(conn, task_id)
             conn.execute(
                 "INSERT INTO checkpoints(task_id,node,status,attempt,state_json,error,updated_at) "
                 "VALUES (?,?,?,?,?,?,?) ON CONFLICT(task_id,node) DO UPDATE SET "
@@ -898,6 +874,7 @@ class TaskStore:
 
     def save_task_payload(self, task_id: str, diff: str, *, input_updates=None) -> None:
         with self._lock, self._connection() as conn:
+            self.dispatch.guard(conn, task_id)
             written = write_task_payload(
                 conn, task_id, diff, utc_now(), "?", keep_existing=input_updates is not None,
             )
@@ -906,6 +883,7 @@ class TaskStore:
 
     def update_task_input(self, task_id: str, updates: Dict[str, Any]) -> None:
         with self._lock, self._connection() as conn:
+            self.dispatch.guard(conn, task_id)
             self._update_task_input(conn, task_id, updates)
 
     @staticmethod
@@ -930,14 +908,7 @@ class TaskStore:
         return str(row["diff"]) if row else None
 
     def request_cancel(self, task_id: str, tenant_id: Optional[str] = None) -> bool:
-        query = "UPDATE tasks SET cancel_requested=1,updated_at=? WHERE id=?"
-        params = [utc_now(), task_id]
-        if tenant_id is not None:
-            query += " AND tenant_id=?"
-            params.append(tenant_id)
-        with self._lock, self._connection() as conn:
-            cursor = conn.execute(query, params)
-            return cursor.rowcount > 0
+        return self.dispatch.request_cancel(task_id, tenant_id, utc_now())
 
     def is_cancelled(self, task_id: str) -> bool:
         with self._connection() as conn:
@@ -946,6 +917,7 @@ class TaskStore:
 
     def cancel(self, task_id: str, event: TraceEvent) -> None:
         with self._lock, self._connection() as conn:
+            self.dispatch.guard(conn, task_id, finish=True)
             conn.execute(
                 "UPDATE tasks SET state=?,updated_at=? WHERE id=?",
                 (TaskState.CANCELLED.value, event.created_at, task_id),
@@ -958,30 +930,9 @@ class TaskStore:
     def claim_webhook(
         self, delivery_id: str, tenant_id: str, event_type: str, payload_sha256: str,
     ) -> bool:
-        if not delivery_id:
-            raise ValueError("X-GitHub-Delivery is required")
         with self._lock, self._connection() as conn:
-            try:
-                conn.execute(
-                    "INSERT INTO webhook_deliveries"
-                    "(delivery_id,tenant_id,event_type,payload_sha256,received_at) VALUES (?,?,?,?,?)",
-                    (delivery_id, tenant_id, event_type, payload_sha256, utc_now()),
-                )
-                return True
-            except sqlite3.IntegrityError:
-                row = conn.execute(
-                    "SELECT payload_sha256 FROM webhook_deliveries WHERE delivery_id=?",
-                    (delivery_id,),
-                ).fetchone()
-                if row and row["payload_sha256"] != payload_sha256:
-                    raise ValueError("delivery id was already used with a different payload")
-                return False
-
-    def complete_webhook(self, delivery_id: str, task_id: Optional[str]) -> None:
-        with self._lock, self._connection() as conn:
-            conn.execute(
-                "UPDATE webhook_deliveries SET task_id=? WHERE delivery_id=?",
-                (task_id, delivery_id),
+            return self.review_revisions.bind_delivery(
+                conn, delivery_id, tenant_id, event_type, payload_sha256, utc_now(),
             )
 
     def get_webhook(self, delivery_id: str) -> Optional[Dict[str, Any]]:
@@ -991,210 +942,22 @@ class TaskStore:
             ).fetchone()
         return dict(row) if row else None
 
-    def create_user(
-        self, user_id: str, username: str, password_hash: str,
-        tenant_id: str, role: str,
-    ) -> None:
-        with self._lock, self._connection() as conn:
-            conn.execute(
-                "INSERT OR IGNORE INTO users(id,username,password_hash,created_at) VALUES (?,?,?,?)",
-                (user_id, username, password_hash, utc_now()),
-            )
-            row = conn.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
-            conn.execute(
-                "INSERT INTO memberships(user_id,tenant_id,role) VALUES (?,?,?) "
-                "ON CONFLICT(user_id,tenant_id) DO UPDATE SET role=excluded.role",
-                (row["id"], tenant_id, role),
-            )
+    def save_deployment(self, tenant_id, skill_name, config):
+        self.release_store.configure(tenant_id, skill_name, config)
 
-    def get_user(self, username: str) -> Optional[Dict[str, Any]]:
-        with self._connection() as conn:
-            row = conn.execute(
-                "SELECT id,username,password_hash,active FROM users WHERE username=?", (username,)
-            ).fetchone()
-            if not row:
-                return None
-            memberships = conn.execute(
-                "SELECT tenant_id,role FROM memberships WHERE user_id=?", (row["id"],)
-            ).fetchall()
-        value = dict(row)
-        value["memberships"] = [dict(item) for item in memberships]
-        return value
+    def get_deployment(self, tenant_id, skill_name):
+        return self.release_store.get(tenant_id, skill_name)
 
-    def grant_repository(self, tenant_id: str, repository: str, auto_fix: bool = False) -> None:
-        with self._lock, self._connection() as conn:
-            conn.execute(
-                "INSERT INTO repository_grants(tenant_id,repository,auto_fix) VALUES (?,?,?) "
-                "ON CONFLICT(tenant_id,repository) DO UPDATE SET auto_fix=excluded.auto_fix",
-                (tenant_id, repository, int(auto_fix)),
-            )
+    def record_deployment_result(self, tenant_id, skill_name, failed):
+        return self.release_store.observe(tenant_id, skill_name, failed)
 
-    def repository_allowed(
-        self, tenant_id: str, repository: str, require_auto_fix: bool = False,
-    ) -> bool:
-        with self._connection() as conn:
-            total = conn.execute(
-                "SELECT COUNT(*) AS n FROM repository_grants WHERE tenant_id=?", (tenant_id,)
-            ).fetchone()["n"]
-            row = conn.execute(
-                "SELECT auto_fix FROM repository_grants WHERE tenant_id=? AND repository=?",
-                (tenant_id, repository),
-            ).fetchone()
-        if total == 0:
-            return True
-        return bool(row and (not require_auto_fix or row["auto_fix"]))
+    def record_shadow_observation(self, tenant_id, skill_name, task_id, lane, primary,
+                                  candidate, disagreement, candidate_failed=False):
+        return self.release_store.observe(tenant_id, skill_name, candidate_failed, task_id=task_id,
+                                          comparison=(primary, candidate, lane, disagreement))
 
-    def audit(
-        self, tenant_id: str, actor: str, action: str, resource: str,
-        detail: Optional[Dict[str, Any]] = None,
-    ) -> None:
-        with self._lock, self._connection() as conn:
-            conn.execute(
-                "INSERT INTO audit_log(tenant_id,actor,action,resource,detail_json,created_at) "
-                "VALUES (?,?,?,?,?,?)",
-                (tenant_id, actor, action, resource,
-                 json.dumps(detail or {}, ensure_ascii=False), utc_now()),
-            )
-
-    def list_audit(self, tenant_id: str, limit: int = 100) -> list:
-        with self._connection() as conn:
-            rows = conn.execute(
-                "SELECT actor,action,resource,detail_json,created_at FROM audit_log "
-                "WHERE tenant_id=? ORDER BY id DESC LIMIT ?",
-                (tenant_id, max(1, min(limit, 500))),
-            ).fetchall()
-        values = []
-        for row in rows:
-            item = dict(row)
-            item["detail"] = json.loads(item.pop("detail_json"))
-            values.append(item)
-        return values
-
-    def save_deployment(self, tenant_id: str, skill_name: str, config: Dict[str, Any]) -> None:
-        with self._lock, self._connection() as conn:
-            conn.execute(
-                "INSERT INTO deployments(tenant_id,skill_name,stable_version,candidate_version,"
-                "canary_percent,shadow_percent,max_error_rate,min_samples,status,samples,errors,updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,0,0,?) ON CONFLICT(tenant_id,skill_name) DO UPDATE SET "
-                "stable_version=excluded.stable_version,candidate_version=excluded.candidate_version,"
-                "canary_percent=excluded.canary_percent,shadow_percent=excluded.shadow_percent,"
-                "max_error_rate=excluded.max_error_rate,min_samples=excluded.min_samples,"
-                "status=excluded.status,samples=0,errors=0,updated_at=excluded.updated_at",
-                (tenant_id, skill_name, config.get("stable_version"), config.get("candidate_version"),
-                 int(config.get("canary_percent", 0)), int(config.get("shadow_percent", 0)),
-                 float(config.get("max_error_rate", .1)), int(config.get("min_samples", 20)),
-                 config.get("status", "running"), utc_now()),
-            )
-            conn.execute(
-                "UPDATE deployments SET max_disagreement_rate=?,auto_promote=?,"
-                "shadow_samples=0,disagreements=0 WHERE tenant_id=? AND skill_name=?",
-                (float(config.get("max_disagreement_rate", .2)),
-                 int(bool(config.get("auto_promote", False))), tenant_id, skill_name),
-            )
-
-    def get_deployment(self, tenant_id: str, skill_name: str) -> Optional[Dict[str, Any]]:
-        with self._connection() as conn:
-            row = conn.execute(
-                "SELECT * FROM deployments WHERE tenant_id=? AND skill_name=?",
-                (tenant_id, skill_name),
-            ).fetchone()
-        return dict(row) if row else None
-
-    def record_deployment_result(
-        self, tenant_id: str, skill_name: str, failed: bool,
-    ) -> Optional[Dict[str, Any]]:
-        with self._lock, self._connection() as conn:
-            conn.execute(
-                "UPDATE deployments SET samples=samples+1,errors=errors+?,updated_at=? "
-                "WHERE tenant_id=? AND skill_name=?",
-                (int(failed), utc_now(), tenant_id, skill_name),
-            )
-            row = conn.execute(
-                "SELECT * FROM deployments WHERE tenant_id=? AND skill_name=?",
-                (tenant_id, skill_name),
-            ).fetchone()
-            if not row:
-                return None
-            value = dict(row)
-            if (
-                value["status"] == "running"
-                and value["samples"] >= value["min_samples"]
-                and value["errors"] / value["samples"] > value["max_error_rate"]
-            ):
-                conn.execute(
-                    "UPDATE deployments SET status='rolled_back',canary_percent=0,"
-                    "shadow_percent=0,updated_at=? WHERE tenant_id=? AND skill_name=?",
-                    (utc_now(), tenant_id, skill_name),
-                )
-                value["status"] = "rolled_back"
-        return value
-
-    def record_shadow_observation(
-        self, tenant_id: str, skill_name: str, task_id: str, lane: str,
-        primary: Dict[str, Any], candidate: Optional[Dict[str, Any]],
-        disagreement: float, candidate_failed: bool = False,
-    ) -> Optional[Dict[str, Any]]:
-        with self._lock, self._connection() as conn:
-            conn.execute(
-                "INSERT INTO release_observations(tenant_id,skill_name,task_id,lane,"
-                "primary_json,candidate_json,disagreement,candidate_failed,created_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?)",
-                (tenant_id, skill_name, task_id, lane,
-                 json.dumps(primary, ensure_ascii=False),
-                 json.dumps(candidate, ensure_ascii=False) if candidate is not None else None,
-                 float(disagreement), int(candidate_failed), utc_now()),
-            )
-            conn.execute(
-                "UPDATE deployments SET shadow_samples=shadow_samples+1,"
-                "disagreements=disagreements+?,updated_at=? "
-                "WHERE tenant_id=? AND skill_name=?",
-                (int(disagreement > 0), utc_now(), tenant_id, skill_name),
-            )
-            row = conn.execute(
-                "SELECT * FROM deployments WHERE tenant_id=? AND skill_name=?",
-                (tenant_id, skill_name),
-            ).fetchone()
-            if not row:
-                return None
-            value = dict(row)
-            disagreement_rate = (
-                value["disagreements"] / value["shadow_samples"]
-                if value["shadow_samples"] else 0.0
-            )
-            error_rate = value["errors"] / value["samples"] if value["samples"] else 0.0
-            if (
-                value["status"] == "running" and value["auto_promote"]
-                and value["shadow_samples"] >= value["min_samples"]
-                and disagreement_rate <= value["max_disagreement_rate"]
-                and error_rate <= value["max_error_rate"]
-                and not candidate_failed
-            ):
-                conn.execute(
-                    "UPDATE deployments SET status='promoted',stable_version=candidate_version,"
-                    "canary_percent=0,shadow_percent=0,updated_at=? "
-                    "WHERE tenant_id=? AND skill_name=?",
-                    (utc_now(), tenant_id, skill_name),
-                )
-                value["status"] = "promoted"
-        return value
-
-    def list_release_observations(
-        self, tenant_id: str, skill_name: str, limit: int = 100,
-    ) -> list:
-        with self._connection() as conn:
-            rows = conn.execute(
-                "SELECT * FROM release_observations WHERE tenant_id=? AND skill_name=? "
-                "ORDER BY id DESC LIMIT ?",
-                (tenant_id, skill_name, max(1, min(limit, 500))),
-            ).fetchall()
-        values = []
-        for row in rows:
-            item = dict(row)
-            item["primary"] = json.loads(item.pop("primary_json"))
-            raw = item.pop("candidate_json")
-            item["candidate"] = json.loads(raw) if raw else None
-            values.append(item)
-        return values
+    def list_release_observations(self, tenant_id, skill_name, limit=100):
+        return self.release_store.observations(tenant_id, skill_name, limit)
 
     def create_alert(
         self, tenant_id: str, alert_key: str, severity: str, message: str,

@@ -2,11 +2,13 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from agentic_fake import enable_agentic_service
 
 from evoagent.config import Settings
+from evoagent.github_updates import check_preview
+from evoagent.review.policy import Policies
 from evoagent.review.incremental import comparison_covers_diff
 from evoagent.service import ReviewService
 from evoagent.task_queue import PermanentTaskError
@@ -22,7 +24,7 @@ class IncrementalReviewTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         settings = Settings(
             host="127.0.0.1", port=8080, db_path=str(Path(folder.name, "review.db")),
-            max_diff_bytes=10000, max_steps=8, timeout_seconds=10,
+            max_diff_bytes=100000, max_steps=8, timeout_seconds=10,
             llm_base_url="", llm_api_key="", llm_model="", github_webhook_secret="",
             github_token="", auto_post_review=False,
         )
@@ -42,11 +44,29 @@ class IncrementalReviewTests(unittest.TestCase):
             },
         }, delivery, delivery)
 
-    def complete(self, head, base=BASE):
+    def complete(self, head, base=BASE, **totals):
         self.service.github.get_pull_request.return_value = {
-            "base": {"sha": base}, "head": {"sha": head},
+            "base": {"sha": base}, "head": {"sha": head}, **totals,
         }
         self.service._process_queued(self.service.queue.submit.call_args.args[0])
+
+    def test_cancel_during_remote_snapshot_stops_before_head_or_review(self):
+        from dataclasses import replace
+
+        service = self.service
+        service.settings = replace(service.settings, github_context=True)
+        service.github.compare_commits.return_value = {"merge_base_commit": {"sha": BASE}}
+        task_id = self.trigger(FIRST, "stop-snapshot")["task_id"]
+
+        def cancel_during_read(*args, **kwargs):
+            self.assertTrue(service.cancel_task(task_id, "default"))
+            raise OSError("interrupted")
+
+        service.github.get_file.side_effect = cancel_during_read
+        self.complete(FIRST)
+        self.assertEqual(service.github.get_file.call_count, 1)
+        self.assertEqual(service.store.get(task_id)["state"], "CANCELLED")
+        self.assertIsNone(service.store.publications.get(task_id))
 
     def test_concurrent_deliveries_share_one_task_and_reuse_completed_report(self):
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -58,6 +78,45 @@ class IncrementalReviewTests(unittest.TestCase):
         replay = self.trigger(FIRST, "again")
         self.assertEqual(task_ids.pop(), replay["task_id"])
         self.assertEqual("SUCCESS", replay["state"])
+        self.service.queue.submit.assert_called_once()
+
+    def test_failure_before_dispatch_registration_leaves_the_delivery_retryable(self):
+        with patch.object(self.service.store.dispatch, "register", side_effect=RuntimeError("interrupted")):
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                self.trigger(FIRST, "interrupted")
+        self.assertIsNone(self.service.store.get_webhook("interrupted"))
+        self.assertFalse(self.service.store.list_tasks())
+        retry = self.trigger(FIRST, "interrupted")
+        self.assertTrue(retry["task_id"])
+        self.service.queue.submit.assert_called_once()
+
+    def test_delivery_is_already_bound_before_broker_io(self):
+        self.service.queue.submit.side_effect = SystemExit
+        with self.assertRaises(SystemExit):
+            self.trigger(FIRST, "committed")
+        task, = self.service.store.list_tasks()
+        self.assertEqual(task["id"], self.service.store.get_webhook("committed")["task_id"])
+        self.assertEqual(task["id"], self.trigger(FIRST, "committed")["task_id"])
+        self.assertEqual(1, len(self.service.store.list_tasks()))
+
+    def test_unattached_legacy_delivery_can_recover_with_the_original_digest_only(self):
+        self.service.store.claim_webhook("legacy", "default", "pull_request", "legacy")
+        result = self.trigger(FIRST, "legacy")
+        self.assertTrue(result["task_id"])
+        self.assertEqual(result["task_id"], self.service.store.get_webhook("legacy")["task_id"])
+        self.service.queue.submit.assert_called_once()
+        self.service.store.claim_webhook("conflict", "default", "pull_request", "old")
+        with self.assertRaisesRegex(ValueError, "different payload"):
+            self.trigger(NEXT, "conflict")
+        self.assertEqual(1, len(self.service.store.list_tasks()))
+
+    def test_concurrent_identical_webhook_without_shas_also_gets_one_task(self):
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            responses = list(pool.map(lambda n: self.trigger(None, "no-refs"), range(4)))
+        task_id = responses[0]["task_id"]
+        self.assertTrue(task_id)
+        self.assertEqual({task_id}, {event["task_id"] for event in responses})
+        self.assertEqual(1, len(self.service.store.list_tasks()))
         self.service.queue.submit.assert_called_once()
 
     def test_new_head_uses_only_delta_and_force_push_reviews_full_diff(self):
@@ -136,8 +195,68 @@ class IncrementalReviewTests(unittest.TestCase):
         task = self.service.store.get(result["task_id"])
         self.assertEqual("SUCCESS", task["state"])
         self.assertEqual([], task["report"]["findings"])
-        self.assertEqual({}, task["report"]["execution"])
+        execution = task["report"]["execution"]
+        self.assertEqual("empty", execution["coverage"]["status"])
+        self.assertEqual(NEXT, execution["revision"]["head_sha"])
+        self.assertEqual(0, execution["llm_calls"])
         self.assertEqual("incremental", task["report"]["collaboration"]["review_scope"]["mode"])
+
+    def test_previous_partial_or_excluded_review_cannot_skip_unreviewed_files(self):
+        remote = self.service.github
+        remote.fetch_diff.return_value = "diff --git a/a.py b/a.py\nold mode 100644\nnew mode 100755\n"
+        task_id = self.trigger(FIRST, "partial")["task_id"]
+        self.complete(FIRST)
+        previous = self.service.store.get(task_id)
+        self.assertEqual("SUCCESS", previous["state"])
+        self.assertEqual("partial", previous["report"]["execution"]["coverage"]["status"])
+        remote.fetch_diff.return_value = "diff --git a/a.png b/a.png\nBinary files a/a.png and b/a.png differ\n"
+        task_id = self.trigger(NEXT, "excluded")["task_id"]
+        self.complete(NEXT)
+        self.assertEqual("excluded", self.service.store.get(task_id)["report"]["execution"]["coverage"]["status"])
+        remote.fetch_diff.return_value = FULL
+        self.trigger(REWRITTEN, "after-partial")
+        self.complete(REWRITTEN)
+        remote.compare_commits.assert_not_called()
+
+    def test_full_pr_truncation_is_visible_and_cannot_seed_a_delta(self):
+        remote = self.service.github
+        task_id = self.trigger(FIRST, "truncated")["task_id"]
+        self.complete(FIRST, changed_files=301, additions=301, deletions=301)
+        task = self.service.store.get(task_id)
+        scope = task["report"]["execution"]["coverage"]
+        self.assertEqual("partial", scope["status"])
+        self.assertEqual((301, 1, 300), (scope["total"], scope["reviewed"], scope["unreviewed"]))
+        self.assertIn("incomplete-diff", scope["reasons"])
+        self.assertEqual("neutral", check_preview(task)["conclusion"])
+        self.trigger(NEXT, "after-truncation")
+        self.complete(NEXT)
+        remote.compare_commits.assert_not_called()
+
+    def test_full_pr_wrong_line_totals_do_not_claim_file_coverage(self):
+        task_id = self.trigger(FIRST, "different-totals")["task_id"]
+        self.complete(FIRST, changed_files=1, additions=8, deletions=1)
+        scope = self.service.store.get(task_id)["report"]["execution"]["coverage"]
+        self.assertEqual("partial", scope["status"])
+        self.assertEqual((1, 0, 1), (scope["total"], scope["reviewed"], scope["unreviewed"]))
+        self.assertIn("incomplete-diff", scope["reasons"])
+
+    def test_complete_large_pr_is_checked_against_totals_without_a_300_file_cap(self):
+        self.service.github.fetch_diff.return_value = "".join(
+            FULL.replace("a.py", f"{i}.py") for i in range(301)
+        )
+        task_id = self.trigger(FIRST, "all-files")["task_id"]
+        self.complete(FIRST, changed_files=301, additions=301, deletions=301)
+        scope = self.service.store.get(task_id)["report"]["execution"]["coverage"]
+        self.assertEqual(301, scope["total"])
+        self.assertNotIn("incomplete-diff", scope["reasons"])
+
+    def test_new_policy_starts_with_a_full_review(self):
+        self.trigger(FIRST, "old")
+        self.complete(FIRST)
+        self.service.policies = Policies({"defaults": {"max_queries": 8}})
+        self.trigger(NEXT, "new")
+        self.complete(NEXT)
+        self.service.github.compare_commits.assert_not_called()
 
     def test_queued_webhook_cannot_capture_a_later_head(self):
         pending = self.trigger(FIRST, "first")

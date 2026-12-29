@@ -26,6 +26,8 @@ def build_review_payload(report, commit_id, changed_lines=None):
     comments = []
     summary_findings = []
     changed_lines = set(changed_lines or ())
+    if not report.get("execution", {}).get("allow_inline", True):
+        changed_lines.clear()
     for finding in report.get("findings") or []:
         path, line = finding.get("path", ""), finding.get("line")
         identity = _finding_identity(finding)
@@ -34,7 +36,8 @@ def build_review_payload(report, commit_id, changed_lines=None):
             % (finding.get("severity", "medium").upper(), finding.get("title", "Finding"),
                finding.get("explanation", ""), finding.get("evidence", ""))
         )
-        if path and type(line) is int and line > 0 and (path, line) in changed_lines:
+        side = (finding.get("gate") or {}).get("side", "head")
+        if side == "head" and path and type(line) is int and line > 0 and (path, line) in changed_lines:
             body = "<!-- agentic-review:finding:%s -->\n" % identity
             fix = (finding.get("fix") or "").strip()
             if fix:
@@ -94,6 +97,9 @@ def prepare_review(client, repository, number, report, reviewed_diff, confirmed_
         return
     url = "https://api.github.com/repos/%s/pulls/%d" % (repository, number)
     scope = (report.get("collaboration") or {}).get("review_scope")
+    requested = report.get("execution", {}).get("revision", {})
+    if requested.get("head_sha") and requested["head_sha"] != revision[1]:
+        return
     if scope and (scope["base_sha"], scope["head_sha"]) != revision:
         return
     full_diff = client.fetch_diff(url)

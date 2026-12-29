@@ -19,10 +19,10 @@ class EvidenceFalsifier:
     def verify(
         self, finding: Finding, parsed: ParsedDiff, counterexamples=(),
     ) -> VerificationVerdict:
-        if "existing-mitigation" in counterexamples:
+        if counterexamples:
             return VerificationVerdict(
-                "REJECTED", (), "existing mitigation reported",
-                "", "existing-mitigation",
+                "UNCERTAIN", (), "counterexample needs independent verification",
+                "a label alone cannot identify an effective guard", "unverified-counterexample",
             )
         line = next(
             (item for item in parsed.added_lines
@@ -57,14 +57,11 @@ class EvidenceFalsifier:
             )
         quoted = finding.evidence.strip()
         exact = bool(quoted and quoted in line.content)
-        reachable = any(
-            isinstance(item, dict) and item.get("path") and item.get("line")
-            for item in finding.call_chain
-        )
-        if not exact and not reachable and not finding.evidence_refs:
+        # A tool id or a claimed edge can guide a search, but neither verifies a quotation.
+        if not exact:
             return VerificationVerdict(
                 "UNCERTAIN", (), "no reachable supporting evidence found",
-                "finding lacks code evidence or a call chain", "weak-evidence",
+                "missing matching changed-line quotation", "weak-evidence",
             )
         evidence = ({"path": line.path, "line": line.line, "content": line.content},)
         return VerificationVerdict("CONFIRMED", evidence, "", "", "changed-line-evidence")

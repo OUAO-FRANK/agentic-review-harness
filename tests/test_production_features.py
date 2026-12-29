@@ -110,7 +110,7 @@ class ProductionFeatureTests(unittest.TestCase):
         release = ReleaseManager(self.store)
         release.configure("tenant", "skill", {
             "stable_version": 1, "candidate_version": 2,
-            "canary_percent": 100, "shadow_percent": 100,
+            "canary_percent": 100, "shadow_percent": 0,
             "min_samples": 2, "max_error_rate": .25,
         })
         self.assertEqual("canary", release.assignment("tenant", "skill", "task")["lane"])

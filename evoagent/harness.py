@@ -4,7 +4,8 @@ from typing import Any, Dict, Optional, TypedDict
 
 from .diff_parser import ParsedDiff, parse_unified_diff
 from .models import ChangedLine, Finding, ReviewReport, Severity, TaskState, TraceEvent
-from .reviewer import Reviewer
+from .reviewer import LocalRuleReviewer, Reviewer
+from .review.coverage import describe, inventory
 from .runtime import (
     AgentRuntime, RuntimeBudgetExceeded, RuntimeCancelled, RuntimeNode,
 )
@@ -53,15 +54,17 @@ class ReviewHarness:
 
     def run(
         self, task_id: str, repository: str, pull_request: Optional[int], diff: str,
-        tenant_id: str = "default", *, publication=None, finding_head=None,
+        tenant_id: str = "default", *, publication=None, finding_head=None, workspace=None,
     ) -> ReviewReport:
         task = self.store.get(task_id)
         if task and task.get("state") == TaskState.SUCCESS.value and task.get("report"):
             return self._report_from_dict(task["report"])
-        scope = ((task or {}).get("input") or {}).get("review_scope")
+        options = (task or {}).get("input") or {}
+        scope = options.get("review_scope")
+        effective_diff = workspace.diff if workspace else diff
         state: RuntimeState = {
             "task_id": task_id, "repository": repository,
-            "pull_request": pull_request, "diff": diff, "tenant_id": tenant_id,
+            "pull_request": pull_request, "diff": effective_diff, "tenant_id": tenant_id,
         }
         self._ctx.step = max([item["step"] for item in (task or {}).get("trace", [])] or [0])
         self._ctx.task_id = task_id
@@ -74,10 +77,16 @@ class ReviewHarness:
         if checkpoints.get("reviewing", {}).get("status") == "completed":
             self._ctx.state = TaskState.REVIEWING
         try:
-            if scope and not parse_unified_diff(diff).added_lines:
+            if workspace and options.get("policy_version", workspace.policy.version) != workspace.policy.version:
+                raise ValueError("review policy changed, submit a new review")
+            self._ctx.workspace = workspace
+            local = workspace and (workspace.fallback or options.get("review_profile") == "local")
+            self._ctx.reviewer = LocalRuleReviewer() if local else self.reviewer
+            if not parse_unified_diff(effective_diff).added_lines and (scope or inventory(diff)):
                 if self.store.is_cancelled(task_id):
                     raise TaskCancelled("Review cancelled")
-                report = ReviewReport(repository, pull_request, "No added lines in the review range.", "low")
+                report = ReviewReport(repository, pull_request, "No added lines in the review range.", "low",
+                                      reviewer=self._ctx.reviewer.name)
             else:
                 result = self.runtime.execute(
                     state,
@@ -91,6 +100,16 @@ class ReviewHarness:
                     span_factory=self._span,
                 )
                 report = self._report_from_dict(result["report"])
+            if self.store.is_cancelled(task_id):
+                raise TaskCancelled("Review cancelled")
+            if diff or scope:
+                if not diff:
+                    report.execution.update(llm_calls=0, total_tokens=0, cost_usd=0)
+                if workspace:
+                    workspace.annotate(report, options)
+                describe(report, diff, options)
+                if report.execution["coverage"]["status"] != "complete":
+                    finding_head = None
             if scope:
                 report.collaboration["review_scope"] = scope
             self._ctx.step += 1
@@ -119,6 +138,8 @@ class ReviewHarness:
             except Exception:
                 pass
             raise
+        finally:
+            self._ctx.workspace = self._ctx.reviewer = None
 
     def resume(
         self, task_id: str, repository: str, pull_request: Optional[int], diff: str,
@@ -138,13 +159,15 @@ class ReviewHarness:
         self._transition(
             TaskState.EXECUTING, "Reviewing %d changed files" % len(parsed.files)
         )
-        contextual = getattr(self.reviewer, "review_with_context", None)
+        reviewer = self._ctx.reviewer
+        contextual = getattr(reviewer, "review_with_context", None)
         findings = (
             contextual(
                 state["task_id"], state["diff"], parsed,
                 repository=state["repository"], tenant_id=state.get("tenant_id", "default"),
+                **({"workspace": self._ctx.workspace} if self._ctx.workspace else {}),
             )
-            if contextual else self.reviewer.review(state["diff"], parsed)
+            if contextual else reviewer.review(state["diff"], parsed)
         )
         return {"findings": [item.to_dict() for item in findings]}
 
@@ -155,7 +178,7 @@ class ReviewHarness:
             TaskState.REVIEWING, "Validating and ranking %d findings" % len(findings)
         )
         risk = self._risk(findings)
-        summary_reader = getattr(self.reviewer, "collaboration_summary", None)
+        summary_reader = getattr(self._ctx.reviewer, "collaboration_summary", None)
         reviewer_summary = summary_reader(state["task_id"]) if summary_reader else {}
         if reviewer_summary and "run_mode" in reviewer_summary:
             collaboration = dict(reviewer_summary.get("collaboration") or {})
@@ -176,7 +199,7 @@ class ReviewHarness:
         report = ReviewReport(
             repository=state["repository"], pull_request=state.get("pull_request"),
             summary=self._summary(findings, len(reviewed_files), risk), risk=risk,
-            findings=findings, files_reviewed=reviewed_files, reviewer=self.reviewer.name,
+            findings=findings, files_reviewed=reviewed_files, reviewer=self._ctx.reviewer.name,
             collaboration=collaboration,
             run_mode=run_mode, components=components, execution=execution,
         )

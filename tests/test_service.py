@@ -3,7 +3,7 @@ import sqlite3
 import tempfile
 import unittest
 from dataclasses import replace
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 from evoagent.config import Settings
 from evoagent.service import ReviewService
@@ -113,8 +113,8 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(5, result["report"]["execution"]["llm_calls"])
         self.assertEqual("normal", result["report"]["collaboration"]["risk_level"])
         role_calls = {}
-        for call in result["report"]["execution"]["model_call_log"]:
-            role_calls[call["role"]] = role_calls.get(call["role"], 0) + 1
+        for entry in result["report"]["execution"]["model_call_log"]:
+            role_calls[entry["role"]] = role_calls.get(entry["role"], 0) + 1
         self.assertEqual({
             "lead": 2, "security": 1,
             "correctness-reliability": 1, "critic": 1,
@@ -185,7 +185,7 @@ class ServiceTests(unittest.TestCase):
         )
         task_id = pending["task_id"]
         service.queue.submit.assert_called_once_with(
-            {"task_id": task_id, "tenant_id": "default"}, message_id=task_id,
+            {"task_id": task_id, "tenant_id": "default", "execution_generation": 1}, message_id=task_id,
         )
         restarted = enable_agentic_service(ReviewService(settings))
         self.addCleanup(restarted.queue.close)
@@ -203,6 +203,71 @@ class ServiceTests(unittest.TestCase):
                 "SELECT installation_id,status FROM publication_outbox WHERE task_id=?", (task_id,),
             ).fetchone()
         self.assertEqual((17, "PENDING"), tuple(row))
+
+    def test_process_loss_between_commit_and_queue_is_reconciled_without_manual_resume(self):
+        service = enable_agentic_service(ReviewService(self.settings))
+        self.addCleanup(service.close)
+        with patch.object(service, "_enqueue_task", side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                service.enqueue_review("org/repo", FINDING_DIFF)
+        [pending] = service.store.list_tasks()
+        restarted = enable_agentic_service(ReviewService(self.settings))
+        self.addCleanup(restarted.close)
+        restarted.queue.submit = Mock()
+        self.assertTrue(restarted.dispatcher.send())
+        payload = restarted.queue.submit.call_args.args[0]
+        restarted._process_queued(payload)
+        self.assertFalse(restarted.dispatcher.send())
+        self.assertEqual(restarted.store.get(pending["id"])["state"], "SUCCESS")
+
+    def test_cancel_releases_the_slot_without_a_worker_and_rejects_notifications(self):
+        service = enable_agentic_service(ReviewService(replace(self.settings, tenant_concurrency=1)))
+        self.addCleanup(service.close)
+        service.queue.submit = Mock()
+        first = service.enqueue_review("org/repo", FINDING_DIFF)["task_id"]
+        old = service.queue.submit.call_args.args[0]
+        waiting = service.enqueue_review("org/repo", FINDING_DIFF)["task_id"]
+        self.assertEqual("ready", service.store.dispatch.get(waiting)["status"])
+        self.assertFalse(service.cancel_task(first, "other"))
+        self.assertTrue(service.cancel_task(first, "default"))
+        self.assertEqual("CANCELLED", service.store.get(first)["state"])
+        self.assertTrue(service.dispatcher.send())
+        self.assertEqual(waiting, service.queue.submit.call_args.args[0]["task_id"])
+        with patch.object(service, "_run_queued") as run:
+            service._process_queued(old)
+            run.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "cancelled"):
+            service.resume_task(first, "default")
+        self.assertFalse(service.cancel_task(first, "default"))
+
+    def test_replaced_notification_does_not_run_a_new_lease(self):
+        service = enable_agentic_service(ReviewService(self.settings))
+        self.addCleanup(service.close)
+        service.queue.submit = Mock()
+        first = service.enqueue_review("org/repo", FINDING_DIFF)["task_id"]
+        old = service.queue.submit.call_args.args[0]
+        service.resume_task(first)
+        current = service.queue.submit.call_args.args[0]
+        service._process_queued(old)
+        self.assertEqual("PENDING", service.store.get(first)["state"])
+        service._process_queued(current)
+        self.assertEqual("SUCCESS", service.store.get(first)["state"])
+
+    def test_retry_wakeup_runs_once_even_after_broker_redelivery(self):
+        service = enable_agentic_service(ReviewService(self.settings))
+        self.addCleanup(service.close)
+        service.queue.submit = Mock()
+        task = service.enqueue_review("org/repo", FINDING_DIFF)["task_id"]
+        message = service.queue.submit.call_args.args[0]
+        old = dict(message)
+        with patch.object(service, "_run_queued", side_effect=TimeoutError("retry")):
+            with self.assertRaises(TimeoutError):
+                service._process_queued(message)
+        service._process_queued(old)
+        self.assertEqual(1, service.store.dispatch.get(task)["attempts"])
+        service._process_queued(message)
+        self.assertEqual("SUCCESS", service.store.get(task)["state"])
+        self.assertEqual(2, service.store.dispatch.get(task)["attempts"])
 
     def test_failed_submission_keeps_a_resumable_task(self):
         service = enable_agentic_service(ReviewService(self.settings))

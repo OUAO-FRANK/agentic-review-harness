@@ -26,7 +26,7 @@ class EvidenceFalsifierTests(unittest.TestCase):
         self.assertEqual("REJECTED", verdict.status)
         self.assertEqual("evidence-location-missing", verdict.reason)
 
-    def test_existing_mitigation_is_a_counterexample(self):
+    def test_unverified_mitigation_label_is_not_an_independent_counterexample(self):
         finding = Finding(
             "AUTH", Severity.HIGH, "Authorization bypass", "Missing authorization",
             "app.py", 1, "validate(user)", "", "", confidence=0.9,
@@ -34,8 +34,8 @@ class EvidenceFalsifierTests(unittest.TestCase):
         verdict = EvidenceFalsifier().verify(
             finding, parse_unified_diff(DIFF), counterexamples=["existing-mitigation"]
         )
-        self.assertEqual("REJECTED", verdict.status)
-        self.assertEqual("existing-mitigation", verdict.reason)
+        self.assertEqual("UNCERTAIN", verdict.status)
+        self.assertEqual("unverified-counterexample", verdict.reason)
 
     def test_batch_matches_single_verdicts_and_keeps_first_added_line(self):
         parsed = ParsedDiff(["app.py"], [

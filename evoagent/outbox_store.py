@@ -1,6 +1,7 @@
 """Database transactions for GitHub review delivery on both task stores."""
 
 import json
+import time
 import uuid
 
 
@@ -80,18 +81,19 @@ class PublicationOutbox:
                   job["task_id"], job["owner"], now)).rowcount == 1
 
     def finish(self, job, status, available_at=0, error=None):
+        finished = None if status in ("PENDING", "SENDING") else time.time()
         with self.connect() as conn:
             self.execute(conn, """
-                UPDATE publication_outbox SET status=?,available_at=?,error=?,owner=NULL
+                UPDATE publication_outbox SET status=?,available_at=?,error=?,owner=NULL,finished=?
                 WHERE task_id=? AND owner=?
-            """, (status, available_at, error, job["task_id"], job["owner"]))
+            """, (status, available_at, error, finished, job["task_id"], job["owner"]))
 
-    def confirmed_markers(self, repository, number):
+    def confirmed_markers(self, repository, number, tenant):
         with self.connect() as conn:
             rows = self.execute(conn, """
-                SELECT markers FROM publication_outbox
-                WHERE repository=? AND pull_request=? AND status='PUBLISHED'
-            """, (repository, number)).fetchall()
+                SELECT p.markers FROM publication_outbox p JOIN tasks t ON t.id=p.task_id
+                WHERE p.repository=? AND p.pull_request=? AND p.status='PUBLISHED' AND t.tenant_id=?
+            """, (repository, number, tenant)).fetchall()
         return {marker for row in rows for marker in json.loads(row["markers"])}
 
     def get(self, task_id):

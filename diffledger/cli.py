@@ -2,33 +2,16 @@
 
 import argparse
 import json
-import os
 import re
 import sys
-from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
-from typing import Iterator, Mapping, Optional, Sequence, TextIO
+from typing import Mapping, Optional, Sequence, TextIO
 
 from evoagent.config import Settings
+from evoagent.review.policy import Policies
 from evoagent.diff_parser import iter_diff_lines, parse_unified_diff
 from .review import ChangePlanner, ChangeSet
-from evoagent.reviewer import LocalRuleReviewer
-
-
-@contextmanager
-def _environment(values: Optional[Mapping[str, str]]) -> Iterator[None]:
-    if values is None:
-        yield
-        return
-    original = dict(os.environ)
-    os.environ.clear()
-    os.environ.update(values)
-    try:
-        yield
-    finally:
-        os.environ.clear()
-        os.environ.update(original)
 
 
 def _doctor(
@@ -36,10 +19,12 @@ def _doctor(
     github: bool = False,
 ) -> int:
     try:
-        with _environment(environ):
-            settings = Settings.from_env()
-            settings.validate_evolution()
-            resolved_llm = settings.resolved_llm()
+        settings = Settings.from_env(environ)
+        resolved_llm = settings.review_configuration()
+        Policies.load(settings.policy_file)
+    except OSError:
+        print("doctor: error: cannot read the configured review policy file", file=stderr)
+        return 1
     except (TypeError, ValueError) as exc:
         print("doctor: error: %s" % exc, file=stderr)
         return 1
@@ -50,6 +35,8 @@ def _doctor(
     github_ready = _github_diagnostics(settings, stdout) if github else True
     print("status: %s" % ("ok" if github_ready else "error"), file=stdout)
     print("provider: %s" % provider, file=stdout)
+    print("engine: %s" % settings.review_engine, file=stdout)
+    print("role: %s" % settings.process_role, file=stdout)
     print("database: %s" % database, file=stdout)
     print("queue: %s" % queue, file=stdout)
     return 0 if github_ready else 1
@@ -119,59 +106,61 @@ def _diff_error(
     return 1
 
 
-def _review(
-    diff: str,
-    output_format: str,
-    stdout: TextIO,
-    stderr: TextIO,
-) -> int:
-    parsed = parse_unified_diff(diff)
-    if not parsed.added_lines:
-        return _diff_error(
-            "review",
-            "invalid-diff",
-            "input contains no reviewable added lines",
-            output_format,
-            stdout,
-            stderr,
-        )
+def _review(diff: str, args: argparse.Namespace, stdout: TextIO, stderr: TextIO) -> int:
+    from contextlib import closing
+    from tempfile import TemporaryDirectory
 
-    findings = LocalRuleReviewer().review(diff, parsed)
-    if output_format == "json":
-        _json_output(
-            {
-                "schema_version": 1,
-                "status": "ok",
-                "reviewer": LocalRuleReviewer.name,
-                "summary": {
-                    "file_count": len(parsed.files),
-                    "finding_count": len(findings),
-                },
-                "files": parsed.files,
-                "findings": [finding.to_dict() for finding in findings],
-            },
-            stdout,
-        )
+    from evoagent.report import to_markdown
+    from evoagent.review.coverage import inventory
+    from evoagent.service import ReviewService
+
+    if not args.detailed and (args.sarif or args.policy):
+        return _diff_error("review", "missing-detail", "--policy and --sarif require --detailed",
+                           args.format, stdout, stderr)
+    files = None
+    if not args.detailed:
+        parsed = parse_unified_diff(diff)
+        if not parsed.added_lines:
+            return _diff_error("review", "invalid-diff", "input contains no reviewable added lines",
+                               args.format, stdout, stderr)
+        files = parsed.files
+    if bool(args.base_sha) != bool(args.head_sha) or (args.detailed and not inventory(diff)):
+        return _diff_error("review", "invalid-diff", "Supply a unified diff and either both revisions or neither",
+                           args.format, stdout, stderr)
+    try:
+        sarif = json.loads(args.sarif.read_text(encoding="utf8")) if args.sarif else None
+        # The local CLI cannot inherit live queues, credentials, or a production database.
+        with TemporaryDirectory(prefix="diffledger-cli-") as temp:
+            settings = Settings.from_env({
+                "EVOAGENT_DB_PATH": str(Path(temp) / "local.db"),
+                "EVOAGENT_REVIEW_ENGINE": "local",
+                "EVOAGENT_REVIEW_POLICY": args.policy or "",
+            })
+            with closing(ReviewService(settings)) as service:
+                report = service.create_review(args.repository, diff, source="cli", tenant_id=args.tenant,
+                                               base_sha=args.base_sha, head_sha=args.head_sha, sarif=sarif)["report"]
+    except (ValueError, OSError) as exc:
+        return _diff_error("review", "invalid-review", str(exc), args.format, stdout, stderr)
+    if args.detailed:
+        if args.format == "json":
+            _json_output(report, stdout)
+        else:
+            print(to_markdown(report), file=stdout)
         return 0
-
+    # Keep the compact v1 projection stable for Actions and existing shell consumers.
+    findings = report["findings"]
+    if args.format == "json":
+        _json_output({
+            "schema_version": 1, "status": "ok", "reviewer": report["reviewer"],
+            "summary": {"file_count": len(files), "finding_count": len(findings)},
+            "files": files, "findings": findings,
+        }, stdout)
+        return 0
     noun = "finding" if len(findings) == 1 else "findings"
-    print(
-        "Review completed: %d %s across %d file(s)."
-        % (len(findings), noun, len(parsed.files)),
-        file=stdout,
-    )
-    for finding in findings:
-        print(
-            "[%s] %s %s:%d %s"
-            % (
-                finding.severity.value.upper(),
-                finding.rule_id,
-                finding.path,
-                finding.line,
-                finding.title,
-            ),
-            file=stdout,
-        )
+    print(f"Review completed: {len(findings)} {noun} across {len(files)} file(s).", file=stdout)
+    for item in findings:
+        print(f"[{item['severity'].upper()}] {item['rule_id']} {item['path']}:{item['line']} {item['title']}",
+              file=stdout)
     return 0
 
 
@@ -241,6 +230,13 @@ def main(
     for command in (review, plan):
         command.add_argument("source", nargs="?", default="-",
                              help="UTF-8 diff file, or - / omitted to read stdin")
+    review.add_argument("--detailed", action="store_true", help="include revision identity and coverage")
+    review.add_argument("--base-sha", type=_commit_sha)
+    review.add_argument("--head-sha", type=_commit_sha)
+    review.add_argument("--repository", default="local")
+    review.add_argument("--sarif", type=Path, help="SARIF 2.1.0 from CI at the reviewed head")
+    review.add_argument("--tenant", default="default")
+    review.add_argument("--policy", help="operator policy JSON with repository checkout bindings")
     plan.add_argument("--base-sha", required=True, type=_commit_sha, help="base commit of the diff")
     plan.add_argument("--head-sha", required=True, type=_commit_sha, help="head commit of the diff")
     defaults = ChangePlanner()
@@ -270,7 +266,7 @@ def main(
                            getattr(args, "format", "json"), output, error)
     if args.command == "plan":
         return _plan(diff, args, output, error)
-    return _review(diff, args.format, output, error)
+    return _review(diff, args, output, error)
 
 
 def entrypoint() -> None:

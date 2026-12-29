@@ -4,7 +4,6 @@ from dataclasses import asdict
 import ast
 import hashlib
 import json
-import os
 import textwrap
 import threading
 import time
@@ -19,6 +18,7 @@ from .modes import component, resolve_mode
 from .repository_tools import RepositoryToolSuite
 from .review import adjudication, delegation
 from .review.pipeline import ReviewPipeline
+from .review.direct import direct_review
 from .review.types import ChangeSet
 from .reviewer import LocalRuleReviewer, Reviewer
 from .runtime import AgentTool, RuntimeBudgetExceeded, ToolRegistry
@@ -168,10 +168,10 @@ class BoundedRole:
                 observations_summarized=context_stats["observations"]["summarized"],
                 observations_dropped=context_stats["observations"]["dropped"],
             )
-            action = self.client.complete_json(
-                self.name, self.prompt,
+            action = ledger.call(
+                self.client, self.name, self.prompt,
                 json.dumps(managed, ensure_ascii=False, default=str),
-                ledger, max_tokens=output_allowance,
+                max_tokens=output_allowance,
             )
             # Some OpenAI-compatible models return the role's final payload
             # without the protocol marker. Normalize only known role schemas;
@@ -288,14 +288,14 @@ class AgenticReviewer(Reviewer):
 
     def review_with_context(
         self, task_id: str, diff: str, parsed: ParsedDiff,
-        repository: str = "", tenant_id: str = "default",
+        repository: str = "", tenant_id: str = "default", workspace=None,
     ) -> List[Finding]:
         """Run a review while making its transient memory scope available to roles."""
         with self._memory_scope_lock:
             self._memory_scopes[task_id] = (tenant_id, repository)
         try:
             return self._review_with_context(
-                task_id, diff, parsed, repository=repository, tenant_id=tenant_id,
+                task_id, diff, parsed, repository=repository, tenant_id=tenant_id, workspace=workspace,
             )
         finally:
             # Do not leave a stale tenant/repository binding behind when setup,
@@ -306,7 +306,7 @@ class AgenticReviewer(Reviewer):
 
     def _review_with_context(
         self, task_id: str, diff: str, parsed: ParsedDiff,
-        repository: str = "", tenant_id: str = "default",
+        repository: str = "", tenant_id: str = "default", workspace=None,
     ) -> List[Finding]:
         task = self.store.get(task_id, tenant_id) or {}
         task_input = task.get("input") or {}
@@ -318,10 +318,14 @@ class AgenticReviewer(Reviewer):
             resolution.effective.value, self.input_cost_per_million,
             self.output_cost_per_million,
         )
-        root = str(task_input.get("repository_root") or "")
-        if not root and os.path.isdir(repository):
-            root = repository
-        suite = RepositoryToolSuite(root, diff, parsed, ledger, self.review_test_command)
+        if workspace and hasattr(self.store, "usage"):
+            limits = dict(workspace.policy.rules)
+            for key, cap in task_input.get("release", {}).get("limits", {}).items():
+                limits[key] = min(limits.get(key, cap), cap)
+            ledger.budget = self.store.usage.bind(task_id, tenant_id, limits, self.default_time_budget)
+        root = "" if workspace else str(task_input.get("repository_root") or "")
+        sources = workspace.snapshot.head if workspace else None
+        suite = RepositoryToolSuite(root, diff, parsed, ledger, self.review_test_command, sources=sources)
         enabled = set(task_input.get("enabled_agents") or self.enabled_roles)
         scanners = self.scanners + (
             list(self.scanner_provider(tenant_id)) if self.scanner_provider else []
@@ -331,16 +335,41 @@ class AgenticReviewer(Reviewer):
             for skill in (list(self.skill_provider(tenant_id)) if self.skill_provider else [])
         }
         requested_skills = [str(value) for value in task_input.get("enabled_skills") or []]
+        if workspace:
+            requested_skills = workspace.skills(requested_skills)
+            if any(d["skills"] is not None for d in workspace.decisions.values()):
+                available_skills = {s: skill for s, skill in available_skills.items() if s in requested_skills}
         unknown_skills = set(requested_skills).difference(available_skills)
         if unknown_skills:
             raise ValueError(
                 "unknown enabled Agent Skill(s): %s" % ", ".join(sorted(unknown_skills))
             )
+        if workspace and task_input.get("review_profile") == "evidence":
+            prior = self.collaboration_summary(task_id)
+            if prior and prior.get("execution", {}).get("profile") == "evidence":
+                return []
+            result = direct_review(
+                self.client, workspace, parsed, ledger,
+                [available_skills[s].runtime_entry() for s in requested_skills],
+                self.prompt_overlay, self.context_manager.diff_token_budget * 3,
+                min(self.default_token_budget, 2048),
+            )
+            self._save_summary(task_id, {
+                "run_mode": resolution.to_dict(),
+                "collaboration": {"protocol": "direct", "agent_skills": requested_skills},
+                "execution": {**ledger.summary(), "profile": "evidence", **result},
+                "repository_context": {"available": bool(sources)},
+                "components": [component(ComponentKind.LLM_AGENT, "direct")],
+            })
+            return []
         memory_query = self.context_manager.memory_query(diff, parsed.files)
         try:
             recalled = (
                 self.memory_manager.recall(tenant_id, repository, memory_query)
-                if self.memory_manager is not None else []
+                if self.memory_manager is not None and not (
+                    workspace and (workspace.policy.paths or workspace.policy.rules.get("local_only")
+                                   or workspace.policy.rules.get("exclude"))
+                ) else []
             )
         except Exception as exc:
             recalled = []
@@ -361,17 +390,34 @@ class AgenticReviewer(Reviewer):
             if groups is not None:
                 ledger.trace("review-pipeline", "planned", groups=len(groups))
                 worker_suite = RepositoryToolSuite(
-                    root, worker_diff, worker_parsed, ledger, self.review_test_command,
+                    root, worker_diff, worker_parsed, ledger, self.review_test_command, sources=sources,
                 )
             return self._agentic(
                 task_id, worker_diff, worker_parsed, worker_suite, ledger, enabled, scanners, memory_context,
                 available_skills, requested_skills, groups=groups,
             )
 
-        findings, collaboration, components, gated = self.pipeline.run(
-            diff, parsed, run_workers, self.gate, change,
-            repository_root=root if suite.repository_available else "",
-        )
+        try:
+            findings, collaboration, components, gated = self.pipeline.run(
+                diff, parsed, run_workers, self.gate, change,
+                repository_root=root, sources=sources,
+            )
+        except RuntimeBudgetExceeded as exc:
+            if not workspace:
+                raise
+            checkpoint = self.store.load_checkpoints(task_id).get("agentic-lead-session", {})
+            session = checkpoint.get("state", {}).get("session", {})
+            partial = list(session.get("worker_results", {}).values())
+            candidates = [{"raw": f, "status": "needs-review", "reason": "interrupted-review",
+                           "missing": ["verification"]}
+                          for outcome in partial for f in outcome.get("findings", [])]
+            self._save_summary(task_id, {
+                "run_mode": resolution.to_dict(),
+                "collaboration": {"protocol": "lead-workers", "worker_results": partial},
+                "execution": {**ledger.summary(), "coverage_gaps": [str(exc)],
+                              "covered_paths": [], "candidates": candidates},
+            })
+            return []
         ledger.trace("evidence-gate", "completed", **gated.checks)
         self._persist_task_memory(
             task_id, tenant_id, repository, findings, gated,
@@ -380,6 +426,13 @@ class AgenticReviewer(Reviewer):
         execution = ledger.summary()
         context_management = self.context_manager.summary(task_id)
         execution["context_management"] = context_management
+        published = {(f.path, f.line, f.rule_id) for f in gated.accepted}
+        execution["candidates"] = [
+            {"raw": item, "status": "needs-review", "reason": "unresolved-legacy-candidate",
+             "missing": ["independent-behavior"]}
+            for item in collaboration.pop("candidates", [])
+            if (item["path"], item["line"], item["rule_id"]) not in published
+        ]
         summary = {
             "run_mode": resolution.to_dict(),
             "components": components + [
@@ -398,11 +451,17 @@ class AgenticReviewer(Reviewer):
             },
             "context_management": context_management,
         }
-        self._summaries[task_id] = summary
+        self._save_summary(task_id, summary)
+        return gated.accepted
+
+    def _save_summary(self, task_id, summary):
         saver = getattr(self.store, "save_checkpoint", None)
         if task_id and saver:
             saver(task_id, "agentic-summary", summary, "completed", 1)
-        return gated.accepted
+        with self._memory_scope_lock:
+            if len(self._summaries) >= 64:
+                self._summaries.pop(next(iter(self._summaries)))
+            self._summaries[task_id] = summary
 
     def collaboration_summary(self, task_id: str) -> dict:
         summary = self._summaries.get(task_id)
@@ -671,6 +730,7 @@ class AgenticReviewer(Reviewer):
         ]
         collaboration = {
             "protocol": "lead-workers",
+            "candidates": [f.to_dict() for f in candidates],
             "roles": roles,
             "risk_level": risk_level,
             "revision_rounds": int(session.get("revision_rounds", 0)),
@@ -966,6 +1026,8 @@ class AgenticReviewer(Reviewer):
                     run(assignment, scope), parsed if scope is None else scope.parsed, assignment["worker"],
                 )
                 result.update(status="completed", findings=[item.to_dict() for item in findings], error="")
+            except RuntimeBudgetExceeded as exc:
+                result.update(status="failed", findings=[], error=str(exc), exhausted=True)
             except Exception as exc:
                 result.update(status="failed", findings=[], error=str(exc)[:1000])
             return result
@@ -1004,6 +1066,9 @@ class AgenticReviewer(Reviewer):
                         "completed" if complete else "failed", max(1, len(ledger.model_calls)),
                     )
             # Drain all groups and persist successes before the runtime retries this stage.
+            for run_id in failed:
+                if session["worker_results"][run_id].get("exhausted"):
+                    raise RuntimeBudgetExceeded(session["worker_results"][run_id]["error"])
             if groups and failed:
                 raise RuntimeError("incomplete group review: " + ", ".join(failed))
 

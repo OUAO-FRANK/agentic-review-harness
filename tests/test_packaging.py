@@ -45,10 +45,14 @@ class PackagingTests(unittest.TestCase):
             wheels = list(wheel_dir.glob("diffledger-*.whl"))
             self.assertEqual(1, len(wheels))
             with zipfile.ZipFile(wheels[0]) as archive:
-                self.assertIn("evoagent/__init__.py", archive.namelist())
-                for asset in ("web/index.html", "skills/reliability-review/SKILL.md",
-                              "evaluation_data/pr_diff_100.jsonl"):
-                    self.assertIn("diffledger/assets/" + asset, archive.namelist())
+                members = set(archive.namelist())
+                for module in ("__init__", "admin", "maintenance", "review/workspace"):
+                    self.assertIn(f"evoagent/{module}.py", members)
+                for asset in ("skills/reliability-review/SKILL.md", "evaluation_data/pr_diff_100.jsonl"):
+                    self.assertIn("diffledger/assets/" + asset, members)
+                for asset in (ROOT / "web").iterdir():
+                    if asset.suffix in (".html", ".css", ".js"):
+                        self.assertIn(f"diffledger/assets/web/{asset.name}", members)
                 entry_points = [
                     name for name in archive.namelist() if name.endswith("entry_points.txt")
                 ]

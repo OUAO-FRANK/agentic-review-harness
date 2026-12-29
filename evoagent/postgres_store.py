@@ -8,16 +8,25 @@ import hashlib
 import json
 from typing import Any, Dict, Optional
 
+from . import schema
+from .access import TenantAccess
+from .dispatch import DispatchStore
+from .governance import DataPolicy
+from .repairs import RepairStore
+from .usage import UsageStore
+from .release_store import ReleaseStore
+from .inbox import ReviewInbox
+from .github_updates import UpdateQueue
 from .finding_state_store import FindingStateStore
 from .models import ReviewReport, TaskState, TraceEvent
 from .outbox_store import PublicationOutbox
 from .review_revision_store import ReviewRevisionStore
 from .store import utc_now
-from .task_history import initialize_task_history_indexes, read_task_history
-from .task_payload import write_task_payload
+from .task_history import feedback_list, initialize_task_history_indexes, read_task_history, task_list
+from .task_payload import insert_review, stage_review, write_task_payload
 
 
-class PostgresTaskStore:
+class PostgresTaskStore(TenantAccess):
     def __init__(self, url: str):
         try:
             from psycopg_pool import ConnectionPool
@@ -28,7 +37,15 @@ class PostgresTaskStore:
             url, min_size=0, max_size=8, open=True, kwargs={"row_factory": dict_row},
             check=ConnectionPool.check_connection,
         )
+        super().__init__(self._connect, "%s")
         self.finding_states = FindingStateStore(self._connect, "%s")
+        self.release_store = ReleaseStore(self._connect, "%s")
+        self.dispatch = DispatchStore(self._connect, "%s")
+        self.governance = DataPolicy(self._connect, "%s")
+        self.repairs = RepairStore(self._connect, "%s")
+        self.usage = UsageStore(self._connect, "%s")
+        self.inbox = ReviewInbox(self._connect, "%s")
+        self.updates = UpdateQueue(self._connect, "%s")
         self.publications = PublicationOutbox(self._connect, "%s")
         self.review_revisions = ReviewRevisionStore(self._connect, "%s")
         try:
@@ -140,38 +157,35 @@ class PostgresTaskStore:
                 ON agent_memories(tenant_id,repository,scope,created_at)""",
         ]
         with self._connect() as conn:
+            previous = schema.begin(conn, postgres=True)
             with conn.cursor() as cur:
                 for statement in statements:
                     cur.execute(statement)
             initialize_task_history_indexes(conn)
             self.finding_states.initialize(conn)
             self.publications.initialize(conn)
+            self.release_store.initialize(conn)
+            self.dispatch.initialize(conn)
+            self.usage.initialize(conn)
+            self.repairs.initialize(conn)
+            self.governance.initialize(conn)
+            self.inbox.initialize(conn)
+            self.updates.initialize(conn)
             self.review_revisions.initialize(conn)
+            schema.finish(conn, previous, postgres=True)
 
     def create(
         self, task_id: str, repository: str, pull_request: Optional[int],
         payload: Dict[str, Any], tenant_id: str = "default", *, revision=None, diff: str | None = None,
+        queued: bool = False, delivery=None,
     ) -> bool:
-        now = utc_now()
-        conflict = " ON CONFLICT(id) DO NOTHING" if revision else ""
         with self._connect() as conn:
-            cursor = conn.execute(
-                "INSERT INTO tasks(id,state,repository,pull_request,input_json,report_json,error,"
-                "created_at,updated_at,tenant_id,cancel_requested) "
-                "VALUES (%s,%s,%s,%s,%s::jsonb,NULL,NULL,%s,%s,%s,FALSE)" + conflict,
-                (task_id, TaskState.PENDING.value, repository, pull_request,
-                 json.dumps(payload), now, now, tenant_id),
-            )
-            if not cursor.rowcount:
-                return False
-            if diff is not None:
-                write_task_payload(conn, task_id, diff, now, "%s")
-            if revision:
-                self.review_revisions.register(conn, task_id, tenant_id, repository, pull_request, revision)
-            return True
+            return insert_review(self, conn, task_id, repository, pull_request, payload, tenant_id,
+                                 utc_now(), diff=diff, revision=revision, queued=queued, delivery=delivery)
 
     def transition(self, task_id: str, event: TraceEvent) -> None:
         with self._connect() as conn:
+            self.dispatch.guard(conn, task_id)
             conn.execute("UPDATE tasks SET state=%s,updated_at=%s WHERE id=%s", (event.state.value, event.created_at, task_id))
             conn.execute(
                 "INSERT INTO trace_events(task_id,step,state,message,created_at) VALUES (%s,%s,%s,%s,%s)",
@@ -180,7 +194,9 @@ class PostgresTaskStore:
 
     def succeed(self, task_id: str, report: ReviewReport, event: TraceEvent, *, publication=None, finding_head=None) -> None:
         with self._connect() as conn:
-            if finding_head is not None and report.pull_request is not None:
+            self.dispatch.guard(conn, task_id, finish=True)
+            primary = stage_review(self, conn, task_id, report, event.created_at)
+            if primary and finding_head is not None and report.pull_request is not None:
                 self.finding_states.record_report(conn, task_id, report, finding_head)
             conn.execute(
                 "UPDATE tasks SET state=%s,report_json=%s::jsonb,error=NULL,updated_at=%s WHERE id=%s",
@@ -191,12 +207,16 @@ class PostgresTaskStore:
                 (task_id, event.step, event.state.value, event.message, event.created_at),
             )
 
-            if publication is not None:
+            self.usage.complete(conn, task_id, report)
+            if primary and publication is not None:
                 self.publications.enqueue(conn, task_id, publication["installation_id"], event.created_at)
+                if publication.get("check_head"):
+                    self.updates.check(conn, task_id, publication["installation_id"], publication["check_head"])
 
     def fail(self, task_id: str, error: str, event: TraceEvent, *, pending_only: bool = False) -> None:
         state_clause = " AND state = 'PENDING'" if pending_only else ""
         with self._connect() as conn:
+            self.dispatch.guard(conn, task_id)
             cursor = conn.execute(
                 "UPDATE tasks SET state=%s,error=%s,updated_at=%s WHERE id=%s" + state_clause,
                 (TaskState.FAILED.value, error[:2000], event.created_at, task_id),
@@ -237,6 +257,7 @@ class PostgresTaskStore:
 
     def record_agent_message(self, task_id: str, message: Dict[str, Any]) -> None:
         with self._connect() as conn:
+            self.dispatch.guard(conn, task_id)
             conn.execute(
                 "INSERT INTO agent_messages(task_id,sender,recipient,kind,correlation_id,"
                 "content_json,created_at) VALUES (%s,%s,%s,%s,%s,%s::jsonb,%s)",
@@ -319,17 +340,7 @@ class PostgresTaskStore:
 
     def list_tasks(self, limit: int = 50, tenant_id: Optional[str] = None) -> list:
         with self._connect() as conn:
-            where = " WHERE tenant_id=%s" if tenant_id is not None else ""
-            params = ([tenant_id] if tenant_id is not None else []) + [max(1, min(limit, 200))]
-            rows = conn.execute(
-                "SELECT id,state,repository,pull_request,error,created_at,updated_at,tenant_id "
-                "FROM tasks" + where + " ORDER BY created_at DESC LIMIT %s", params
-            ).fetchall()
-        values = [dict(row) for row in rows]
-        for value in values:
-            value["created_at"] = value["created_at"].isoformat()
-            value["updated_at"] = value["updated_at"].isoformat()
-        return values
+            return task_list(conn, "%s", tenant_id, limit)
 
     def record_failure_case(self, task_id: str, category: str, payload: Dict[str, Any]) -> None:
         with self._connect() as conn:
@@ -364,28 +375,9 @@ class PostgresTaskStore:
             value["created_at"] = value["created_at"].isoformat()
         return values
 
-    def list_task_failure_cases(
-        self, task_id: str, tenant_id: Optional[str] = None,
-    ) -> list:
-        joins = " f"
-        clauses = ["f.task_id=%s"]
-        params = [task_id]
-        if tenant_id is not None:
-            joins += " JOIN tasks t ON t.id=f.task_id"
-            clauses.append("t.tenant_id=%s")
-            params.append(tenant_id)
+    def list_task_failure_cases(self, task_id: str, tenant_id: Optional[str] = None) -> list:
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT f.* FROM failure_cases" + joins
-                + " WHERE " + " AND ".join(clauses)
-                + " ORDER BY f.id DESC",
-                params,
-            ).fetchall()
-        values = [dict(row) for row in rows]
-        for value in values:
-            value["payload"] = value.pop("payload_json")
-            value["created_at"] = value["created_at"].isoformat()
-        return values
+            return feedback_list(conn, "%s", tenant_id, task_id)
 
     def resolve_failure_cases(self, case_ids: list) -> None:
         ids = [int(value) for value in case_ids]
@@ -649,6 +641,7 @@ class PostgresTaskStore:
 
     def save_task_payload(self, task_id: str, diff: str, *, input_updates=None) -> None:
         with self._connect() as conn:
+            self.dispatch.guard(conn, task_id)
             written = write_task_payload(
                 conn, task_id, diff, utc_now(), "%s", keep_existing=input_updates is not None,
             )
@@ -657,6 +650,7 @@ class PostgresTaskStore:
 
     def update_task_input(self, task_id: str, updates: Dict[str, Any]) -> None:
         with self._connect() as conn:
+            self.dispatch.guard(conn, task_id)
             self._update_task_input(conn, task_id, updates)
 
     @staticmethod
@@ -683,6 +677,7 @@ class PostgresTaskStore:
         attempt: int = 1, error: str = "",
     ) -> None:
         with self._connect() as conn:
+            self.dispatch.guard(conn, task_id)
             conn.execute(
                 "INSERT INTO checkpoints(task_id,node,status,attempt,state_json,error,updated_at) "
                 "VALUES (%s,%s,%s,%s,%s::jsonb,%s,%s) ON CONFLICT(task_id,node) DO UPDATE SET "
@@ -715,14 +710,7 @@ class PostgresTaskStore:
         self.finding_states.save(tenant_id, repository, pull_request, state)
 
     def request_cancel(self, task_id: str, tenant_id: Optional[str] = None) -> bool:
-        query = "UPDATE tasks SET cancel_requested=TRUE,updated_at=%s WHERE id=%s"
-        params = [utc_now(), task_id]
-        if tenant_id is not None:
-            query += " AND tenant_id=%s"
-            params.append(tenant_id)
-        with self._connect() as conn:
-            cursor = conn.execute(query, params)
-            return cursor.rowcount > 0
+        return self.dispatch.request_cancel(task_id, tenant_id, utc_now())
 
     def is_cancelled(self, task_id: str) -> bool:
         with self._connect() as conn:
@@ -733,6 +721,7 @@ class PostgresTaskStore:
 
     def cancel(self, task_id: str, event: TraceEvent) -> None:
         with self._connect() as conn:
+            self.dispatch.guard(conn, task_id, finish=True)
             conn.execute(
                 "UPDATE tasks SET state=%s,updated_at=%s WHERE id=%s",
                 (TaskState.CANCELLED.value, event.created_at, task_id),
@@ -746,30 +735,9 @@ class PostgresTaskStore:
     def claim_webhook(
         self, delivery_id: str, tenant_id: str, event_type: str, payload_sha256: str,
     ) -> bool:
-        if not delivery_id:
-            raise ValueError("X-GitHub-Delivery is required")
         with self._connect() as conn:
-            row = conn.execute(
-                "INSERT INTO webhook_deliveries"
-                "(delivery_id,tenant_id,event_type,payload_sha256,received_at) "
-                "VALUES (%s,%s,%s,%s,%s) ON CONFLICT(delivery_id) DO NOTHING RETURNING delivery_id",
-                (delivery_id, tenant_id, event_type, payload_sha256, utc_now()),
-            ).fetchone()
-            if row:
-                return True
-            existing = conn.execute(
-                "SELECT payload_sha256 FROM webhook_deliveries WHERE delivery_id=%s",
-                (delivery_id,),
-            ).fetchone()
-            if existing and existing["payload_sha256"] != payload_sha256:
-                raise ValueError("delivery id was already used with a different payload")
-            return False
-
-    def complete_webhook(self, delivery_id: str, task_id: Optional[str]) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "UPDATE webhook_deliveries SET task_id=%s WHERE delivery_id=%s",
-                (task_id, delivery_id),
+            return self.review_revisions.bind_delivery(
+                conn, delivery_id, tenant_id, event_type, payload_sha256, utc_now(),
             )
 
     def get_webhook(self, delivery_id: str) -> Optional[Dict[str, Any]]:
@@ -779,127 +747,22 @@ class PostgresTaskStore:
             ).fetchone()
         return dict(row) if row else None
 
-    def create_user(
-        self, user_id: str, username: str, password_hash: str,
-        tenant_id: str, role: str,
-    ) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO users(id,username,password_hash,created_at) VALUES (%s,%s,%s,%s) "
-                "ON CONFLICT(username) DO NOTHING",
-                (user_id, username, password_hash, utc_now()),
-            )
-            row = conn.execute("SELECT id FROM users WHERE username=%s", (username,)).fetchone()
-            conn.execute(
-                "INSERT INTO memberships(user_id,tenant_id,role) VALUES (%s,%s,%s) "
-                "ON CONFLICT(user_id,tenant_id) DO UPDATE SET role=EXCLUDED.role",
-                (row["id"], tenant_id, role),
-            )
+    def save_deployment(self, tenant_id, skill_name, config):
+        self.release_store.configure(tenant_id, skill_name, config)
 
-    def get_user(self, username: str) -> Optional[Dict[str, Any]]:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT id,username,password_hash,active FROM users WHERE username=%s",
-                (username,),
-            ).fetchone()
-            if not row:
-                return None
-            memberships = conn.execute(
-                "SELECT tenant_id,role FROM memberships WHERE user_id=%s", (row["id"],)
-            ).fetchall()
-        value = dict(row)
-        value["memberships"] = [dict(item) for item in memberships]
-        return value
+    def get_deployment(self, tenant_id, skill_name):
+        return self.release_store.get(tenant_id, skill_name)
 
-    def grant_repository(self, tenant_id: str, repository: str, auto_fix: bool = False) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO repository_grants(tenant_id,repository,auto_fix) VALUES (%s,%s,%s) "
-                "ON CONFLICT(tenant_id,repository) DO UPDATE SET auto_fix=EXCLUDED.auto_fix",
-                (tenant_id, repository, auto_fix),
-            )
+    def record_deployment_result(self, tenant_id, skill_name, failed):
+        return self.release_store.observe(tenant_id, skill_name, failed)
 
-    def repository_allowed(
-        self, tenant_id: str, repository: str, require_auto_fix: bool = False,
-    ) -> bool:
-        with self._connect() as conn:
-            total = conn.execute(
-                "SELECT COUNT(*) AS n FROM repository_grants WHERE tenant_id=%s", (tenant_id,)
-            ).fetchone()["n"]
-            row = conn.execute(
-                "SELECT auto_fix FROM repository_grants WHERE tenant_id=%s AND repository=%s",
-                (tenant_id, repository),
-            ).fetchone()
-        return True if total == 0 else bool(row and (not require_auto_fix or row["auto_fix"]))
+    def record_shadow_observation(self, tenant_id, skill_name, task_id, lane, primary,
+                                  candidate, disagreement, candidate_failed=False):
+        return self.release_store.observe(tenant_id, skill_name, candidate_failed, task_id=task_id,
+                                          comparison=(primary, candidate, lane, disagreement))
 
-    def audit(
-        self, tenant_id: str, actor: str, action: str, resource: str,
-        detail: Optional[Dict[str, Any]] = None,
-    ) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO audit_log(tenant_id,actor,action,resource,detail_json,created_at) "
-                "VALUES (%s,%s,%s,%s,%s::jsonb,%s)",
-                (tenant_id, actor, action, resource,
-                 json.dumps(detail or {}, ensure_ascii=False), utc_now()),
-            )
-
-    def list_audit(self, tenant_id: str, limit: int = 100) -> list:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT actor,action,resource,detail_json,created_at FROM audit_log "
-                "WHERE tenant_id=%s ORDER BY id DESC LIMIT %s",
-                (tenant_id, max(1, min(limit, 500))),
-            ).fetchall()
-        return [{**dict(row), "detail": row["detail_json"],
-                 "created_at": row["created_at"].isoformat()} for row in rows]
-
-    def save_deployment(self, tenant_id: str, skill_name: str, config: Dict[str, Any]) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO deployments(tenant_id,skill_name,stable_version,candidate_version,"
-                "canary_percent,shadow_percent,max_error_rate,min_samples,status,samples,errors,updated_at) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,0,0,%s) "
-                "ON CONFLICT(tenant_id,skill_name) DO UPDATE SET stable_version=EXCLUDED.stable_version,"
-                "candidate_version=EXCLUDED.candidate_version,canary_percent=EXCLUDED.canary_percent,"
-                "shadow_percent=EXCLUDED.shadow_percent,max_error_rate=EXCLUDED.max_error_rate,"
-                "min_samples=EXCLUDED.min_samples,status=EXCLUDED.status,samples=0,errors=0,"
-                "updated_at=EXCLUDED.updated_at",
-                (tenant_id, skill_name, config.get("stable_version"), config.get("candidate_version"),
-                 int(config.get("canary_percent", 0)), int(config.get("shadow_percent", 0)),
-                 float(config.get("max_error_rate", .1)), int(config.get("min_samples", 20)),
-                 config.get("status", "running"), utc_now()),
-            )
-
-    def get_deployment(self, tenant_id: str, skill_name: str) -> Optional[Dict[str, Any]]:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM deployments WHERE tenant_id=%s AND skill_name=%s",
-                (tenant_id, skill_name),
-            ).fetchone()
-        return dict(row) if row else None
-
-    def record_deployment_result(
-        self, tenant_id: str, skill_name: str, failed: bool,
-    ) -> Optional[Dict[str, Any]]:
-        with self._connect() as conn:
-            row = conn.execute(
-                "UPDATE deployments SET samples=samples+1,errors=errors+%s,updated_at=%s "
-                "WHERE tenant_id=%s AND skill_name=%s RETURNING *",
-                (int(failed), utc_now(), tenant_id, skill_name),
-            ).fetchone()
-            if not row:
-                return None
-            value = dict(row)
-            if (value["status"] == "running" and value["samples"] >= value["min_samples"]
-                    and value["errors"] / value["samples"] > value["max_error_rate"]):
-                conn.execute(
-                    "UPDATE deployments SET status='rolled_back',canary_percent=0,shadow_percent=0,"
-                    "updated_at=%s WHERE tenant_id=%s AND skill_name=%s",
-                    (utc_now(), tenant_id, skill_name),
-                )
-                value["status"] = "rolled_back"
-        return value
+    def list_release_observations(self, tenant_id, skill_name, limit=100):
+        return self.release_store.observations(tenant_id, skill_name, limit)
 
     def create_alert(
         self, tenant_id: str, alert_key: str, severity: str, message: str,
@@ -918,26 +781,6 @@ class PostgresTaskStore:
                 (tenant_id, max(1, min(limit, 500))),
             ).fetchall()
         return [dict(row) for row in rows]
-
-    def save_installation(
-        self, installation_id: int, account_login: str, tenant_id: str = "default"
-    ) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO installations(installation_id,account_login,created_at,tenant_id) "
-                "VALUES (%s,%s,%s,%s) ON CONFLICT(installation_id) DO UPDATE "
-                "SET account_login=EXCLUDED.account_login,created_at=EXCLUDED.created_at,"
-                "tenant_id=EXCLUDED.tenant_id",
-                (installation_id, account_login, utc_now(), tenant_id),
-            )
-
-    def installation_tenant(self, installation_id: int) -> Optional[str]:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT tenant_id FROM installations WHERE installation_id=%s",
-                (installation_id,),
-            ).fetchone()
-        return row["tenant_id"] if row else None
 
     def dashboard_stats(self, tenant_id: Optional[str] = None) -> Dict[str, Any]:
         with self._connect() as conn:
@@ -975,7 +818,10 @@ class PostgresTaskStore:
 
 
 def create_store(database_url: str, sqlite_path: str):
-    if database_url.startswith(("postgres://", "postgresql://")):
+    if database_url:
+        # psycopg accepts both connection URIs and libpq keyword DSNs.
+        from psycopg.conninfo import conninfo_to_dict
+        conninfo_to_dict(database_url)
         return PostgresTaskStore(database_url)
     from .store import TaskStore
     return TaskStore(sqlite_path)

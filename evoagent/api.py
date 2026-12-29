@@ -1,20 +1,24 @@
 import hashlib
 import json
+import logging
 import mimetypes
 import os
 import re
 import urllib.parse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict
 
 from diffledger.resources import resource_directory
 
+from .access import valid_installation
 from .config import Settings
-from .auth import Principal
+from .auth import Principal, ROLE_PERMISSIONS
 from .github import verify_signature
+from .github_updates import check_preview
 from .metrics import metrics
-from .modes import public_taxonomy, resolve_mode
+from .modes import public_taxonomy
 from .report import to_markdown
 from .service import ReviewService
 
@@ -113,45 +117,119 @@ class ApiHandler(BaseHTTPRequestHandler):
             raise ValueError("JSON root must be an object")
         return value
 
+    @contextmanager
+    def _api_errors(self):
+        try:
+            yield
+        except ValueError as exc:
+            self._send_json(400, {"error": str(exc)})
+        except PermissionError as exc:
+            self._send_json(403, {"error": str(exc)})
+        except Exception:
+            metrics.inc("http_errors_total")
+            logging.getLogger(__name__).exception("Request failed in %s handler", self.command)
+            self._send_json(500, {"error": "operation failed"})
+
+    @staticmethod
+    def _limit(query, default):
+        raw = query.get("limit")
+        if raw is None:
+            return default
+        if len(raw) != 1 or not re.fullmatch(r"[0-9]{1,3}", raw[0]) or not 1 <= int(raw[0]) <= 500:
+            raise ValueError("limit must be an integer between 1 and 500")
+        return int(raw[0])
+
     def do_GET(self) -> None:
+        with self._api_errors():
+            self._get()
+
+    def _get(self) -> None:
         parsed_url = urllib.parse.urlparse(self.path)
         path = parsed_url.path
         query = urllib.parse.parse_qs(parsed_url.query)
+        if path == "/ready":
+            result = self.service.readiness()
+            self._send_json(200 if result["ready"] else 503, result)
+            return
+        if self.settings.process_role in ("worker", "publisher") and path not in ("/health", "/metrics"):
+            self._send_json(404, {"error": "No API on this worker"})
+            return
         if path == "/":
             self._serve_file("index.html")
             return
-        if path == "/assets/app.css":
-            self._serve_file("app.css")
-            return
-        if path == "/assets/login.css":
-            self._serve_file("login.css")
-            return
-        if path == "/assets/app.js":
-            self._serve_file("app.js")
+        if path in {"/assets/app.css", "/assets/login.css", "/assets/app.js",
+                    "/assets/ui.js", "/assets/reports.js", "/assets/operations.js"}:
+            self._serve_file(path.rsplit("/", 1)[-1])
             return
         if path == "/health":
-            mode = resolve_mode(
-                None, bool(self.service.llm_config)
-            )
             self._send_json(200, {"status": "ok", "reviewer": self.service.reviewer.name,
+                                  "auth_required": self.settings.auth_required,
                                   "runtime": self.service.harness.name,
                                   "queue": self.service.queue.backend,
                                   "llm_provider": self.service.llm_config.get("provider", "local"),
                                   "llm_model": self.service.llm_config.get("model", ""),
-                                  "run_mode": mode.to_dict(),
+                                  "run_mode": self.service.mode_info(),
                                   "taxonomy": public_taxonomy()})
+            return
+        if path == "/github/setup":
+            # A browser redirect is not proof of account ownership. Routing is operator-managed.
+            try:
+                installation_id = int(query.get("installation_id", [""])[0])
+            except ValueError:
+                installation_id = None
+            if not valid_installation(installation_id):
+                self._send_json(400, {"error": "invalid installation_id"})
+                return
+            self.send_response(302)
+            self.send_header("Location", "/")
+            self.end_headers()
             return
         principal = self._authenticate_or_send("read")
         if principal is None:
             return
+        if path in ("/v1/cases", "/v1/labels"):
+            permission = "review" if path == "/v1/cases" else "manage"
+            if not principal.can(permission):
+                self._send_json(403, {"error": "permission denied"})
+                return
+            task_id = query.get("task_id", [None])[0]
+            inbox = self.service.store.inbox
+            if path == "/v1/cases":
+                items = inbox.list_cases(principal.tenant_id, task_id, active=query.get("active") == ["true"])
+                self._send_json(200, {"cases": items})
+            else:
+                labels = inbox.labels(principal.tenant_id, task_id, pending=query.get("pending") == ["true"])
+                self._send_json(200, {"labels": labels})
+            return
         if path == "/metrics":
-            self._send_text(200, metrics.prometheus(), "text/plain; version=0.0.4; charset=utf-8")
+            stats = self.service.operations(principal.tenant_id)
+            usage = stats["usage"]
+            values = {key: stats[key] for key in (
+                "queued", "oldest_queue_seconds", "running", "pending_publications",
+                "pending_github_updates", "awaiting_receipts", "oldest_publication_seconds",
+                "published_window", "failed_publications_window", "uncertain_window", "degraded_rate",
+            )}
+            values.update(model_calls_window=usage["calls"], unknown_usage_window=usage["unknown"],
+                          model_retries_window=usage["retries"], model_failures_window=usage["failed"],
+                          model_unbilled_window=usage["unbilled"], active_alert_count=len(stats["active_alerts"]))
+            for field in ("duration_ms", "reported_usd", "estimated_usd"):
+                if usage[field] is not None:
+                    values[f"model_{field}_window"] = usage[field]
+            gauges = "".join(
+                f"# TYPE evoagent_{name} gauge\nevoagent_{name} {value}\n"
+                for name, value in values.items()
+            )
+            self._send_text(200, metrics.prometheus() + gauges, "text/plain; version=0.0.4; charset=utf-8")
             return
         if path == "/api/dashboard":
-            mode = resolve_mode(
-                None, bool(self.service.llm_config)
-            )
-            self._send_json(200, {"stats": self.service.store.dashboard_stats(principal.tenant_id),
+            counts = self.service.store.inbox.counts(principal.tenant_id)
+            viewer = {"username": principal.username, "role": principal.role, "tenant": principal.tenant_id,
+                      "permissions": sorted(ROLE_PERMISSIONS[principal.role])}
+            inbox = {"active": counts["active"] if principal.can("review") else None,
+                     "pending": counts["pending"] if principal.can("manage") else None}
+            self._send_json(200, {"viewer": viewer, "inbox": inbox,
+                                  "stats": self.service.store.dashboard_stats(principal.tenant_id),
+                                  "operations": self.service.operations(principal.tenant_id),
                                   "tasks": self.service.store.list_tasks(10, principal.tenant_id),
                                   "queue": self.service.queue.backend,
                                   "orchestrator": self.service.reviewer.name,
@@ -160,12 +238,12 @@ class ApiHandler(BaseHTTPRequestHandler):
                                       "provider": self.service.llm_config.get("provider", "local"),
                                       "model": self.service.llm_config.get("model", ""),
                                   },
-                                  "run_mode": mode.to_dict(),
+                                  "run_mode": self.service.mode_info(),
                                   "taxonomy": public_taxonomy()})
             return
         if path == "/api/tasks":
             self._send_json(200, {"tasks": self.service.store.list_tasks(
-                int(query.get("limit", [50])[0]), principal.tenant_id)})
+                self._limit(query, 50), principal.tenant_id)})
             return
         if path == "/api/skills":
             self._send_json(200, {
@@ -190,7 +268,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                 self._send_json(403, {"error": "permission denied"})
                 return
             self._send_json(200, {"events": self.service.store.list_audit(
-                principal.tenant_id, int(query.get("limit", [100])[0])
+                principal.tenant_id, self._limit(query, 100)
             )})
             return
         if path == "/api/alerts":
@@ -201,12 +279,18 @@ class ApiHandler(BaseHTTPRequestHandler):
                 principal.tenant_id, "llm-review"
             )})
             return
+        if path == "/api/deployments/llm-review/observations":
+            if not principal.can("audit"):
+                self._send_json(403, {"error": "permission denied"})
+                return
+            self._send_json(200, {"observations": self.service.releases.recent_comparisons(principal.tenant_id)})
+            return
         if path == "/api/queue/dead-letters":
             if not principal.can("manage"):
                 self._send_json(403, {"error": "permission denied"})
                 return
-            self._send_json(200, {"messages": self.service.queue.dead_letters(
-                int(query.get("limit", [100])[0])
+            self._send_json(200, {"messages": self.service.dead_letters(
+                principal.tenant_id, self._limit(query, 100)
             )})
             return
         if path == "/v1/evaluation/cases":
@@ -220,7 +304,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             return
         if path == "/v1/evolution/runs":
             self._send_json(200, {
-                "runs": self.service.store.list_evolution_runs(int(query.get("limit", [50])[0]))
+                "runs": self.service.store.list_evolution_runs(self._limit(query, 50))
             })
             return
         if path == "/v1/evolution/status":
@@ -243,7 +327,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                 self._send_json(403, {"error": "permission denied"})
                 return
             self._send_json(200, {"runs": self.service.store.list_skill_evolution_runs(
-                int(query.get("limit", [50])[0]), principal.tenant_id
+                self._limit(query, 50), principal.tenant_id
             )})
             return
         match = SKILL_ARTIFACT_VERSIONS.match(path)
@@ -261,17 +345,6 @@ class ApiHandler(BaseHTTPRequestHandler):
                 return
             self.send_response(302)
             self.send_header("Location", "https://github.com/apps/%s/installations/new" % self.settings.github_app_slug)
-            self.end_headers()
-            return
-        if path == "/github/setup":
-            try:
-                installation_id = int(query.get("installation_id", [""])[0])
-            except ValueError:
-                self._send_json(400, {"error": "missing installation_id"})
-                return
-            self.service.store.save_installation(installation_id, query.get("account", ["github-app"])[0])
-            self.send_response(302)
-            self.send_header("Location", "/#github")
             self.end_headers()
             return
         report_match = REPORT.match(path)
@@ -301,6 +374,9 @@ class ApiHandler(BaseHTTPRequestHandler):
             if not task:
                 self._send_json(404, {"error": "task not found"})
                 return
+            task["actions"] = self.service.task_actions(principal, task)
+            task["check_preview"] = check_preview(task)
+            task["updates"] = self.service.store.updates.for_task(task["id"], principal.tenant_id)
             publication = self.service.store.publications.get(task["id"])
             if publication is not None:
                 task["publication"] = publication
@@ -308,11 +384,33 @@ class ApiHandler(BaseHTTPRequestHandler):
             return
         self._send_json(404, {"error": "not found"})
 
+    def _submit_review(self, principal, payload, query):
+        requested = query.get("async", ["false"])[0].lower()
+        if requested not in ("true", "false"):
+            raise ValueError("async must be true or false")
+        if "base_sha" in payload or "head_sha" in payload:
+            if not all(isinstance(payload.get(k), str) for k in ("base_sha", "head_sha")):
+                raise ValueError("base_sha and head_sha must both be 40-character hex SHAs")
+        queued = (self.settings.process_role == "api" or any(self.service.dispatcher.limits.values())
+                  or requested == "true")
+        submit = self.service.enqueue_review if queued else self.service.create_review
+        result = submit(
+            payload.get("repository"), payload.get("diff"), payload.get("pull_request"),
+            tenant_id=principal.tenant_id, actor=principal.username,
+            mode=payload.get("mode", ""), repository_root=payload.get("repository_root", ""),
+            enabled_agents=payload.get("enabled_agents"), enabled_skills=payload.get("enabled_skills"),
+            base_sha=payload.get("base_sha"), head_sha=payload.get("head_sha"), sarif=payload.get("sarif"),
+        )
+        self._send_json(202 if queued else 201, result)
+
     def do_POST(self) -> None:
-        parsed_url = urllib.parse.urlparse(self.path)
-        path = parsed_url.path
-        query = urllib.parse.parse_qs(parsed_url.query)
-        try:
+        if self.settings.process_role in ("worker", "publisher"):
+            self._send_json(404, {"error": "No API on this worker"})
+            return
+        with self._api_errors():
+            parsed_url = urllib.parse.urlparse(self.path)
+            path = parsed_url.path
+            query = urllib.parse.parse_qs(parsed_url.query)
             body = self._read_body()
             if path == "/v1/auth/login":
                 if not self.settings.auth_required:
@@ -330,53 +428,11 @@ class ApiHandler(BaseHTTPRequestHandler):
                 self._send_json(200, result)
                 return
             if path == "/v1/reviews":
-                principal = self._principal("review")
-                payload = self._read_json(body)
-                pr = payload.get("pull_request")
-                if pr is not None and not isinstance(pr, int):
-                    raise ValueError("pull_request must be an integer")
-                args = (str(payload.get("repository", "")), str(payload.get("diff", "")), pr)
-                enabled_agents = payload.get("enabled_agents")
-                if enabled_agents is not None and (
-                    not isinstance(enabled_agents, list)
-                    or not all(isinstance(item, str) for item in enabled_agents)
-                ):
-                    raise ValueError("enabled_agents must be an array of role names")
-                enabled_skills = payload.get("enabled_skills")
-                if enabled_skills is not None and (
-                    not isinstance(enabled_skills, list)
-                    or not all(isinstance(item, str) for item in enabled_skills)
-                ):
-                    raise ValueError("enabled_skills must be an array of Agent Skill names")
-                options = {
-                    "tenant_id": principal.tenant_id,
-                    "mode": str(payload.get("mode", "")),
-                    "repository_root": str(payload.get("repository_root", "")),
-                    "enabled_agents": enabled_agents,
-                    "enabled_skills": enabled_skills,
-                }
-                if "base_sha" in payload or "head_sha" in payload:
-                    base_sha, head_sha = payload.get("base_sha"), payload.get("head_sha")
-                    if not isinstance(base_sha, str) or not isinstance(head_sha, str):
-                        raise ValueError("base_sha and head_sha must both be 40-character hex SHAs")
-                    options.update(base_sha=base_sha, head_sha=head_sha)
-                if query.get("async", ["false"])[0].lower() == "true":
-                    result = self.service.enqueue_review(*args, **options)
-                    self._send_json(202, result)
-                else:
-                    self._send_json(201, self.service.create_review(
-                        *args, **options
-                    ))
-                self.service.store.audit(
-                    principal.tenant_id, principal.username, "review.create",
-                    str(payload.get("repository", "")), {
-                        "async": query.get("async", ["false"])[0],
-                        "mode": str(payload.get("mode", "")),
-                    },
-                )
+                self._submit_review(self._principal("review"), self._read_json(body), query)
                 return
             if path == "/webhooks/github":
-                if self.headers.get("X-GitHub-Event", "") != "pull_request":
+                event = self.headers.get("X-GitHub-Event", "")
+                if event not in ("pull_request", "pull_request_review_comment"):
                     self._send_json(202, {"ignored": True, "reason": "unsupported GitHub event"})
                     return
                 if not self.settings.github_webhook_secret:
@@ -387,7 +443,8 @@ class ApiHandler(BaseHTTPRequestHandler):
                     self._send_json(401, {"error": "invalid webhook signature"})
                     return
                 payload = self._read_json(body)
-                updated_at = (payload.get("pull_request") or {}).get("updated_at")
+                timestamp_source = "comment" if event == "pull_request_review_comment" else "pull_request"
+                updated_at = (payload.get(timestamp_source) or {}).get("updated_at")
                 if updated_at:
                     try:
                         event_time = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
@@ -399,33 +456,72 @@ class ApiHandler(BaseHTTPRequestHandler):
                         return
                 delivery_id = self.headers.get("X-GitHub-Delivery", "")
                 digest = hashlib.sha256(body).hexdigest()
-                self._send_json(202, self.service.handle_github_pull_request(
-                    payload, delivery_id, digest
-                ))
+                handler = (self.service.handle_github_comment if event == "pull_request_review_comment"
+                           else self.service.handle_github_pull_request)
+                self._send_json(202, handler(payload, delivery_id, digest))
+                return
+            if path == "/v1/retention":
+                principal = self._principal("manage")
+                payload = self._read_json(body)
+                result = self.service.retention(principal.tenant_id, principal.username,
+                                                apply=payload.get("apply", False))
+                self._send_json(200, result)
+                return
+            if match := re.fullmatch(r"/v1/tasks/([0-9a-f-]+)/export", path):
+                principal = self._principal("audit")
+                result = self.service.export_review(principal.tenant_id, principal.username, match[1])
+                self._send_json(200, result)
                 return
             match = FIX.match(path)
             if match:
                 principal = self._principal("fix")
                 payload = self._read_json(body)
-                installation_id = payload.get("installation_id")
-                if installation_id is not None and not isinstance(installation_id, int):
-                    raise ValueError("installation_id must be an integer")
                 result = self.service.create_fix(
-                    match.group(1), installation_id, principal.tenant_id
-                )
-                self.service.store.audit(
-                    principal.tenant_id, principal.username, "repair.create",
-                    match.group(1), {"branch": result.get("branch")},
+                    match[1], principal.tenant_id, principal.username, payload.get("finding_id"), payload.get("patch")
                 )
                 self._send_json(201, result)
+                return
+            if match := re.fullmatch(r"/v1/repairs/([a-f0-9]{32})/approve", path):
+                principal = self._principal("fix")
+                payload = self._read_json(body)
+                result = self.service.approve_fix(
+                    principal.tenant_id, principal.username, match[1], payload.get("digest"),
+                    payload.get("head_sha"), payload.get("reason"),
+                )
+                self._send_json(200, result)
+                return
+            if match := re.fullmatch(r"/v1/cases/([a-f0-9]{32})/actions", path):
+                principal = self._principal("review")
+                payload = self._read_json(body)
+                action = str(payload.get("action", ""))
+                result = self.service.store.inbox.act(
+                    principal.tenant_id, match[1], principal.username, action, payload.get("reason", ""),
+                    payload.get("head_sha"), key=payload.get("event_key"),
+                )
+                self.service.store.audit(principal.tenant_id, principal.username, "case." + action,
+                                         match[1], {"state": result["state"]})
+                self._send_json(200, result)
+                return
+            if match := re.fullmatch(r"/v1/labels/([a-f0-9]{32})/decision", path):
+                principal = self._principal("manage")
+                payload = self._read_json(body)
+                result = self.service.store.inbox.adjudicate(
+                    principal.tenant_id, match[1], principal.username, payload.get("approve"),
+                    payload.get("reason"),
+                )
+                self.service.store.audit(principal.tenant_id, principal.username, "feedback.adjudicate",
+                                         match[1], {"state": result["state"]})
+                self._send_json(200, result)
                 return
             match = FEEDBACK.match(path)
             if match:
                 principal = self._principal("review")
                 payload = self._read_json(body)
                 result = self.service.record_feedback(
-                    match.group(1), str(payload.get("category", "")), payload.get("finding"),
+                    match.group(1), str(payload.get("category", "")),
+                    payload.get("finding") or {"finding_id": payload.get("finding_id")},
                     str(payload.get("note", "")), principal.tenant_id,
+                    actor=principal.username, event_key=payload.get("event_key"),
                 )
                 self.service.store.audit(
                     principal.tenant_id, principal.username, "feedback.record", match.group(1),
@@ -456,23 +552,27 @@ class ApiHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"skills": self.service.reload_skills(),
                                       "note": "New tasks now use the reloaded skill set."})
                 return
+            if path == "/v1/deployments/llm-review/rollback":
+                principal = self._principal("manage")
+                generation = self._read_json(body).get("generation")
+                result = self.service.store.release_store.rollback(
+                    principal.tenant_id, "llm-review", generation, actor=principal.username
+                )
+                self._send_json(200, result)
+                return
             if path == "/v1/deployments/llm-review":
                 principal = self._principal("manage")
                 payload = self._read_json(body)
                 result = self.service.releases.configure(
-                    principal.tenant_id, "llm-review", payload
-                )
-                self.service.store.audit(
-                    principal.tenant_id, principal.username, "deployment.configure",
-                    "llm-review", payload,
+                    principal.tenant_id, "llm-review", payload, actor=principal.username
                 )
                 self._send_json(201, result)
                 return
             if path == "/v1/queue/dead-letters/replay":
                 principal = self._principal("manage")
                 payload = self._read_json(body)
-                ok = self.service.queue.replay_dead_letter(
-                    str(payload.get("message_id", ""))
+                ok = self.service.replay_delivery(
+                    principal.tenant_id, str(payload.get("message_id", ""))
                 )
                 self._send_json(202 if ok else 404, {"replayed": ok})
                 return
@@ -570,13 +670,6 @@ class ApiHandler(BaseHTTPRequestHandler):
                 self._send_json(200 if ok else 404, {"activated": ok})
                 return
             self._send_json(404, {"error": "not found"})
-        except ValueError as exc:
-            self._send_json(400, {"error": str(exc)})
-        except PermissionError as exc:
-            self._send_json(403, {"error": str(exc)})
-        except Exception as exc:
-            metrics.inc("http_errors_total")
-            self._send_json(500, {"error": "operation failed", "detail": str(exc)})
 
 
 def run() -> None:
@@ -589,8 +682,7 @@ def run() -> None:
         "postgresql" if settings.database_url else "sqlite", service.queue.backend, service.reviewer.name
     ))
     try:
-        if settings.auto_post_review:
-            service.publisher.start(settings.async_workers)
+        service.start()
         server.serve_forever()
     except KeyboardInterrupt:
         pass

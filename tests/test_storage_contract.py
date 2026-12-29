@@ -19,6 +19,411 @@ TENANT = "tenant-a"
 
 
 class ReviewStorageContract:
+    def test_installation_binding_survives_concurrent_operators_without_reassignment(self):
+        peer = self.open_store()
+        ready = Barrier(2)
+
+        def bind(store, tenant):
+            ready.wait(timeout=10)
+            try:
+                store.save_installation(708, "org", tenant, actor="operator")
+                return tenant
+            except ValueError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = [pool.submit(bind, owner, team) for owner, team in
+                         ((self.store, TENANT), (peer, "other"))]
+            winner, = [result for job in responses if (result := job.result())]
+        self.assertEqual(self.store.installation_tenant(708), winner)
+        peer.save_installation(708, "ORG", winner, actor="operator")
+        with self.assertRaisesRegex(ValueError, "already bound"):
+            peer.save_installation(708, "another", winner, actor="operator")
+        log, = self.store.list_audit(winner)
+        self.assertEqual((log["actor"], log["resource"]), ("operator", "708"))
+
+    def test_operator_membership_and_repository_updates_are_atomic_with_audit(self):
+        from evoagent.auth import AuthManager, hash_password
+
+        db = self.store
+        db.enroll_member(TENANT, "alice", "developer", actor="admin", password_hash=hash_password("sample-pass-one"))
+        auth = AuthManager(db, "demo")
+        session = "Bearer " + auth.login("alice", "sample-pass-one")["access_token"]
+        self.assertTrue(auth.authenticate(session).can("review"))
+        with self.assertRaisesRegex(ValueError, "exists"):
+            db.enroll_member("two", "alice", "admin", actor="admin", password_hash="other")
+        with self.assertRaisesRegex(ValueError, "unknown"):
+            db.enroll_member("two", "typo", "admin", actor="admin")
+        db.enroll_member("two", "alice", "maintainer", actor="admin")
+        db.enroll_member(TENANT, "alice", "auditor", actor="admin")
+        with self.assertRaises(PermissionError):
+            auth.authenticate(session)
+        restarted = AuthManager(self.open_store(), "demo", bootstrap_username="alice",
+                                bootstrap_password="different-demo", default_tenant_id=TENANT)
+        self.assertEqual(restarted.login("alice", "sample-pass-one", TENANT)["role"], "auditor")
+        self.assertEqual(restarted.login("alice", "sample-pass-one", "two")["role"], "maintainer")
+
+        with patch.object(db, "write_audit", side_effect=RuntimeError("rollback")):
+            with self.assertRaisesRegex(RuntimeError, "rollback"):
+                db.grant_repository(TENANT, "Team/Repo", True, actor="admin")
+        self.assertFalse(db.repository_allowed(TENANT, REPOSITORY, True))
+        db.grant_repository(TENANT, "Team/Repo", True, actor="admin")
+        self.assertTrue(db.repository_allowed(TENANT, REPOSITORY, True))
+        self.assertFalse(db.repository_allowed(TENANT, "team/another"))
+        db.grant_repository(TENANT, REPOSITORY, False, actor="admin")
+        self.assertFalse(db.repository_allowed(TENANT, "TEAM/REPO", True))
+        self.assertEqual(len(db.list_audit(TENANT)), 4)
+        self.assertNotIn("pbkdf2", str(db.list_audit(TENANT)))
+
+    def test_approved_repair_is_immutable_across_restarts_and_honors_expiry(self):
+        import time
+        from evoagent.review.policy import Policies
+        self.assertFalse(self.store.repository_allowed(TENANT, REPOSITORY, True))
+        self.store.grant_repository(TENANT, REPOSITORY, True)
+        self.store.create("source", REPOSITORY, 15, {"head_sha": REVISION[1]}, TENANT, diff="original")
+        self.store.succeed("source", ReviewReport(REPOSITORY, 15, "Ready", "high"),
+                           TraceEvent(3, TaskState.SUCCESS, "Saved", utc_now()))
+        proposal = self.store.repairs.save(TENANT, "owner", "source", REVISION[1], "finding",
+                                           "policy", "trusted patch")
+        peer = self.open_store().repairs
+        self.assertEqual(peer.get(TENANT, proposal["id"]), proposal)
+        authorized = peer.finish(TENANT, "ops", proposal, "ok", {"passed": True})
+        repeated = self.store.repairs.finish(TENANT, "ops", proposal, "ok", {"passed": False})
+        self.assertEqual(authorized, repeated)
+        self.assertEqual(authorized["state"], "verified")
+        self.assertEqual([e["action"] for e in self.store.list_audit(TENANT)],
+                         ["repair.verified", "repair.preview", "repository.grant"])
+        self.store.governance.run(TENANT, "ops", Policies({"defaults": {"retention_days": 1}}),
+                                  now=time.time()+1e6, apply=True)
+        with self.assertRaises(ValueError):
+            peer.get(TENANT, proposal["id"])
+        with self.assertRaises(ValueError):
+            peer.finish(TENANT, "ops", proposal, "ok", {"passed": True})
+        with self.store.repairs.connect() as conn:
+            self.assertFalse(conn.execute("SELECT patch FROM review_repairs").fetchone()["patch"])
+
+    def test_retention_preserves_pending_publication_and_scrubs_expired_payload(self):
+        import time
+        from evoagent.review.policy import Policies
+        policies = Policies({"defaults": {"retention_days": 1}})
+        for task_id in ("safe", "pending"):
+            self.store.create(task_id, REPOSITORY, 1, {}, TENANT, diff="private diff")
+            self.store.succeed(task_id, ReviewReport(REPOSITORY, 1, "Ready", "low"),
+                TraceEvent(3, TaskState.SUCCESS, "Saved", utc_now()),
+                publication={"installation_id": 5} if task_id == "pending" else None)
+        result = self.open_store().governance.run(TENANT, "ops", policies, now=time.time()+1e6, apply=True)
+        self.assertEqual(result["expired"], 1)
+        self.assertEqual(self.store.get_task_payload("pending"), "private diff")
+        self.assertFalse(self.store.get_task_payload("safe"))
+        self.assertTrue(self.store.get("safe")["input"]["expired"])
+        self.assertEqual(self.store.list_audit(TENANT)[0]["action"], "retention.apply")
+
+    def test_release_samples_can_promote_once_and_explicitly_roll_back(self):
+        from evoagent.rollout import ReleaseManager
+        manager = ReleaseManager(self.store)
+        config = {"stable_version": 1, "candidate_version": 2, "stable": {"profile": "local"},
+                  "candidate": {"profile": "evidence"}, "auto_promote": True, "shadow_percent": 100,
+                  "min_samples": 2}
+        deployment = manager.configure(TENANT, "llm-review", config)
+        other = self.open_store()
+        for task_id in ("a", "a", "b"):
+            manager.observe_shadow(TENANT, "llm-review", task_id, "shadow", {"finding_keys": []},
+                                   {"finding_keys": []})
+        self.assertEqual(other.get_deployment(TENANT, "llm-review")["status"], "promoted")
+        self.assertEqual(other.get_deployment(TENANT, "llm-review")["samples"], 2)
+        self.assertEqual(len(other.list_release_observations(TENANT, "llm-review")), 2)
+        prior = other.release_store.rollback(TENANT, "llm-review", deployment["generation"])
+        self.assertEqual(prior["stable"], config["stable"])
+
+    def test_dispatch_and_review_input_roll_back_on_creation_audit_error(self):
+        payload = {"mode": "local", "requested_by": "owner"}
+        with (patch.object(self.store, "write_audit", side_effect=RuntimeError("audit down")),
+              self.assertRaisesRegex(RuntimeError, "audit down")):
+            self.store.create("unrecorded", REPOSITORY, 1, payload, TENANT, diff="fixture", queued=True)
+        other = self.open_store()
+        self.assertIsNone(other.get("unrecorded", TENANT))
+        self.assertIsNone(other.get_task_payload("unrecorded"))
+        self.assertIsNone(other.dispatch.get("unrecorded"))
+        other.create("unrecorded", REPOSITORY, 1, payload, TENANT, diff="fixture", queued=True)
+        event, = self.store.list_audit(TENANT)
+        self.assertEqual(event["actor"], "owner")
+        self.assertTrue(event["detail"]["async"])
+        self.assertEqual(event["detail"]["mode"], "local")
+
+    def test_unaudited_deployment_or_rollback_cannot_commit(self):
+        from evoagent.rollout import ReleaseManager
+
+        admin = ReleaseManager(self.store)
+        db = self.store.release_store
+        spec = {"candidate_version": 2, "candidate": {"profile": "local"}}
+        with patch.object(db, "write_audit", side_effect=RuntimeError("audit down")):
+            with self.assertRaisesRegex(RuntimeError, "audit down"):
+                admin.configure(TENANT, "llm-review", spec, actor="owner")
+        self.assertIsNone(db.get(TENANT, "llm-review"))
+        running = admin.configure(TENANT, "llm-review", spec, actor="owner")
+        with patch.object(db, "write_audit", side_effect=RuntimeError("audit down")):
+            with self.assertRaisesRegex(RuntimeError, "audit down"):
+                db.rollback(TENANT, "llm-review", running["generation"], actor="owner")
+        self.assertEqual(self.open_store().release_store.get(TENANT, "llm-review"), running)
+
+    def test_github_check_outbox_is_transactional_and_visible_after_restart(self):
+        self.store.create("task", REPOSITORY, 1, {}, TENANT)
+        self.store.succeed("task", ReviewReport(REPOSITORY, 1, "Ready", "low"),
+                           TraceEvent(3, TaskState.SUCCESS, "Saved", utc_now()),
+                           publication={"installation_id": 5, "check_head": "a"*40})
+        queue = self.open_store().updates
+        self.assertFalse(queue.for_task("task", "another"))
+        first = queue.claim(10, 5)
+        self.assertIsNone(self.store.updates.claim(11, 5))
+        self.assertTrue(queue.sending(first, "task", "a"*40, 12))
+        second = queue.claim(18, 5)
+        self.assertEqual(second["status"], "sending")
+        self.store.updates.finish(first, "failed")
+        self.assertEqual(queue.for_task("task", TENANT)[0]["status"], "sending")
+        queue.finish(second, "published")
+        self.assertEqual(queue.for_task("task", TENANT)[0]["status"], "published")
+
+    def test_review_cases_and_curated_feedback_share_the_transactional_store(self):
+        from test_inbox import undecided
+        report = undecided(self.store, "review", TENANT)
+        case_id, = report.execution["case_ids"]
+        peer = self.open_store()
+        result = peer.inbox.act(TENANT, case_id, "operator", "accept", "verified", "a"*40)
+        self.assertEqual(result["state"], "accepted")
+        label = peer.inbox.submit(peer.get("review"), "missed_issue", {"path": "a.py", "line": 1},
+                                  "missed assertion", "user")
+        self.assertFalse(self.store.list_failure_cases(True, 10, TENANT))
+        self.assertEqual(self.store.inbox.labels(TENANT)[0]["detail"]["note"], "missed assertion")
+        self.assertEqual(self.store.inbox.adjudicate(TENANT, label["id"], "maintainer", True,
+                                                    "verified")["state"], "approved")
+
+    def test_incremental_anchor_needs_reusable_coverage_and_the_same_release(self):
+        options = {"policy_version": "a", "release": {"profile": "local", "generation": 4}}
+        def review(name, head, coverage):
+            self.store.create(name, REPOSITORY, 1, options, TENANT, revision=(REVISION[0], head))
+            self.store.succeed(name, ReviewReport(REPOSITORY, 1, "ok", "low",
+                               execution={"coverage": {"status": coverage}}),
+                               TraceEvent(1, TaskState.SUCCESS, "done", utc_now()))
+
+        review("partial", REVISION[1], "partial")
+        previous = self.open_store().review_revisions.previous_head
+        args = (TENANT, REPOSITORY, 1, (REVISION[0], "e" * 40))
+        self.assertIsNone(previous(*args, options))
+        review("complete", "c" * 40, "complete")
+        self.assertEqual(previous(*args, options), "c" * 40)
+        self.assertIsNone(previous(*args, dict(options, release={"generation": 5})))
+        self.assertIsNone(previous(*args, dict(options, policy_version="b")))
+
+    def test_delivery_window_tracks_failure_age_and_active_waits_across_backends(self):
+        import time
+        self.store.create("run", REPOSITORY, 1, {}, TENANT)
+        self.store.succeed("run", ReviewReport(REPOSITORY, 1, "none", "low"),
+                           TraceEvent(2, TaskState.SUCCESS, "sent", utc_now()),
+                           publication={"installation_id": None, "check_head": "c"*40})
+        peer = self.open_store()
+        lease = self.store.publications.claim(time.time(), 60)
+        self.assertEqual(peer.dispatch.stats(TENANT, 300)["pending_publications"], 1)
+        self.assertEqual(peer.dispatch.stats(TENANT, 300)["pending_github_updates"], 1)
+        self.store.publications.finish(lease, "FAILED", error="offline")
+        current = peer.dispatch.stats(TENANT, 300)
+        self.assertEqual(current["failed_publications_window"], 1)
+        self.assertEqual(peer.dispatch.stats("other", 300)["failed_publications_window"], 0)
+        with patch("time.time", return_value=time.time() + 301):
+            later = peer.dispatch.stats(TENANT, 300)
+        self.assertEqual(later["failed_publications_window"], 0)
+        self.assertGreaterEqual(later["oldest_publication_seconds"], 300)
+        self.assertEqual(later["pending_github_updates"], 1)
+
+    def test_scoped_rate_and_capacity_are_checked_in_the_same_lease_transaction(self):
+        for task, repo in (("a", "org/A"), ("b", "org/a"), ("c", "org/b")):
+            self.store.create(task, repo, None, {"capacity": {"repository_reviews_per_minute": 1,
+                                                              "repository_concurrency": 1}}, TENANT, queued=True)
+        delivery = self.store.dispatch
+        self.assertTrue(delivery.reserve(5, scoped=True, now=10**10, task_id="a"))
+        self.assertIsNone(delivery.reserve(5, scoped=True, now=10**10+10, task_id="b"))
+        self.assertTrue(delivery.reserve(5, scoped=True, now=10**10+10, task_id="c"))
+        self.assertTrue(delivery.reserve(5, scoped=True, now=10**10+70, task_id="b"))
+
+    def test_cancel_wins_over_late_completion_and_usage_remains_visible(self):
+        from evoagent.runtime import RuntimeCancelled
+        self.store.create("cancel", REPOSITORY, 2, {}, TENANT)
+        self.store.request_cancel("cancel", TENANT)
+        with self.assertRaises(RuntimeCancelled):
+            self.store.succeed("cancel", ReviewReport(REPOSITORY, 2, "none", "low"),
+                               TraceEvent(2, TaskState.SUCCESS, "done", utc_now()),
+                               publication={"installation_id": None})
+        self.assertIsNone(self.store.get("cancel")["report"])
+        self.assertEqual(self.store.dispatch.stats(TENANT, 60)["pending_publications"], 0)
+        self.store.create("normal", REPOSITORY, 3, {}, TENANT)
+        self.store.succeed("normal", ReviewReport(REPOSITORY, 3, "none", "low",
+                           execution={"coverage": {"status": "partial"}}),
+                           TraceEvent(2, TaskState.SUCCESS, "done", utc_now()))
+        self.assertFalse(self.store.request_cancel("normal", TENANT))
+        self.assertEqual(self.store.usage.window(TENANT, 0)["degraded"], 1)
+
+    def test_cost_reservation_survives_restart_and_is_scoped_per_tenant_and_repository(self):
+        from evoagent.runtime import RuntimeBudgetExceeded
+        for name, tenant, repo in (("a", TENANT, "t/One"), ("b", TENANT, "t/one"),
+                                   ("c", TENANT, "t/two"), ("d", "other", "t/One")):
+            self.store.create(name, repo, None, {}, tenant)
+        rules = {"tenant_cost_per_day": 0.03, "repository_cost_per_day": 0.02}
+        self.store.usage.reserve("a", TENANT, "direct", 1, 300, 20_000_000, rules)
+        other = self.open_store()
+        with self.assertRaisesRegex(RuntimeBudgetExceeded, "repository-cost"):
+            other.usage.reserve("b", TENANT, "direct", 1, 300, 1, rules)
+        other.usage.reserve("c", TENANT, "direct", 1, 300, 10_000_000, rules)
+        with self.assertRaisesRegex(RuntimeBudgetExceeded, "tenant-cost"):
+            other.usage.reserve("a", TENANT, "direct", 2, 300, 1, rules)
+        other.usage.reserve("d", "other", "direct", 1, 300, 20_000_000, rules)
+        self.assertEqual(self.store.usage.summary("a", TENANT)["unknown"], 1)
+
+    def test_concurrent_database_connections_share_last_budget_slot(self):
+        from evoagent.runtime import RuntimeBudgetExceeded
+        self.store.create("shared", REPOSITORY, None, {}, TENANT)
+        peer = self.open_store()
+        gate = Barrier(2)
+
+        def request(store):
+            gate.wait(10)
+            try:
+                store.usage.reserve("shared", TENANT, "direct", 1, 100, None, {"max_calls": 1})
+                return True
+            except RuntimeBudgetExceeded:
+                return False
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sum(pool.map(request, [self.store, peer])), 1)
+
+    def test_delivery_and_revision_are_bound_in_one_database_transaction(self):
+        kwargs = dict(revision=REVISION, delivery=("event", "digest"), queued=True)
+        with patch.object(self.store.dispatch, "register", side_effect=RuntimeError("not committed")):
+            with self.assertRaises(RuntimeError):
+                self.store.create("original", REPOSITORY, 12, {}, TENANT, **kwargs)
+        self.assertIsNone(self.store.get_webhook("event"))
+        self.assertTrue(self.store.create("original", REPOSITORY, 12, {}, TENANT, **kwargs))
+        peer = self.open_store()
+        self.assertFalse(peer.create("other", REPOSITORY, 12, {}, TENANT, **kwargs))
+        with self.assertRaisesRegex(ValueError, "different payload or tenant"):
+            peer.create("other", REPOSITORY, 12, {}, "another", **kwargs)
+        self.assertIsNone(peer.get("other"))
+        self.assertEqual(peer.get_webhook("event")["task_id"], "original")
+        self.assertFalse(peer.create("original", REPOSITORY, 12, {}, TENANT, **dict(
+            kwargs, delivery=("second", "new-digest"))))
+        self.assertEqual(peer.get_webhook("second")["task_id"], "original")
+
+    def test_queue_intent_is_atomic_and_sync_tasks_are_not_reconciled(self):
+        delivery = self.store.dispatch
+        self.store.create("sync", REPOSITORY, 42, {}, TENANT)
+        with patch.object(delivery, "register", side_effect=RuntimeError("interrupted")):
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                self.store.create("lost", REPOSITORY, 42, {}, TENANT, queued=True, diff="delta")
+        self.assertIsNone(self.store.get("lost"))
+        self.assertIsNone(self.store.get_task_payload("lost"))
+        self.store.create("async", REPOSITORY, 42, {}, TENANT, queued=True, diff="delta")
+        restarted = self.open_store()
+        self.assertIsNone(restarted.dispatch.get("sync"))
+        self.assertEqual(restarted.dispatch.get("async")["status"], "ready")
+        leased = restarted.dispatch.reserve(10, now=10**10)
+        self.assertEqual(leased["task_id"], "async")
+        self.assertIsNone(delivery.reserve(10, now=10**10 + 5))
+        retry = delivery.reserve(10, now=10**10 + 11)
+        self.assertGreater(retry["generation"], leased["generation"])
+        self.assertFalse(delivery.sent(leased, 10))
+        self.assertTrue(delivery.sent(retry, 10))
+
+    def test_queued_cancellation_is_an_atomic_terminal_transition(self):
+        from evoagent.dispatch import ObsoleteExecution
+        self.store.create("queued", REPOSITORY, 1, {}, TENANT, queued=True)
+        job = self.store.dispatch.acquire("queued", TENANT, 10)
+        peer = self.open_store()
+        with self.store.dispatch.executing(job):
+            self.store.transition("queued", TraceEvent(4, TaskState.EXECUTING, "running", utc_now()))
+            self.assertFalse(peer.request_cancel("queued", "wrong"))
+            self.assertTrue(peer.request_cancel("queued", TENANT))
+            self.assertFalse(self.store.dispatch.renew(job, 10))
+            with self.assertRaises(ObsoleteExecution):
+                self.store.save_checkpoint("queued", "execution", {"late": True})
+            with self.assertRaises(ObsoleteExecution):
+                self.store.succeed("queued", ReviewReport(REPOSITORY, 1, "late", "low"),
+                                   TraceEvent(5, TaskState.SUCCESS, "done", utc_now()),
+                                   publication={"installation_id": 3})
+        task = peer.get("queued", TENANT)
+        self.assertEqual(task["state"], "CANCELLED")
+        self.assertEqual([(e["step"], e["state"]) for e in task["trace"]][-1], (5, "CANCELLED"))
+        self.assertEqual(peer.dispatch.get("queued")["status"], "done")
+        self.assertIsNone(peer.publications.get("queued"))
+        self.assertFalse(peer.request_cancel("queued", TENANT))
+
+    def test_expired_notification_must_reenter_admission_control(self):
+        self.store.create("first", REPOSITORY, 2, {}, TENANT, queued=True)
+        self.store.create("second", REPOSITORY, 3, {}, TENANT, queued=True)
+        d = self.store.dispatch
+        start = 10**10
+        self.assertTrue(d.reserve(5, task_id="first", tenant_limit=1, now=start))
+        self.assertTrue(d.reserve(5, task_id="second", tenant_limit=1, now=start+6))
+        self.assertIsNone(d.acquire("first", TENANT, 5, require_reservation=True, now=start+7))
+        self.assertTrue(d.acquire("second", TENANT, 5, require_reservation=True, now=start+7))
+
+    def test_displaced_worker_cannot_store_a_checkpoint_result_or_publication(self):
+        from evoagent.dispatch import ObsoleteExecution
+        self.store.create("task", REPOSITORY, 42, {}, TENANT, queued=True)
+        later = self.open_store()
+        first = self.store.dispatch.acquire("task", TENANT, 10, now=100)
+        self.assertIsNone(later.dispatch.acquire("task", TENANT, 10, now=101))
+        self.assertIsNone(later.dispatch.acquire("task", "wrong", 10, now=112))
+        event = TraceEvent(1, TaskState.SUCCESS, "saved", utc_now())
+        with self.store.dispatch.executing(first):
+            self.store.save_checkpoint("task", "step", {"owner": 1})
+            second = later.dispatch.acquire("task", TENANT, 10, now=112)
+            self.assertGreater(second["generation"], first["generation"])
+            self.assertFalse(self.store.dispatch.renew(first, 10))
+            for write in (
+                lambda: self.store.save_checkpoint("task", "step", {"owner": 0}),
+                lambda: self.store.save_task_payload("task", "wrong"),
+                lambda: self.store.transition("task", event),
+                lambda: self.store.fail("task", "late", event),
+                lambda: self.store.cancel("task", event),
+                lambda: self.store.succeed("task", ReviewReport(REPOSITORY, 42, "late", "low"),
+                                           event, publication={"installation_id": 7}),
+            ):
+                with self.assertRaises(ObsoleteExecution):
+                    write()
+        self.assertEqual(later.load_checkpoints("task")["step"]["state"]["owner"], 1)
+        self.assertIsNone(later.publications.get("task"))
+        with later.dispatch.executing(second):
+            later.succeed("task", ReviewReport(REPOSITORY, 42, "current", "low"), event)
+        self.assertEqual(self.store.get("task")["report"]["summary"], "current")
+        self.assertEqual(self.store.dispatch.get("task")["status"], "done")
+        self.assertIsNone(later.dispatch.acquire("task", TENANT, 10, now=10**10))
+
+    def test_dispatch_turns_and_capacity_are_shared_across_processes(self):
+        for task, tenant, repo in [("a", "one", "x"), ("b", "one", "x"),
+                                   ("c", "one", "y"), ("d", "two", "x")]:
+            self.store.create(task, repo, 1, {}, tenant, queued=True)
+        other = self.open_store()
+        limits = dict(tenant_limit=2, repository_limit=1, per_minute=2)
+        now = 10**10
+        first = self.store.dispatch.reserve(150, now=now, **limits)
+        self.assertEqual(first["task_id"], "a")
+        self.assertEqual(other.dispatch.reserve(150, now=now+1, **limits)["task_id"], "d")
+        self.assertEqual(other.dispatch.reserve(150, now=now+2, **limits)["task_id"], "c")
+        self.assertIsNone(other.dispatch.reserve(150, now=now+3, **limits))
+        lease = self.store.dispatch.acquire("a", "one", 200, now=now+4)
+        with self.store.dispatch.executing(lease):
+            self.store.succeed("a", ReviewReport("x", 1, "ok", "low"),
+                               TraceEvent(1, TaskState.SUCCESS, "ok", utc_now()))
+        self.assertIsNone(other.dispatch.reserve(150, now=now+5, **limits))
+        self.assertEqual(other.dispatch.reserve(150, now=now+65, **limits)["task_id"], "b")
+
+    def test_two_consumers_racing_one_task_have_only_one_writer(self):
+        self.store.create("task", REPOSITORY, 17, {}, TENANT, queued=True)
+        start = Barrier(2, timeout=5)
+        def acquire(store):
+            start.wait()
+            return store.dispatch.acquire("task", TENANT, 20)
+        with ThreadPoolExecutor(2) as pool:
+            result = list(pool.map(acquire, [self.open_store(), self.open_store()]))
+        self.assertEqual(sum(bool(x) for x in result), 1)
+
     def test_concurrent_creation_reuses_one_revision_and_its_diff(self):
         stores = (self.open_store(), self.open_store())
         start = Barrier(2, timeout=5)

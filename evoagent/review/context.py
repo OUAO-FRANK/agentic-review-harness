@@ -98,7 +98,8 @@ def _python_spans(
 class ContextBuilder:
     """Read source snippets from the supplied checkout of the change's head."""
 
-    def __init__(self, repository_root: str | Path, change: ChangeSet):
+    def __init__(self, repository_root: str | Path, change: ChangeSet, sources=None):
+        self.sources = sources
         self.root = Path(repository_root).resolve()
         self.change = change
         self._files = {file.path: file for file in change.files}
@@ -151,7 +152,8 @@ class ContextBuilder:
             if not added:
                 continue
             try:
-                source = read_repository_source(self.root, path)
+                source = (read_repository_source(self.root, path) if self.sources is None
+                          else self.sources.get(path, ""))
             except (OSError, ValueError, RuntimeError, SyntaxError):
                 continue
             if "\x00" in source:

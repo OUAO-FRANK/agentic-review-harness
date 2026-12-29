@@ -50,13 +50,13 @@ class ReviewPipeline:
 
     def run(
         self, diff: str, parsed: ParsedDiff, worker_stage, gate: FindingGate,
-        change: ChangeSet | None = None, repository_root: str = "",
+        change: ChangeSet | None = None, repository_root: str = "", sources=None,
     ) -> tuple[list[Finding], dict, list[dict], GateResult]:
         groups: dict[str, GroupReviewInput] | None = None
         gate_input = parsed
         if change is not None:
             patches = _file_patches(diff)
-            builder = ContextBuilder(repository_root, change) if repository_root else None
+            builder = ContextBuilder(repository_root, change, sources) if repository_root or sources else None
             lines_by_path = defaultdict(list)
             for line in parsed.added_lines:
                 lines_by_path[line.path].append(line)
