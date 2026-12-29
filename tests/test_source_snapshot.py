@@ -39,6 +39,57 @@ class History:
         return self.git("diff", "--no-color", base, head)
 
 
+class RemoteSnapshotLimits(unittest.TestCase):
+    def setUp(self):
+        self.policy = Policies({}).resolve("team", "org/app")
+        self.remote = Mock()
+        self.remote.get_file.side_effect = OSError("offline")
+
+    def snapshot(self, count, **options):
+        diff = "".join(f"--- a/{i}.py\n+++ b/{i}.py\n@@ -1 +1 @@\n-old\n+new\n" for i in range(count))
+        return capture(self.policy, diff, "a"*40, "b"*40, github=self.remote, **options)
+
+    def test_failed_reads_consume_the_same_per_side_limit_as_successes(self):
+        self.assertNotIn("remote-file-limit", self.snapshot(32).gaps)
+        self.remote.reset_mock()
+        result = self.snapshot(301)
+        self.assertEqual(self.remote.get_file.call_count, 64)
+        self.assertIn("source-unavailable", result.gaps)
+        self.assertIn("remote-file-limit", result.gaps)
+
+    def test_incomplete_transport_or_wrong_content_shape_is_a_source_gap(self):
+        from http.client import IncompleteRead
+        from evoagent.github import GitHubClient
+
+        self.remote = GitHubClient("")
+        with patch("urllib.request.urlopen") as send:
+            send.return_value.__enter__.return_value.read.side_effect = [
+                IncompleteRead(b"prefix"), b'{"encoding":"base64","content":null}']
+            result = self.snapshot(1)
+        self.assertEqual(send.call_count, 2)
+        self.assertIn("source-unavailable", result.gaps)
+        self.assertFalse(result.base or result.head)
+
+    def test_truncated_content_is_not_treated_as_empty_input(self):
+        self.remote.get_file.side_effect = lambda repo, path, sha, **kw: {
+            "path": path, "type": "file", "size": 1000001, "decoded_content": ""}
+        result = self.snapshot(1)
+        self.assertIn("source-unavailable", result.gaps)
+        self.assertNotIn("source-mismatch", result.gaps)
+        self.assertFalse(result.head)
+
+    def test_stop_fetching_after_cancellation_or_elapsed_budget(self):
+        result = self.snapshot(40, cancelled=lambda: self.remote.get_file.call_count > 0)
+        self.assertEqual(self.remote.get_file.call_count, 1)
+        self.assertIn("snapshot-cancelled", result.gaps)
+        self.remote.reset_mock()
+        clock = lambda: 100 if self.remote.get_file.called else 0
+        with patch("evoagent.review.snapshot.monotonic", side_effect=clock):
+            result = self.snapshot(40)
+        self.assertEqual(self.remote.get_file.call_count, 1)
+        self.assertIn("snapshot-timeout", result.gaps)
+
+
 class SnapshotTests(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -104,7 +155,7 @@ class SnapshotTests(unittest.TestCase):
 
     def test_remote_reader_uses_immutable_refs_and_does_not_expose_excluded_source(self):
         remote = Mock()
-        remote.get_file.side_effect = lambda repo, path, ref: {
+        remote.get_file.side_effect = lambda repo, path, ref, **kwargs: {
             "path": path, "type": "file", "decoded_content": self.history.git("show", f"{ref}:{path}")}
         policy = Policies.load(None).resolve("team", "org/app")
         diff = self.history.diff(self.base, self.one)

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from io import BytesIO
 from pathlib import PurePosixPath
 import subprocess
+from time import monotonic
 from types import MappingProxyType
 
 from ..diff_parser import HUNK_HEADER, file_header_path, iter_diff_lines
@@ -13,6 +14,8 @@ from .incremental import normalize_sha
 _MAX_FILE = 256 * 1024
 _MAX_TOTAL = 8 * 1024 * 1024
 _MAX_FILES = 1000
+_REMOTE_FILES = 32
+_REMOTE_SECONDS = 30
 _SOURCE = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".go", ".java", ".rb", ".rs",
            ".c", ".h", ".cpp", ".cs", ".php", ".kt", ".sql"}
 _EMPTY = MappingProxyType({})
@@ -89,21 +92,31 @@ def _sources(policy, tree, priority, gaps):
     return sources
 
 
-def _remote(policy, github, sha, paths, gaps):
+def _remote(policy, github, sha, paths, gaps, deadline, cancelled):
     sources = {}
+    attempts = 0
     remaining = _MAX_TOTAL
     for path in sorted(paths):
         if policy.decision(path)["scope"] != "review":
             continue
-        if len(sources) >= 32:
+        if attempts >= _REMOTE_FILES:
             gaps.add("remote-file-limit")
             break
+        if monotonic() >= deadline:
+            gaps.add("snapshot-timeout")
+            break
+        if cancelled and cancelled():
+            gaps.add("snapshot-cancelled")
+            break
+        attempts += 1
         try:
-            file = github.get_file(policy.repository, path, sha)
+            file = github.get_file(policy.repository, path, sha, deadline=deadline)
             contents = file["decoded_content"]
             if file.get("path") != path or file.get("type") != "file" or not isinstance(contents, str):
                 raise ValueError("unexpected GitHub content")
             size = len(contents.encode())
+            if file.get("size", size) != size:
+                raise ValueError("truncated GitHub content")
             if size <= min(remaining, _MAX_FILE) and "\0" not in contents:
                 sources[path] = contents
                 remaining -= size
@@ -160,7 +173,7 @@ def _matches(diff, base, head):
     return not active or old[i:] == new[j:]
 
 
-def capture(policy, diff, base_sha, head_sha, *, github=None, merge_base=False):
+def capture(policy, diff, base_sha, head_sha, *, github=None, merge_base=False, cancelled=None):
     anchor, tip = normalize_sha(base_sha), normalize_sha(head_sha)
     mode = "git" if policy.checkout else "github" if github else "diff"
 
@@ -191,13 +204,16 @@ def capture(policy, diff, base_sha, head_sha, *, github=None, merge_base=False):
             head = _sources(policy, after, right, gaps)
         else:
             gaps.add("changed-files-only")
+            deadline = monotonic() + _REMOTE_SECONDS
             if merge_base:
-                response = github.compare_commits(policy.repository, anchor, tip)
+                if cancelled and cancelled():
+                    return empty("snapshot-cancelled")
+                response = github.compare_commits(policy.repository, anchor, tip, deadline=deadline)
                 anchor = normalize_sha((response.get("merge_base_commit") or {}).get("sha"))
                 if not anchor:
                     return empty("source-unavailable")
-            base = _remote(policy, github, anchor, left, gaps)
-            head = _remote(policy, github, tip, right, gaps)
+            base = _remote(policy, github, anchor, left, gaps, deadline, cancelled)
+            head = _remote(policy, github, tip, right, gaps, deadline, cancelled)
     except (subprocess.SubprocessError, OSError, ValueError, RuntimeError, TypeError, KeyError):
         return empty("source-unavailable")
     try:

@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+from http.client import HTTPException
 import urllib.error
 import urllib.request
 import urllib.parse
@@ -65,10 +66,16 @@ class GitHubClient:
     def _request(
         self, method: str, url: str, payload=None,
         accept: str = "application/vnd.github+json", raw: bool = False,
-        *, retry: bool = True,
+        *, retry: bool = True, deadline=None, max_bytes=None,
     ):
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        max_attempts = self.max_attempts if retry else 1
+        max_attempts = self.max_attempts if retry and deadline is None else 1
+        timeout = self.timeout
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("snapshot deadline expired")
+            timeout = min(timeout, remaining)
         for attempt in range(1, max_attempts + 1):
             request = urllib.request.Request(
                 url, data=data,
@@ -76,8 +83,10 @@ class GitHubClient:
                 method=method,
             )
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                    body = response.read()
+                with urllib.request.urlopen(request, timeout=timeout) as response:
+                    body = response.read(max_bytes + 1) if max_bytes else response.read()
+                    if max_bytes and len(body) > max_bytes:
+                        raise ValueError("GitHub response too large")
                     if raw:
                         return body
                     return json.loads(body.decode("utf-8")) if body else {}
@@ -100,6 +109,8 @@ class GitHubClient:
                 else:
                     delay = min(2 ** (attempt - 1) + random.random(), 10)
                 time.sleep(min(delay, 30))
+            except HTTPException as exc:
+                raise RuntimeError("incomplete GitHub response") from exc
             except (urllib.error.URLError, TimeoutError) as exc:
                 if attempt >= max_attempts:
                     raise RuntimeError("GitHub API request failed: %s" % exc) from exc
@@ -108,8 +119,9 @@ class GitHubClient:
     def get_pull_request(self, repository: str, number: int) -> dict:
         return self._json("GET", "https://api.github.com/repos/%s/pulls/%d" % (repository, number))
 
-    def compare_commits(self, repository: str, base: str, head: str) -> dict:
-        return self._json("GET", self._comparison_url(repository, base, head) + "?per_page=1")
+    def compare_commits(self, repository: str, base: str, head: str, *, deadline=None) -> dict:
+        return self._request("GET", self._comparison_url(repository, base, head) + "?per_page=1",
+                             deadline=deadline)
 
     def fetch_compare_diff(self, repository: str, base: str, head: str) -> str:
         return self.fetch_diff(self._comparison_url(repository, base, head))
@@ -166,12 +178,18 @@ class GitHubClient:
             % (repository, number)
         )
 
-    def get_file(self, repository: str, path: str, ref: str) -> dict:
+    def get_file(self, repository: str, path: str, ref: str, *, deadline=None) -> dict:
         quoted = urllib.parse.quote(path, safe="/")
-        result = self._json("GET", "https://api.github.com/repos/%s/contents/%s?ref=%s" % (
+        url = "https://api.github.com/repos/%s/contents/%s?ref=%s" % (
             repository, quoted, urllib.parse.quote(ref, safe="")
-        ))
-        result["decoded_content"] = base64.b64decode(result["content"]).decode("utf-8")
+        )
+        # Bound the base64 envelope before allocating the decoded source.
+        result = self._request("GET", url, deadline=deadline, max_bytes=512 * 1024)
+        if (not isinstance(result, dict) or result.get("encoding") != "base64"
+                or not isinstance(result.get("content"), str)):
+            raise ValueError("GitHub did not return a complete file")
+        encoded = "".join(result["content"].split())
+        result["decoded_content"] = base64.b64decode(encoded, validate=True).decode("utf-8")
         return result
 
     def get_repository(self, repository: str) -> dict:

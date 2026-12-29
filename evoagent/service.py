@@ -505,6 +505,7 @@ class ReviewService:
                 if self.settings.github_context and options.get("github_revision") and not policy.checkout:
                     github = self.github_client_for_installation(options.get("installation_id"))
                 workspace = Workspace.prepare(policy, diff, options, github=github,
+                                              cancelled=lambda: self.store.is_cancelled(task_id),
                                               endpoint=self.llm_config.get("base_url", ""))
                 if (workspace.fallback in {"unresolved-path", "malformed-diff", "source-mismatch"}
                         or any(row["scope"] != "review" for row in workspace.decisions.values())):

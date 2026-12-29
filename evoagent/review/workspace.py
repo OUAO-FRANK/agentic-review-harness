@@ -19,7 +19,7 @@ class Workspace:
     fallback: str
 
     @classmethod
-    def prepare(cls, policy, diff, options, *, github=None, endpoint=""):
+    def prepare(cls, policy, diff, options, *, github=None, endpoint="", cancelled=None):
         choices = policy.classify(diff)
         fallback = ""
         excluded = {p for p, rule in choices.items() if rule["scope"] == "exclude"}
@@ -39,7 +39,8 @@ class Workspace:
                 fallback, diff = "malformed-diff", ""
         scope = options.get("review_scope", {})
         snapshot = capture(policy, diff, scope.get("anchor_sha", options.get("base_sha")),
-                           options.get("head_sha"), github=github, merge_base=scope.get("mode") == "full")
+                           options.get("head_sha"), github=github, merge_base=scope.get("mode") == "full",
+                           cancelled=cancelled)
         if "source-mismatch" in snapshot.gaps:
             fallback = "source-mismatch"
         return cls(policy, snapshot, choices, diff, fallback)

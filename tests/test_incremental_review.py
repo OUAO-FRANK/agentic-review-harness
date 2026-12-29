@@ -50,6 +50,24 @@ class IncrementalReviewTests(unittest.TestCase):
         }
         self.service._process_queued(self.service.queue.submit.call_args.args[0])
 
+    def test_cancel_during_remote_snapshot_stops_before_head_or_review(self):
+        from dataclasses import replace
+
+        service = self.service
+        service.settings = replace(service.settings, github_context=True)
+        service.github.compare_commits.return_value = {"merge_base_commit": {"sha": BASE}}
+        task_id = self.trigger(FIRST, "stop-snapshot")["task_id"]
+
+        def cancel_during_read(*args, **kwargs):
+            self.assertTrue(service.cancel_task(task_id, "default"))
+            raise OSError("interrupted")
+
+        service.github.get_file.side_effect = cancel_during_read
+        self.complete(FIRST)
+        self.assertEqual(service.github.get_file.call_count, 1)
+        self.assertEqual(service.store.get(task_id)["state"], "CANCELLED")
+        self.assertIsNone(service.store.publications.get(task_id))
+
     def test_concurrent_deliveries_share_one_task_and_reuse_completed_report(self):
         with ThreadPoolExecutor(max_workers=4) as pool:
             deliveries = list(pool.map(lambda n: self.trigger(FIRST, str(n)), range(4)))
