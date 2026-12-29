@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from evoagent.review.snapshot import capture
 from evoagent.review.policy import Policies
@@ -172,10 +172,11 @@ class SnapshotTests(unittest.TestCase):
     def test_policy_change_during_delivery_does_not_reuse_previous_checkpoint(self):
         service = self.service()
         diff = self.history.diff(self.base, self.one)
-        task = service.enqueue_review("org/app", diff, tenant_id="team")["task_id"]
+        with patch.object(service.queue, "submit") as delivery:
+            task = service.enqueue_review("org/app", diff, tenant_id="team")["task_id"]
         service.policies = Policies.load(None)
         with self.assertRaisesRegex(ValueError, "policy"):
-            service._process_queued({"task_id": task, "tenant_id": "team"})
+            service._process_queued(delivery.call_args.args[0])
         self.assertEqual(service.store.get(task)["state"], "FAILED")
 
     def test_full_pr_reads_merge_base_while_incremental_reads_previous_head(self):

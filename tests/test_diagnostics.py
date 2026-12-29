@@ -41,7 +41,9 @@ class DiagnosticTests(unittest.TestCase):
         data["runs"] *= 2
         task_id = self.service.enqueue_review("org/project", DIFF, base_sha="b"*40, head_sha=SHA,
                                               sarif=data)["task_id"]
-        self.service._process_queued({"task_id": task_id, "tenant_id": "default"})
+        # The in-memory queue starts delivery in submit(). Drain that worker before reading.
+        self.service.queue.close(wait=True)
+        self.assertEqual(self.service.store.dispatch.get(task_id)["attempts"], 1)
         report = self.service.store.get(task_id)["report"]
         item, = report["findings"]
         self.assertEqual(item["source"], "ci")

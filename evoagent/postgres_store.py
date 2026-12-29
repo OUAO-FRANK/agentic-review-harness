@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 
 from .dispatch import DispatchStore
 from .governance import DataPolicy
+from .repairs import RepairStore
 from .usage import UsageStore
 from .release_store import ReleaseStore
 from .inbox import ReviewInbox
@@ -38,6 +39,7 @@ class PostgresTaskStore:
         self.release_store = ReleaseStore(self._connect, "%s")
         self.dispatch = DispatchStore(self._connect, "%s")
         self.governance = DataPolicy(self._connect, "%s")
+        self.repairs = RepairStore(self._connect, "%s")
         self.usage = UsageStore(self._connect, "%s")
         self.inbox = ReviewInbox(self._connect, "%s")
         self.updates = UpdateQueue(self._connect, "%s")
@@ -161,6 +163,7 @@ class PostgresTaskStore:
             self.release_store.initialize(conn)
             self.dispatch.initialize(conn)
             self.usage.initialize(conn)
+            self.repairs.initialize(conn)
             self.governance.initialize(conn)
             self.inbox.initialize(conn)
             self.updates.initialize(conn)
@@ -846,7 +849,7 @@ class PostgresTaskStore:
                 "SELECT auto_fix FROM repository_grants WHERE tenant_id=%s AND repository=%s",
                 (tenant_id, repository),
             ).fetchone()
-        return True if total == 0 else bool(row and (not require_auto_fix or row["auto_fix"]))
+        return not require_auto_fix if total == 0 else bool(row and (not require_auto_fix or row["auto_fix"]))
 
     def audit(
         self, tenant_id: str, actor: str, action: str, resource: str,

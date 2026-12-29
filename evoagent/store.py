@@ -8,6 +8,7 @@ from typing import Any, Dict, Iterator, Optional
 
 from .dispatch import DispatchStore
 from .governance import DataPolicy
+from .repairs import RepairStore
 from .usage import UsageStore
 from .release_store import ReleaseStore
 from .inbox import ReviewInbox
@@ -32,6 +33,7 @@ class TaskStore:
         self.release_store = ReleaseStore(self._connection)
         self.dispatch = DispatchStore(self._connection)
         self.governance = DataPolicy(self._connection)
+        self.repairs = RepairStore(self._connection)
         self.usage = UsageStore(self._connection)
         self.inbox = ReviewInbox(self._connection)
         self.updates = UpdateQueue(self._connection)
@@ -174,6 +176,7 @@ class TaskStore:
             self.publications.initialize(conn)
             self.dispatch.initialize(conn)
             self.usage.initialize(conn)
+            self.repairs.initialize(conn)
             self.governance.initialize(conn)
             self.inbox.initialize(conn)
             self.updates.initialize(conn)
@@ -1057,7 +1060,7 @@ class TaskStore:
                 (tenant_id, repository),
             ).fetchone()
         if total == 0:
-            return True
+            return not require_auto_fix
         return bool(row and (not require_auto_fix or row["auto_fix"]))
 
     def audit(

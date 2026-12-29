@@ -453,17 +453,19 @@ class ApiHandler(BaseHTTPRequestHandler):
             if match:
                 principal = self._principal("fix")
                 payload = self._read_json(body)
-                installation_id = payload.get("installation_id")
-                if installation_id is not None and not isinstance(installation_id, int):
-                    raise ValueError("installation_id must be an integer")
                 result = self.service.create_fix(
-                    match.group(1), installation_id, principal.tenant_id
-                )
-                self.service.store.audit(
-                    principal.tenant_id, principal.username, "repair.create",
-                    match.group(1), {"branch": result.get("branch")},
+                    match[1], principal.tenant_id, principal.username, payload.get("finding_id"), payload.get("patch")
                 )
                 self._send_json(201, result)
+                return
+            if match := re.fullmatch(r"/v1/repairs/([a-f0-9]{32})/approve", path):
+                principal = self._principal("fix")
+                payload = self._read_json(body)
+                result = self.service.approve_fix(
+                    principal.tenant_id, principal.username, match[1], payload.get("digest"),
+                    payload.get("head_sha"), payload.get("reason"),
+                )
+                self._send_json(200, result)
                 return
             if match := re.fullmatch(r"/v1/cases/([a-f0-9]{32})/actions", path):
                 principal = self._principal("review")

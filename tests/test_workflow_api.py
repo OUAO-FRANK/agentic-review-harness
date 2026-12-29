@@ -62,6 +62,15 @@ class WorkflowHTTP(unittest.TestCase):
         events = {e["action"] for e in self.service.store.list_audit("default")}
         self.assertTrue({"case.reject", "feedback.record", "feedback.adjudicate"} <= events)
 
+    def test_repair_without_confirmed_evidence_or_policy_cannot_write(self):
+        review = self.request("/v1/reviews", {"repository": "team/app", "diff": DIFF, "pull_request": 3,
+                                              "base_sha": "b"*40, "head_sha": SHA, "sarif": sarif()}, 201)
+        url = "/v1/tasks/" + review["task_id"] + "/fix"
+        self.request(url, {"finding_id": "abc"}, 403)
+        self.request("/v1/repairs/" + "a"*32 + "/approve", {"digest": "b"*64,
+                     "head_sha": SHA, "reason": "Review completed"}, 403)
+        self.assertEqual([e["action"] for e in self.service.store.list_audit("default")], ["review.create"])
+
     def test_retention_requires_explicit_bool_and_export_policy(self):
         review = self.request("/v1/reviews", {"repository": "team/app", "diff": DIFF}, 201)
         self.request("/v1/tasks/" + review["task_id"] + "/export", {}, 403)

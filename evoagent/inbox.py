@@ -117,9 +117,7 @@ class ReviewInbox(Records):
     def _current(self, conn, row):
         if not row["pull_request"]:
             return True
-        latest = self._sql(conn, """SELECT input_json,id FROM tasks WHERE tenant_id=?
-            AND LOWER(repository)=? AND pull_request=? ORDER BY created_at DESC,id DESC LIMIT 1""",
-            (row["tenant_id"], row["repository"].lower(), row["pull_request"])).fetchone()
+        latest = self.latest_revision_input(conn, row["tenant_id"], row["repository"], row["pull_request"])
         return latest["id"] == row["task_id"] or revision(_input(latest)) == row["head_sha"]
 
     def act(self, tenant, case_id, actor, action, reason, head, *, key=None):

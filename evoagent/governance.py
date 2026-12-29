@@ -107,6 +107,7 @@ class DataPolicy(Records):
             history.redact_in(conn, tenant, repo, row["pull_request"],
                               options.get("head_sha") or options.get("diff_sha256"))
         statements = [
+            "UPDATE review_repairs SET patch='',state='expired',reason=NULL,checks='{}' WHERE task_id=?",
             "UPDATE github_updates SET error=NULL WHERE task_id=?",
             "UPDATE publication_outbox SET error=NULL WHERE task_id=?",
             "UPDATE review_dispatch SET last_error=NULL WHERE task_id=?",

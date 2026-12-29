@@ -19,6 +19,32 @@ TENANT = "tenant-a"
 
 
 class ReviewStorageContract:
+    def test_approved_repair_is_immutable_across_restarts_and_honors_expiry(self):
+        import time
+        from evoagent.review.policy import Policies
+        self.assertFalse(self.store.repository_allowed(TENANT, REPOSITORY, True))
+        self.store.grant_repository(TENANT, REPOSITORY, True)
+        self.store.create("source", REPOSITORY, 15, {"head_sha": REVISION[1]}, TENANT, diff="original")
+        self.store.succeed("source", ReviewReport(REPOSITORY, 15, "Ready", "high"),
+                           TraceEvent(3, TaskState.SUCCESS, "Saved", utc_now()))
+        proposal = self.store.repairs.save(TENANT, "owner", "source", REVISION[1], "finding",
+                                           "policy", "trusted patch")
+        peer = self.open_store().repairs
+        self.assertEqual(peer.get(TENANT, proposal["id"]), proposal)
+        authorized = peer.finish(TENANT, "ops", proposal, "ok", {"passed": True})
+        repeated = self.store.repairs.finish(TENANT, "ops", proposal, "ok", {"passed": False})
+        self.assertEqual(authorized, repeated)
+        self.assertEqual(authorized["state"], "verified")
+        self.assertEqual(len(self.store.list_audit(TENANT)), 2)
+        self.store.governance.run(TENANT, "ops", Policies({"defaults": {"retention_days": 1}}),
+                                  now=time.time()+1e6, apply=True)
+        with self.assertRaises(ValueError):
+            peer.get(TENANT, proposal["id"])
+        with self.assertRaises(ValueError):
+            peer.finish(TENANT, "ops", proposal, "ok", {"passed": True})
+        with self.store.repairs.connect() as conn:
+            self.assertFalse(conn.execute("SELECT patch FROM review_repairs").fetchone()["patch"])
+
     def test_retention_preserves_pending_publication_and_scrubs_expired_payload(self):
         import time
         from evoagent.review.policy import Policies

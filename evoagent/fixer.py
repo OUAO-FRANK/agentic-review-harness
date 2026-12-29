@@ -1,14 +1,10 @@
 import ast
 import re
-from datetime import datetime, timezone
 from typing import Dict, List
-
-from .github import GitHubClient
-from .verifier import RepairVerifier
 
 
 class SafeFixer:
-    """Creates conservative fixes on a dedicated branch; never writes to the PR head."""
+    """Legacy in-memory transformations for local suggestions."""
 
     def propose_line(self, line: str, finding: dict) -> str:
         rule = finding.get("rule_id")
@@ -119,63 +115,3 @@ class SafeFixer:
         value = ast.unparse(tree) + "\n"
         compile(value, path, "exec")
         return {"content": value, "rules": sorted(set(changed))}
-
-    def __init__(self, verifier: RepairVerifier = None):
-        self.verifier = verifier or RepairVerifier()
-
-    def create_fix_commits(self, client: GitHubClient, repository: str, pull_request: int, report: dict) -> dict:
-        pull = client.get_pull_request(repository, pull_request)
-        source_ref = pull["head"]["ref"]
-        source_sha = pull["head"]["sha"]
-        source_repository = pull["head"].get("repo", {}).get("full_name") or repository
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
-        branch = "evoagent/fix-pr-%d-%s" % (pull_request, stamp)
-        planned = []
-        by_path = {}
-        for finding in report.get("findings", []):
-            by_path.setdefault(finding["path"], []).append(finding)
-        for path, findings in by_path.items():
-            current = client.get_file(source_repository, path, source_ref)
-            result = self.apply(current["decoded_content"], findings, path)
-            if not result["rules"]:
-                continue
-            planned.append((path, current, result))
-        if not planned:
-            return {"branch": None, "source_sha": source_sha, "commits": [],
-                    "note": "No finding was eligible for deterministic automatic repair."}
-        verification = self.verifier.verify_contents({
-            path: result["content"] for path, _current, result in planned
-        })
-        files = {path: result["content"] for path, _current, result in planned}
-        if verification["passed"] and self.verifier.test_command:
-            archive = client.download_archive(source_repository, source_sha)
-            verification = self.verifier.verify_archive(archive, files)
-        if not verification["passed"]:
-            return {
-                "branch": None, "source_sha": source_sha, "commits": [],
-                "verification": verification,
-                "note": "Repair was blocked because compilation or tests failed.",
-            }
-        commit = client.create_atomic_commit(
-            repository, branch, source_sha, files,
-            "fix: apply verified DiffLedger repairs for PR #%d" % pull_request,
-        )
-        draft = client.create_draft_pull_request(
-            repository,
-            "fix: verified DiffLedger repairs for #%d" % pull_request,
-            branch, pull.get("base", {}).get("ref", "main"),
-            "Automated deterministic repair. All configured compile and test gates passed.",
-        )
-        commits = [{
-            "paths": sorted(files),
-            "rules": sorted({
-                rule for _path, _current, result in planned for rule in result["rules"]
-            }),
-            "sha": commit.get("sha"),
-        }]
-        return {"branch": branch, "source_sha": source_sha, "commits": commits,
-                "draft_pull_request": {
-                    "number": draft.get("number"), "url": draft.get("html_url")
-                },
-                "verification": verification,
-                "note": "Verified repairs were published as one atomic commit in a draft pull request."}

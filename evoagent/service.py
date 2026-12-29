@@ -13,7 +13,7 @@ from .context_manager import ContextManager
 from .dispatch import Dispatcher, ObsoleteExecution
 from .evolution import EvolutionEngine
 from .evolution_v2 import RootCauseEvolutionGenerator
-from .patching import SuggestionOnlyFixer, VerifiedPatchFixer
+from .repairs import approve_fix, preview_fix
 from .github import GitHubAppAuthenticator, GitHubClient
 from .governance import export_metadata
 from .github_updates import UpdateDelivery, accept_comment
@@ -38,7 +38,6 @@ from .skill_evolution import AgentSkillReplayReviewer, SkillEvolutionEngine, val
 from .store import utc_now
 from .task_queue import PermanentTaskError, TaskQueue
 from .rollout import ReleaseManager
-from .verifier import RepairVerifier
 
 
 log = logging.getLogger(__name__)
@@ -110,13 +109,6 @@ class ReviewService:
             observability=self.observability,
         )
         self.github = GitHubClient(settings.github_token)
-        repair_verifier = RepairVerifier(
-            settings.repair_test_command, settings.repair_verify_timeout_seconds
-        )
-        self.fixer = (
-            VerifiedPatchFixer(self.chat_client, repair_verifier)
-            if self.chat_client else SuggestionOnlyFixer()
-        )
         self.auth = AuthManager(
             self.store, settings.auth_secret, settings.session_ttl_seconds,
             settings.bootstrap_admin_username, settings.bootstrap_admin_password,
@@ -675,24 +667,11 @@ class ReviewService:
         ).installation_token(installation_id)
         return GitHubClient(token)
 
-    def create_fix(
-        self, task_id: str, installation_id: Optional[int] = None,
-        tenant_id: Optional[str] = None,
-    ) -> dict:
-        task = self.store.get(task_id, tenant_id)
-        if not task or not task.get("report"):
-            raise ValueError("completed task not found")
-        if task.get("pull_request") is None:
-            raise ValueError("fix commits require a GitHub pull request task")
-        actual_tenant = task.get("tenant_id") or tenant_id or "default"
-        if not self.store.repository_allowed(actual_tenant, task["repository"], True):
-            raise PermissionError("automatic repair is not enabled for this repository")
-        result = self.fixer.create_fix_commits(
-            self.github_client_for_installation(installation_id),
-            task["repository"], task["pull_request"], task["report"],
-        )
-        metrics.inc("fix_runs_total")
-        return result
+    def create_fix(self, task_id, tenant, actor, finding_id, patch=None):
+        return preview_fix(self, tenant, actor, task_id, finding_id, patch)
+
+    def approve_fix(self, tenant, actor, key, digest, head_sha, reason):
+        return approve_fix(self, tenant, actor, key, digest, head_sha, reason)
 
     def export_review(self, tenant, actor, task_id):
         task = self.store.get(task_id, tenant)
