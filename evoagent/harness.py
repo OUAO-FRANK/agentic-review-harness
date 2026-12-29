@@ -80,7 +80,8 @@ class ReviewHarness:
             if workspace and options.get("policy_version", workspace.policy.version) != workspace.policy.version:
                 raise ValueError("review policy changed, submit a new review")
             self._ctx.workspace = workspace
-            self._ctx.reviewer = LocalRuleReviewer() if workspace and workspace.fallback else self.reviewer
+            local = workspace and (workspace.fallback or options.get("review_profile") == "local")
+            self._ctx.reviewer = LocalRuleReviewer() if local else self.reviewer
             if not parse_unified_diff(effective_diff).added_lines and (scope or inventory(diff)):
                 if self.store.is_cancelled(task_id):
                     raise TaskCancelled("Review cancelled")

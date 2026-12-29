@@ -19,6 +19,23 @@ TENANT = "tenant-a"
 
 
 class ReviewStorageContract:
+    def test_release_samples_can_promote_once_and_explicitly_roll_back(self):
+        from evoagent.rollout import ReleaseManager
+        manager = ReleaseManager(self.store)
+        config = {"stable_version": 1, "candidate_version": 2, "stable": {"profile": "local"},
+                  "candidate": {"profile": "evidence"}, "auto_promote": True, "shadow_percent": 100,
+                  "min_samples": 2}
+        deployment = manager.configure(TENANT, "llm-review", config)
+        other = self.open_store()
+        for task_id in ("a", "a", "b"):
+            manager.observe_shadow(TENANT, "llm-review", task_id, "shadow", {"finding_keys": []},
+                                   {"finding_keys": []})
+        self.assertEqual(other.get_deployment(TENANT, "llm-review")["status"], "promoted")
+        self.assertEqual(other.get_deployment(TENANT, "llm-review")["samples"], 2)
+        self.assertEqual(len(other.list_release_observations(TENANT, "llm-review")), 2)
+        prior = other.release_store.rollback(TENANT, "llm-review", deployment["generation"])
+        self.assertEqual(prior["stable"], config["stable"])
+
     def test_github_check_outbox_is_transactional_and_visible_after_restart(self):
         self.store.create("task", REPOSITORY, 1, {}, TENANT)
         self.store.succeed("task", ReviewReport(REPOSITORY, 1, "Ready", "low"),

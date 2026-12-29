@@ -1,3 +1,4 @@
+from copy import copy
 import hashlib
 import logging
 import time
@@ -375,15 +376,14 @@ class ReviewService:
         source: str, options: dict, *, diff: str | None = None, revision=None, queued=False,
     ) -> bool:
         policy = self.policies.resolve(tenant_id, repository)
-        assignment = self.releases.assignment(tenant_id, "llm-review", task_id)
+        assignment = self.releases.plan(tenant_id, task_id, policy, self.settings.review_engine,
+                                        self.settings.review_profile, getattr(self.chat_client, "model", ""))
         return self.store.create(task_id, repository, pull_request, {
             **options,
             "source": source,
             "policy_version": policy.version,
             "capacity": {key: policy.rules[key] for key in CAPACITY & policy.rules.keys()},
-            "release_lane": assignment["lane"], "shadow": assignment["shadow"],
-            "mode": self.settings.review_engine,
-            "review_profile": self.settings.review_profile,
+            **assignment,
         }, tenant_id, revision=revision, diff=diff, queued=queued)
 
     def create_review(
@@ -503,7 +503,7 @@ class ReviewService:
                     github = self.github_client_for_installation(options.get("installation_id"))
                 workspace = Workspace.prepare(policy, diff, options, github=github,
                                               endpoint=self.llm_config.get("base_url", ""))
-                report = self.harness.run(
+                report = self._review_harness(options, policy).run(
                     task_id, repository, pull_request, diff, tenant_id,
                     publication=publication, finding_head=finding_head, workspace=workspace,
                 )
@@ -515,11 +515,26 @@ class ReviewService:
         self._observe_review(task, failed=False)
         return report
 
+    def _review_harness(self, options, policy):
+        model = options.get("release", {}).get("model")
+        if model and "models" in policy.rules and model not in policy.rules["models"]:
+            raise ValueError("configured model is not allowed by policy")
+        if not model or (model == getattr(self.chat_client, "model", None) and not options.get("shadow_of")):
+            return self.harness
+        if not self.chat_client or (model != self.chat_client.model and model not in policy.rules.get("models", [])):
+            raise ValueError("review model unavailable")
+        reviewer = self._build_agentic_reviewer()
+        reviewer.client = copy(self.chat_client)
+        reviewer.client.model = model
+        if options.get("shadow_of"):
+            reviewer.memory_manager = None
+        return ReviewHarness(self.store, reviewer, self.settings.max_steps, self.settings.timeout_seconds,
+                             observability=self.observability)
+
     def _observe_review(self, task: dict, *, failed: bool) -> None:
         tenant_id = task["tenant_id"]
-        lane = task["input"].get("release_lane", "stable")
         try:
-            self.releases.observe(tenant_id, "llm-review", failed, lane)
+            self.releases.observe_task(task, failed)
             if failed:
                 self.alerts.evaluate(tenant_id)
         except Exception:

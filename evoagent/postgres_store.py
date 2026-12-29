@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 
 from .dispatch import DispatchStore
 from .usage import UsageStore
+from .release_store import ReleaseStore
 from .inbox import ReviewInbox
 from .github_updates import UpdateQueue
 from .finding_state_store import FindingStateStore
@@ -18,7 +19,7 @@ from .outbox_store import PublicationOutbox
 from .review_revision_store import ReviewRevisionStore
 from .store import utc_now
 from .task_history import initialize_task_history_indexes, read_task_history
-from .task_payload import write_task_payload
+from .task_payload import insert_review, stage_review, write_task_payload
 
 
 class PostgresTaskStore:
@@ -33,6 +34,7 @@ class PostgresTaskStore:
             check=ConnectionPool.check_connection,
         )
         self.finding_states = FindingStateStore(self._connect, "%s")
+        self.release_store = ReleaseStore(self._connect, "%s")
         self.dispatch = DispatchStore(self._connect, "%s")
         self.usage = UsageStore(self._connect, "%s")
         self.inbox = ReviewInbox(self._connect, "%s")
@@ -154,6 +156,7 @@ class PostgresTaskStore:
             initialize_task_history_indexes(conn)
             self.finding_states.initialize(conn)
             self.publications.initialize(conn)
+            self.release_store.initialize(conn)
             self.dispatch.initialize(conn)
             self.usage.initialize(conn)
             self.inbox.initialize(conn)
@@ -164,25 +167,9 @@ class PostgresTaskStore:
         self, task_id: str, repository: str, pull_request: Optional[int],
         payload: Dict[str, Any], tenant_id: str = "default", *, revision=None, diff: str | None = None, queued: bool = False,
     ) -> bool:
-        now = utc_now()
-        conflict = " ON CONFLICT(id) DO NOTHING" if revision else ""
         with self._connect() as conn:
-            cursor = conn.execute(
-                "INSERT INTO tasks(id,state,repository,pull_request,input_json,report_json,error,"
-                "created_at,updated_at,tenant_id,cancel_requested) "
-                "VALUES (%s,%s,%s,%s,%s::jsonb,NULL,NULL,%s,%s,%s,FALSE)" + conflict,
-                (task_id, TaskState.PENDING.value, repository, pull_request,
-                 json.dumps(payload), now, now, tenant_id),
-            )
-            if not cursor.rowcount:
-                return False
-            if diff is not None:
-                write_task_payload(conn, task_id, diff, now, "%s")
-            if queued:
-                self.dispatch.register(conn, task_id, tenant_id, repository, payload.get("capacity"))
-            if revision:
-                self.review_revisions.register(conn, task_id, tenant_id, repository, pull_request, revision)
-            return True
+            return insert_review(self, conn, task_id, repository, pull_request, payload, tenant_id,
+                                 utc_now(), diff=diff, revision=revision, queued=queued)
 
     def transition(self, task_id: str, event: TraceEvent) -> None:
         with self._connect() as conn:
@@ -196,8 +183,8 @@ class PostgresTaskStore:
     def succeed(self, task_id: str, report: ReviewReport, event: TraceEvent, *, publication=None, finding_head=None) -> None:
         with self._connect() as conn:
             self.dispatch.guard(conn, task_id, finish=True)
-            self.inbox.collect(conn, task_id, report)
-            if finding_head is not None and report.pull_request is not None:
+            primary = stage_review(self, conn, task_id, report, event.created_at)
+            if primary and finding_head is not None and report.pull_request is not None:
                 self.finding_states.record_report(conn, task_id, report, finding_head)
             conn.execute(
                 "UPDATE tasks SET state=%s,report_json=%s::jsonb,error=NULL,updated_at=%s WHERE id=%s",
@@ -209,7 +196,7 @@ class PostgresTaskStore:
             )
 
             self.usage.complete(conn, task_id, report)
-            if publication is not None:
+            if primary and publication is not None:
                 self.publications.enqueue(conn, task_id, publication["installation_id"], event.created_at)
                 if publication.get("check_head"):
                     self.updates.check(conn, task_id, publication["installation_id"], publication["check_head"])
@@ -880,52 +867,22 @@ class PostgresTaskStore:
         return [{**dict(row), "detail": row["detail_json"],
                  "created_at": row["created_at"].isoformat()} for row in rows]
 
-    def save_deployment(self, tenant_id: str, skill_name: str, config: Dict[str, Any]) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO deployments(tenant_id,skill_name,stable_version,candidate_version,"
-                "canary_percent,shadow_percent,max_error_rate,min_samples,status,samples,errors,updated_at) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,0,0,%s) "
-                "ON CONFLICT(tenant_id,skill_name) DO UPDATE SET stable_version=EXCLUDED.stable_version,"
-                "candidate_version=EXCLUDED.candidate_version,canary_percent=EXCLUDED.canary_percent,"
-                "shadow_percent=EXCLUDED.shadow_percent,max_error_rate=EXCLUDED.max_error_rate,"
-                "min_samples=EXCLUDED.min_samples,status=EXCLUDED.status,samples=0,errors=0,"
-                "updated_at=EXCLUDED.updated_at",
-                (tenant_id, skill_name, config.get("stable_version"), config.get("candidate_version"),
-                 int(config.get("canary_percent", 0)), int(config.get("shadow_percent", 0)),
-                 float(config.get("max_error_rate", .1)), int(config.get("min_samples", 20)),
-                 config.get("status", "running"), utc_now()),
-            )
+    def save_deployment(self, tenant_id, skill_name, config):
+        self.release_store.configure(tenant_id, skill_name, config)
 
-    def get_deployment(self, tenant_id: str, skill_name: str) -> Optional[Dict[str, Any]]:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM deployments WHERE tenant_id=%s AND skill_name=%s",
-                (tenant_id, skill_name),
-            ).fetchone()
-        return dict(row) if row else None
+    def get_deployment(self, tenant_id, skill_name):
+        return self.release_store.get(tenant_id, skill_name)
 
-    def record_deployment_result(
-        self, tenant_id: str, skill_name: str, failed: bool,
-    ) -> Optional[Dict[str, Any]]:
-        with self._connect() as conn:
-            row = conn.execute(
-                "UPDATE deployments SET samples=samples+1,errors=errors+%s,updated_at=%s "
-                "WHERE tenant_id=%s AND skill_name=%s RETURNING *",
-                (int(failed), utc_now(), tenant_id, skill_name),
-            ).fetchone()
-            if not row:
-                return None
-            value = dict(row)
-            if (value["status"] == "running" and value["samples"] >= value["min_samples"]
-                    and value["errors"] / value["samples"] > value["max_error_rate"]):
-                conn.execute(
-                    "UPDATE deployments SET status='rolled_back',canary_percent=0,shadow_percent=0,"
-                    "updated_at=%s WHERE tenant_id=%s AND skill_name=%s",
-                    (utc_now(), tenant_id, skill_name),
-                )
-                value["status"] = "rolled_back"
-        return value
+    def record_deployment_result(self, tenant_id, skill_name, failed):
+        return self.release_store.observe(tenant_id, skill_name, failed)
+
+    def record_shadow_observation(self, tenant_id, skill_name, task_id, lane, primary,
+                                  candidate, disagreement, candidate_failed=False):
+        return self.release_store.observe(tenant_id, skill_name, candidate_failed, task_id=task_id,
+                                          comparison=(primary, candidate, lane, disagreement))
+
+    def list_release_observations(self, tenant_id, skill_name, limit=100):
+        return self.release_store.observations(tenant_id, skill_name, limit)
 
     def create_alert(
         self, tenant_id: str, alert_key: str, severity: str, message: str,

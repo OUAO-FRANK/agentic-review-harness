@@ -515,6 +515,14 @@ class ApiHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"skills": self.service.reload_skills(),
                                       "note": "New tasks now use the reloaded skill set."})
                 return
+            if path == "/v1/deployments/llm-review/rollback":
+                principal = self._principal("manage")
+                generation = self._read_json(body).get("generation")
+                result = self.service.store.release_store.rollback(principal.tenant_id, "llm-review", generation)
+                self.service.store.audit(principal.tenant_id, principal.username, "deployment.rollback",
+                                         "llm-review", {"generation": generation})
+                self._send_json(200, result)
+                return
             if path == "/v1/deployments/llm-review":
                 principal = self._principal("manage")
                 payload = self._read_json(body)

@@ -58,6 +58,7 @@ class Workspace:
         execution.setdefault("profile", "local" if report.reviewer == "local-rules" else "classic")
         if "covered_paths" in execution:
             report.files_reviewed = execution["covered_paths"]
+        execution["release"] = {**options.get("release", {}), "lane": options.get("release_lane", "stable")}
         execution["policy"] = {"version": self.policy.version, "paths": self.decisions}
         execution["snapshot"] = self.snapshot.describe()
         execution["allow_inline"] = self.policy.rules.get("allow_inline", True)

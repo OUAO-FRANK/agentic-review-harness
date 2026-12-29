@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 
 
-_LISTS = {"skills", "exclude", "local_only", "model_endpoints"}
+_LISTS = {"skills", "exclude", "local_only", "model_endpoints", "models"}
 CAPACITY = {"tenant_concurrency", "repository_concurrency", "reviews_per_minute",
             "repository_reviews_per_minute"}
 _LIMITS = CAPACITY | {"retention_days", "max_tokens", "max_calls", "max_cost_usd",
@@ -139,7 +139,7 @@ class Policies:
             for key, value in level.items():
                 if key in ("exclude", "local_only"):
                     merged[key] = merged.get(key, []) + value
-                elif key == "model_endpoints" and key in merged:
+                elif key in ("models", "model_endpoints") and key in merged:
                     merged[key] = [s for s in value if s in merged[key]]
                 elif key in _LIMITS and key in merged:
                     merged[key] = min(merged[key], value)

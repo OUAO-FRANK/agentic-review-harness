@@ -319,7 +319,10 @@ class AgenticReviewer(Reviewer):
             self.output_cost_per_million,
         )
         if workspace and hasattr(self.store, "usage"):
-            ledger.budget = self.store.usage.bind(task_id, tenant_id, workspace.policy.rules, self.default_time_budget)
+            limits = dict(workspace.policy.rules)
+            for key, cap in task_input.get("release", {}).get("limits", {}).items():
+                limits[key] = min(limits.get(key, cap), cap)
+            ledger.budget = self.store.usage.bind(task_id, tenant_id, limits, self.default_time_budget)
         root = "" if workspace else str(task_input.get("repository_root") or "")
         sources = workspace.snapshot.head if workspace else None
         suite = RepositoryToolSuite(root, diff, parsed, ledger, self.review_test_command, sources=sources)
