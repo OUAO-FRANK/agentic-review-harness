@@ -87,13 +87,30 @@ class ReviewInbox(Records):
             keys.append(key)
         execution["case_ids"] = keys
 
-    def _case(self, conn, row):
-        case = dict(row)
-        case["candidate"] = json.loads(case.pop("detail"))
-        case["missing"] = case["candidate"].get("missing") or [case["reason"]]
-        case["history"] = [dict(r) for r in self._sql(conn, """SELECT action,actor,reason,created
-            FROM case_history WHERE case_id=? ORDER BY created,id""", (case["id"],)).fetchall()]
-        return case
+    def counts(self, tenant):
+        with self.connect() as conn:
+            return dict(self._sql(conn, """SELECT
+                (SELECT COUNT(*) FROM review_cases WHERE tenant_id=? AND state IN ('open','claimed','deferred')) AS active,
+                (SELECT COUNT(*) FROM review_labels WHERE tenant_id=? AND state='pending') AS pending""",
+                (tenant, tenant)).fetchone())
+
+    def _cases(self, conn, rows):
+        if not rows:
+            return []
+        cases = {}
+        for row in rows:
+            case = dict(row)
+            case["candidate"] = json.loads(case.pop("detail"))
+            case["missing"] = case["candidate"].get("missing") or [case["reason"]]
+            case["history"] = []
+            cases[case["id"]] = case
+        marks = ",".join("?" for _ in cases)
+        history = self._sql(conn, f"""SELECT case_id,action,actor,reason,created FROM case_history
+            WHERE case_id IN ({marks}) ORDER BY created,id""", tuple(cases))
+        for item in history:
+            event = dict(item)
+            cases[event.pop("case_id")]["history"].append(event)
+        return list(cases.values())
 
     def list_cases(self, tenant, task_id=None, *, active=False, limit=100):
         sql = "SELECT * FROM review_cases WHERE tenant_id=?"
@@ -105,7 +122,7 @@ class ReviewInbox(Records):
             sql += " AND state IN ('open','claimed','deferred')"
         with self.connect() as conn:
             rows = self._sql(conn, sql+" ORDER BY updated DESC LIMIT ?", (*args, min(max(limit,1),500))).fetchall()
-            return [self._case(conn, r) for r in rows]
+            return self._cases(conn, rows)
 
     def _get(self, conn, tenant, case_id):
         row = self._sql(conn, "SELECT * FROM review_cases WHERE id=? AND tenant_id=?",
@@ -135,7 +152,7 @@ class ReviewInbox(Records):
             if prior:
                 if (prior["action"], prior["reason"]) != (action, reason):
                     raise ValueError("event key already used for another action")
-                return self._case(conn, case)
+                return self._cases(conn, [case])[0]
             if not self._current(conn, case):
                 raise ValueError("stale review, request a review of the current revision")
             if case["state"] in ("accepted", "rejected", "expired"):
@@ -148,7 +165,7 @@ class ReviewInbox(Records):
                       (actor, state, now, case_id))
             self._sql(conn, """INSERT INTO case_history (id,case_id,actor,action,reason,created)
                 VALUES (?,?,?,?,?,?)""", (event_id, case_id, actor, action, reason, now))
-            return self._case(conn, self._get(conn, tenant, case_id))
+            return self._cases(conn, [self._get(conn, tenant, case_id)])[0]
 
     def submit(self, task, category, finding, note, actor, *, event_key=None):
         report = task["report"]

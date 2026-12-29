@@ -42,6 +42,43 @@ class WorkflowHTTP(unittest.TestCase):
             self.assertEqual(response.status, status, body)
             return body
 
+    def test_dashboard_and_actions_follow_role_coverage_and_retention(self):
+        from unittest.mock import patch
+        from evoagent.auth import Principal
+
+        undecided(self.service.store, "abc", "default")
+        undecided(self.service.store, "def", "another")
+        review = self.request("/v1/reviews", {"repository": "team/app", "diff": DIFF, "pull_request": 9,
+                                              "base_sha": "b"*40, "head_sha": SHA, "sarif": sarif()}, 201)
+        key = review["task_id"]
+        self.request(f"/v1/tasks/{key}/feedback", {"category": "fixed", "finding_id":
+            review["report"]["findings"][0]["gate"]["finding_id"]}, 201)
+        data = self.request("/api/dashboard")
+        self.assertEqual(data["viewer"]["role"], "admin")
+        self.assertEqual(data["inbox"], {"active": 1, "pending": 1})
+        row, = [r for r in data["tasks"] if r["id"] == key]
+        self.assertEqual((row["coverage"], row["findings"]), ("complete", 1))
+        self.assertNotIn("calculate()", json.dumps(row))
+        feedback, = self.request(f"/v1/tasks/{key}/feedback")["cases"]
+        self.assertEqual(feedback["label_status"], "pending")
+        for role in ("developer", "auditor"):
+            with patch.object(ApiHandler, "_principal", return_value=Principal("u", "alice", "default", role)):
+                viewer = self.request("/api/dashboard")
+                self.assertEqual(viewer["viewer"]["role"], role)
+                self.assertNotIn("manage", viewer["viewer"]["permissions"])
+                self.assertIsNone(viewer["inbox"]["pending"])
+                task = self.request("/v1/tasks/" + key)
+                self.assertFalse(task["actions"]["repairable"])
+                self.assertFalse(task["actions"]["export"])
+                self.assertEqual(task["actions"]["feedback"], role == "developer")
+                self.assertFalse(task["actions"]["resume"])
+                self.assertFalse(task["actions"]["cancel"])
+                self.request("/v1/labels", status=403)
+                self.request("/api/queue/dead-letters", status=403)
+                if role == "auditor":
+                    self.request("/v1/cases", status=403)
+                    self.assertIsNone(viewer["inbox"]["active"])
+
     def test_case_decision_and_label_curation_are_audited(self):
         undecided(self.service.store, "abc", "default")
         case, = self.request("/v1/cases?active=true")["cases"]
@@ -70,6 +107,14 @@ class WorkflowHTTP(unittest.TestCase):
         self.request("/v1/repairs/" + "a"*32 + "/approve", {"digest": "b"*64,
                      "head_sha": SHA, "reason": "Review completed"}, 403)
         self.assertEqual([e["action"] for e in self.service.store.list_audit("default")], ["review.create"])
+
+    def test_operator_console_serves_all_entrypoint_modules_and_public_session_hint(self):
+        self.assertFalse(self.request("/health")["auth_required"])
+        for path in ("/", "/assets/app.js", "/assets/ui.js", "/assets/reports.js", "/assets/operations.js",
+                     "/assets/login.css", "/assets/app.css"):
+            with build_opener(ProxyHandler({})).open(self.url+path, timeout=5) as response:
+                self.assertEqual(response.status, 200)
+                self.assertTrue(response.read())
 
     def test_retention_requires_explicit_bool_and_export_policy(self):
         review = self.request("/v1/reviews", {"repository": "team/app", "diff": DIFF}, 201)

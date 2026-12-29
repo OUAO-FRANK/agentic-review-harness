@@ -13,6 +13,7 @@ from typing import Dict, Iterable, Optional
 ROLE_PERMISSIONS = {
     "admin": {"read", "review", "fix", "manage", "audit"},
     "maintainer": {"read", "review", "fix"},
+    "developer": {"read", "review"},
     "auditor": {"read", "audit"},
 }
 

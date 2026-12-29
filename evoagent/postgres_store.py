@@ -21,7 +21,7 @@ from .models import ReviewReport, TaskState, TraceEvent
 from .outbox_store import PublicationOutbox
 from .review_revision_store import ReviewRevisionStore
 from .store import utc_now
-from .task_history import initialize_task_history_indexes, read_task_history
+from .task_history import feedback_list, initialize_task_history_indexes, read_task_history, task_list
 from .task_payload import insert_review, stage_review, write_task_payload
 
 
@@ -337,17 +337,7 @@ class PostgresTaskStore:
 
     def list_tasks(self, limit: int = 50, tenant_id: Optional[str] = None) -> list:
         with self._connect() as conn:
-            where = " WHERE tenant_id=%s" if tenant_id is not None else ""
-            params = ([tenant_id] if tenant_id is not None else []) + [max(1, min(limit, 200))]
-            rows = conn.execute(
-                "SELECT id,state,repository,pull_request,error,created_at,updated_at,tenant_id "
-                "FROM tasks" + where + " ORDER BY created_at DESC LIMIT %s", params
-            ).fetchall()
-        values = [dict(row) for row in rows]
-        for value in values:
-            value["created_at"] = value["created_at"].isoformat()
-            value["updated_at"] = value["updated_at"].isoformat()
-        return values
+            return task_list(conn, "%s", tenant_id, limit)
 
     def record_failure_case(self, task_id: str, category: str, payload: Dict[str, Any]) -> None:
         with self._connect() as conn:
@@ -382,28 +372,9 @@ class PostgresTaskStore:
             value["created_at"] = value["created_at"].isoformat()
         return values
 
-    def list_task_failure_cases(
-        self, task_id: str, tenant_id: Optional[str] = None,
-    ) -> list:
-        joins = " f"
-        clauses = ["f.task_id=%s"]
-        params = [task_id]
-        if tenant_id is not None:
-            joins += " JOIN tasks t ON t.id=f.task_id"
-            clauses.append("t.tenant_id=%s")
-            params.append(tenant_id)
+    def list_task_failure_cases(self, task_id: str, tenant_id: Optional[str] = None) -> list:
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT f.* FROM failure_cases" + joins
-                + " WHERE " + " AND ".join(clauses)
-                + " ORDER BY f.id DESC",
-                params,
-            ).fetchall()
-        values = [dict(row) for row in rows]
-        for value in values:
-            value["payload"] = value.pop("payload_json")
-            value["created_at"] = value["created_at"].isoformat()
-        return values
+            return feedback_list(conn, "%s", tenant_id, task_id)
 
     def resolve_failure_cases(self, case_ids: list) -> None:
         ids = [int(value) for value in case_ids]

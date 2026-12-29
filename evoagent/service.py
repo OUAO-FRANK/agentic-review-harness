@@ -673,6 +673,32 @@ class ReviewService:
     def approve_fix(self, tenant, actor, key, digest, head_sha, reason):
         return approve_fix(self, tenant, actor, key, digest, head_sha, reason)
 
+    def task_actions(self, principal, task):
+        """UI hints only. Every operation still authorizes against current state on the server."""
+        tenant, repo = task["tenant_id"], task["repository"]
+        policy = self.policies.resolve(tenant, repo)
+        options = task["input"]
+        can_review = (principal.can("review") and not options.get("expired") and not options.get("shadow_of")
+                      and self.store.repository_allowed(tenant, repo))
+        report = task.get("report") or {}
+        snapshot = report.get("execution", {}).get("snapshot", {})
+        repairable = []
+        if (can_review and task["state"] == "SUCCESS" and task["pull_request"] and principal.can("fix")
+                and policy.rules.get("allow_repair") and policy.checkout and policy.version == options.get("policy_version")
+                and snapshot.get("mode") == "git" and not snapshot.get("gaps")
+                and self.store.repository_allowed(tenant, repo, True)):
+            repairable = [f["gate"]["finding_id"] for f in report.get("findings", [])
+                          if f.get("source") == "behavior" and f.get("gate", {}).get("passed")
+                          and f["gate"].get("finding_id") and f["path"].endswith(".py")]
+        return {
+            "feedback": can_review and task["state"] == "SUCCESS" and bool(report),
+            "resume": can_review and task["state"] == "FAILED",
+            "cancel": can_review and task["state"] not in {"FAILED", "CANCELLED", "SUCCESS"},
+            "export": principal.can("audit") and bool(policy.rules.get("allow_export"))
+                      and self.store.repository_allowed(tenant, repo),
+            "repairable": repairable,
+        }
+
     def export_review(self, tenant, actor, task_id):
         task = self.store.get(task_id, tenant)
         if not task or not self.policies.resolve(tenant, task["repository"]).rules.get("allow_export"):

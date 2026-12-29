@@ -11,7 +11,7 @@ from typing import Any, Dict
 from diffledger.resources import resource_directory
 
 from .config import Settings
-from .auth import Principal
+from .auth import Principal, ROLE_PERMISSIONS
 from .github import verify_signature
 from .github_updates import check_preview
 from .metrics import metrics
@@ -128,17 +128,13 @@ class ApiHandler(BaseHTTPRequestHandler):
         if path == "/":
             self._serve_file("index.html")
             return
-        if path == "/assets/app.css":
-            self._serve_file("app.css")
-            return
-        if path == "/assets/login.css":
-            self._serve_file("login.css")
-            return
-        if path == "/assets/app.js":
-            self._serve_file("app.js")
+        if path in {"/assets/app.css", "/assets/login.css", "/assets/app.js",
+                    "/assets/ui.js", "/assets/reports.js", "/assets/operations.js"}:
+            self._serve_file(path.rsplit("/", 1)[-1])
             return
         if path == "/health":
             self._send_json(200, {"status": "ok", "reviewer": self.service.reviewer.name,
+                                  "auth_required": self.settings.auth_required,
                                   "runtime": self.service.harness.name,
                                   "queue": self.service.queue.backend,
                                   "llm_provider": self.service.llm_config.get("provider", "local"),
@@ -175,7 +171,13 @@ class ApiHandler(BaseHTTPRequestHandler):
             self._send_text(200, metrics.prometheus() + gauges, "text/plain; version=0.0.4; charset=utf-8")
             return
         if path == "/api/dashboard":
-            self._send_json(200, {"stats": self.service.store.dashboard_stats(principal.tenant_id),
+            counts = self.service.store.inbox.counts(principal.tenant_id)
+            viewer = {"username": principal.username, "role": principal.role, "tenant": principal.tenant_id,
+                      "permissions": sorted(ROLE_PERMISSIONS[principal.role])}
+            inbox = {"active": counts["active"] if principal.can("review") else None,
+                     "pending": counts["pending"] if principal.can("manage") else None}
+            self._send_json(200, {"viewer": viewer, "inbox": inbox,
+                                  "stats": self.service.store.dashboard_stats(principal.tenant_id),
                                   "operations": self.service.operations(principal.tenant_id),
                                   "tasks": self.service.store.list_tasks(10, principal.tenant_id),
                                   "queue": self.service.queue.backend,
@@ -326,6 +328,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             if not task:
                 self._send_json(404, {"error": "task not found"})
                 return
+            task["actions"] = self.service.task_actions(principal, task)
             task["check_preview"] = check_preview(task)
             task["updates"] = self.service.store.updates.for_task(task["id"], principal.tenant_id)
             publication = self.service.store.publications.get(task["id"])
