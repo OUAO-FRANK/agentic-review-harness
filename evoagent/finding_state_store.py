@@ -58,6 +58,15 @@ class FindingStateStore:
         elif not conn.in_transaction:
             conn.execute("BEGIN IMMEDIATE")
 
+    def redact_in(self, conn, tenant_id, repository, number, head):
+        scope = (tenant_id, repository.lower(), number)
+        self._lock_scope(conn, scope)
+        for state in self._load(conn, scope).values():
+            if state.get("head_sha") == head:
+                keep = {k: v for k, v in state.items()
+                        if k in {"finding_id", "status", "reopen_count", "head_sha", "repository", "pull_request"}}
+                self._save(conn, scope, keep)
+
     def reconcile_in(self, conn, tenant_id, repository, number, head, findings):
         scope = (tenant_id, repository.lower(), number)
         self._lock_scope(conn, scope)

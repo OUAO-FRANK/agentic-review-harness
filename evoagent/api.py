@@ -437,6 +437,18 @@ class ApiHandler(BaseHTTPRequestHandler):
                            else self.service.handle_github_pull_request)
                 self._send_json(202, handler(payload, delivery_id, digest))
                 return
+            if path == "/v1/retention":
+                principal = self._principal("manage")
+                payload = self._read_json(body)
+                result = self.service.retention(principal.tenant_id, principal.username,
+                                                apply=payload.get("apply", False))
+                self._send_json(200, result)
+                return
+            if match := re.fullmatch(r"/v1/tasks/([0-9a-f-]+)/export", path):
+                principal = self._principal("audit")
+                result = self.service.export_review(principal.tenant_id, principal.username, match[1])
+                self._send_json(200, result)
+                return
             match = FIX.match(path)
             if match:
                 principal = self._principal("fix")

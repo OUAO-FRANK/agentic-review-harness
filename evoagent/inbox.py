@@ -129,7 +129,7 @@ class ReviewInbox(Records):
             raise ValueError("a short decision reason is required")
         event_id = _id(case_id, actor, key or uuid.uuid4().hex)
         with self.connect() as conn:
-            self.lock_scope(conn, "case:" + case_id)
+            self.lock_scope(conn, "retention:" + tenant)
             case = self._get(conn, tenant, case_id)
             if not head or head != case["head_sha"]:
                 raise ValueError("review revision differs")
@@ -140,7 +140,7 @@ class ReviewInbox(Records):
                 return self._case(conn, case)
             if not self._current(conn, case):
                 raise ValueError("stale review, request a review of the current revision")
-            if case["state"] in ("accepted", "rejected"):
+            if case["state"] in ("accepted", "rejected", "expired"):
                 raise ValueError("case already closed")
             if case["owner"] and case["owner"] != actor:
                 raise PermissionError("another reviewer owns this case")
@@ -181,7 +181,11 @@ class ReviewInbox(Records):
         detail = {"finding": finding, "note": note, "label_id": label_id, "revision": revision_info,
                   "profile": report["execution"].get("profile"), "policy": task["input"].get("policy_version")}
         with self.connect() as conn:
-            self.lock_scope(conn, "label:" + label_id)
+            self.lock_scope(conn, "retention:" + tenant)
+            if task["input"].get("shadow_of") or self._sql(
+                conn, "SELECT 1 FROM review_expiry WHERE task_id=?", (task["id"],)
+            ).fetchone():
+                raise ValueError("review unavailable for feedback")
             prior = self._sql(conn, "SELECT * FROM review_labels WHERE id=?", (label_id,)).fetchone()
             if prior:
                 if (prior["category"], prior["finding_id"]) != (category, finding_id):
@@ -223,7 +227,7 @@ class ReviewInbox(Records):
         if type(approve) is not bool or not isinstance(note, str) or not note.strip() or len(note) > 2000:
             raise ValueError("a decision and a short reason are required")
         with self.connect() as conn:
-            self.lock_scope(conn, "label:" + label_id)
+            self.lock_scope(conn, "retention:" + tenant)
             row = self._sql(conn, "SELECT * FROM review_labels WHERE tenant_id=? AND id=?",
                             (tenant, label_id)).fetchone()
             if not row:

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, Optional
 
 from .dispatch import DispatchStore
+from .governance import DataPolicy
 from .usage import UsageStore
 from .release_store import ReleaseStore
 from .inbox import ReviewInbox
@@ -30,6 +31,7 @@ class TaskStore:
         self.finding_states = FindingStateStore(self._connection)
         self.release_store = ReleaseStore(self._connection)
         self.dispatch = DispatchStore(self._connection)
+        self.governance = DataPolicy(self._connection)
         self.usage = UsageStore(self._connection)
         self.inbox = ReviewInbox(self._connection)
         self.updates = UpdateQueue(self._connection)
@@ -172,6 +174,7 @@ class TaskStore:
             self.publications.initialize(conn)
             self.dispatch.initialize(conn)
             self.usage.initialize(conn)
+            self.governance.initialize(conn)
             self.inbox.initialize(conn)
             self.updates.initialize(conn)
             self.review_revisions.initialize(conn)

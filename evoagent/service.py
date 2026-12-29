@@ -15,6 +15,7 @@ from .evolution import EvolutionEngine
 from .evolution_v2 import RootCauseEvolutionGenerator
 from .patching import SuggestionOnlyFixer, VerifiedPatchFixer
 from .github import GitHubAppAuthenticator, GitHubClient
+from .governance import export_metadata
 from .github_updates import UpdateDelivery, accept_comment
 from .harness import ReviewHarness
 from .metrics import metrics
@@ -25,7 +26,7 @@ from .models import ReviewReport, TaskState, TraceEvent
 from .observability import AlertManager, Observability
 from .postgres_store import create_store
 from .publication_outbox import PublicationWorker
-from .review.incremental import StalePullRequest, normalize_sha, pull_revision, revision_task_id, select_diff
+from .review.incremental import StalePullRequest, normalize_sha, pull_revision, select_diff
 from .review.policy import CAPACITY, Policies
 from .review.diagnostics import import_sarif
 from .review.workspace import Workspace
@@ -362,7 +363,7 @@ class ReviewService:
         tenant_id: str, payload: Dict[str, Any], *, revision=None,
     ) -> tuple[str, bool]:
         task_id = (
-            revision_task_id(tenant_id, repository, pull_request, revision)
+            self.store.review_revisions.current_id(tenant_id, repository, pull_request, revision)
             if revision else str(uuid.uuid4())
         )
         created = self._persist_review_task(
@@ -503,6 +504,9 @@ class ReviewService:
                     github = self.github_client_for_installation(options.get("installation_id"))
                 workspace = Workspace.prepare(policy, diff, options, github=github,
                                               endpoint=self.llm_config.get("base_url", ""))
+                if (workspace.fallback in {"unresolved-path", "malformed-diff", "source-mismatch"}
+                        or any(row["scope"] != "review" for row in workspace.decisions.values())):
+                    publication = None
                 report = self._review_harness(options, policy).run(
                     task_id, repository, pull_request, diff, tenant_id,
                     publication=publication, finding_head=finding_head, workspace=workspace,
@@ -690,6 +694,18 @@ class ReviewService:
         metrics.inc("fix_runs_total")
         return result
 
+    def export_review(self, tenant, actor, task_id):
+        task = self.store.get(task_id, tenant)
+        if not task or not self.policies.resolve(tenant, task["repository"]).rules.get("allow_export"):
+            raise PermissionError("review export is not available")
+        self._authorize_repository(tenant, task["repository"])
+        bundle = export_metadata(task)
+        self.store.audit(tenant, actor, "review.export", task_id, {"format": "metadata-only"})
+        return bundle
+
+    def retention(self, tenant, actor, *, now=None, apply=False):
+        return self.store.governance.run(tenant, actor, self.policies, now=now, apply=apply)
+
     def record_feedback(
         self, task_id: str, category: str, finding: Optional[dict], note: str,
         tenant_id: Optional[str] = None, *, actor="local", event_key=None,
@@ -697,6 +713,8 @@ class ReviewService:
         task = self.store.get(task_id, tenant_id)
         if not task:
             raise ValueError("task not found")
+        if task["input"].get("expired") or task["input"].get("shadow_of"):
+            raise ValueError("expired and shadow reviews cannot receive feedback")
         if task.get("state") != "SUCCESS" or not task.get("report"):
             raise ValueError("feedback requires a completed review task")
         if category not in {"false_positive", "missed_issue", "bad_fix", "accepted", "fixed"}:
@@ -728,6 +746,8 @@ class ReviewService:
         task = self.store.get(task_id, tenant_id)
         if not task:
             raise ValueError("task not found")
+        if task["input"].get("expired"):
+            raise ValueError("review expired, request a new review")
         if task["state"] == "SUCCESS":
             return {"task_id": task_id, "state": "SUCCESS", "report": task["report"]}
         if not task["input"].get("diff_url") and self.store.get_task_payload(task_id) is None:

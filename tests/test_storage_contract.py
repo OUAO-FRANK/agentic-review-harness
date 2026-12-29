@@ -19,6 +19,22 @@ TENANT = "tenant-a"
 
 
 class ReviewStorageContract:
+    def test_retention_preserves_pending_publication_and_scrubs_expired_payload(self):
+        import time
+        from evoagent.review.policy import Policies
+        policies = Policies({"defaults": {"retention_days": 1}})
+        for task_id in ("safe", "pending"):
+            self.store.create(task_id, REPOSITORY, 1, {}, TENANT, diff="private diff")
+            self.store.succeed(task_id, ReviewReport(REPOSITORY, 1, "Ready", "low"),
+                TraceEvent(3, TaskState.SUCCESS, "Saved", utc_now()),
+                publication={"installation_id": 5} if task_id == "pending" else None)
+        result = self.open_store().governance.run(TENANT, "ops", policies, now=time.time()+1e6, apply=True)
+        self.assertEqual(result["expired"], 1)
+        self.assertEqual(self.store.get_task_payload("pending"), "private diff")
+        self.assertFalse(self.store.get_task_payload("safe"))
+        self.assertTrue(self.store.get("safe")["input"]["expired"])
+        self.assertEqual(self.store.list_audit(TENANT)[0]["action"], "retention.apply")
+
     def test_release_samples_can_promote_once_and_explicitly_roll_back(self):
         from evoagent.rollout import ReleaseManager
         manager = ReleaseManager(self.store)

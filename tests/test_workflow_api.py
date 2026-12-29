@@ -62,6 +62,12 @@ class WorkflowHTTP(unittest.TestCase):
         events = {e["action"] for e in self.service.store.list_audit("default")}
         self.assertTrue({"case.reject", "feedback.record", "feedback.adjudicate"} <= events)
 
+    def test_retention_requires_explicit_bool_and_export_policy(self):
+        review = self.request("/v1/reviews", {"repository": "team/app", "diff": DIFF}, 201)
+        self.request("/v1/tasks/" + review["task_id"] + "/export", {}, 403)
+        self.assertTrue(self.request("/v1/retention", {})["preview"])
+        self.request("/v1/retention", {"apply": "true"}, 400)
+
     def test_unknown_spend_is_not_rendered_as_zero(self):
         from evoagent.report import to_markdown
         report = {"execution": {"cost_usd": None, "estimated_cost_usd": None, "reported_cost_usd": None,

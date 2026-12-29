@@ -15,7 +15,9 @@ def check_preview(task):
     head = revision.get("head_sha") or task["input"].get("head_sha")
     status = scope.get("status", "unknown")
     findings = report.get("findings", [])
-    if task["state"] != "SUCCESS":
+    if execution.get("expired"):
+        status = "expired"
+    elif task["state"] != "SUCCESS":
         status = "failed" if task["state"] in ("FAILED", "CANCELLED") else "waiting"
     title = f"Review {status} · {len(findings)} finding(s)"
     summary = [
