@@ -58,11 +58,13 @@ class FindingStateStore:
         elif not conn.in_transaction:
             conn.execute("BEGIN IMMEDIATE")
 
-    def reconcile_in(self, conn, tenant_id, repository, number, head, findings):
+    def reconcile_in(self, conn, tenant_id, repository, number, head, findings, *, resolve_absent=True):
         scope = (tenant_id, repository.lower(), number)
         self._lock_scope(conn, scope)
         states = self._load(conn, scope)
-        changes = FindingReconciler.transitions(repository, number, head, findings, states)
+        changes = FindingReconciler.transitions(
+            repository, number, head, findings, states, resolve_absent=resolve_absent,
+        )
         for state in changes:
             self._save(conn, scope, state)
         return changes
@@ -71,4 +73,5 @@ class FindingStateStore:
         task = self._execute(conn, "SELECT tenant_id FROM tasks WHERE id=?", (task_id,)).fetchone()
         report.collaboration["finding_lifecycle"] = self.reconcile_in(
             conn, task["tenant_id"], report.repository, report.pull_request, head, report.findings,
+            resolve_absent=report.collaboration.get("quality") not in {"incomplete", "pending"},
         )

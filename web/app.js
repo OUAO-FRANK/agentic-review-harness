@@ -208,9 +208,9 @@ async function loadDashboard() {
     const rate = Math.round(Number(stats.success_rate || 0) * 100);
     $("#stats").innerHTML = [
       statCard("总任务", stats.tasks_total ?? 0, "累计审查任务", "", "ALL"),
-      statCard("已完成", stats.tasks_success ?? 0, "通过质量门禁", "success", "OK"),
+      statCard("执行完成", stats.tasks_success ?? 0, "审查结论见各任务报告", "", "DONE"),
       statCard("失败", stats.tasks_failed ?? 0, "需要进一步处理", "failed", "ERR"),
-      statCard("成功率", `${rate}%`, "全部任务成功率", "rate", "RATE"),
+      statCard("执行成功率", `${rate}%`, "执行完成的任务占比", "rate", "RATE"),
       statCard("待处理案例", stats.unresolved_failure_cases ?? 0, "未解决反馈", "feedback", "OPEN"),
       statCard("活跃 Skills", stats.active_skill_versions ?? 0, "当前生效版本", "skills", "SK"),
     ].join("");
@@ -257,7 +257,10 @@ async function openTask(id) {
     const report = task.report;
     if (report) {
       const findings = report.findings || [];
-      $("#report-status").textContent = report.summary || `审查发现 ${findings.length} 项`;
+      const quality = {incomplete: "覆盖不完整或回复无效", pending: "待核实", complete: "审查完成"};
+      const note = quality[report.collaboration?.quality];
+      const summary = report.summary || `审查发现 ${findings.length} 项`;
+      $("#report-status").textContent = note ? `${note} · ${summary}` : summary;
       for (const finding of findings) {
         const row = document.createElement("li");
         const title = document.createElement("strong");

@@ -1,0 +1,29 @@
+{
+  "revision": "64281f31df0863f584544d481463d9efe14d8dfb",
+  "samples": {
+    "Asjas_course-platform_946-ef3adc91": {
+      "diff_sha256": "647a8f5ea7f5611423d59a2f57a2962d7c596d0ec044b942f44db065f8ddff1a",
+      "labels_sha256": "416c09c50c94a8cd220528ed7c5b13f391f4fae2edf7ad8eea3696e9dcad503d"
+    },
+    "calkit_calkit_757-872db6c9": {
+      "diff_sha256": "929bcb21e72f07ad17e310fe1f781bd9e73db6605fa93c9a765a7598bcfe8026",
+      "labels_sha256": "6911c488e7068a0defe5912fc296ee58c3a60674f17b085c8540d882d2df71b7"
+    },
+    "cardstack_boxel_4369-e9a6ef34": {
+      "diff_sha256": "ac6d52a13d6c97a3b1b579a07a13d58f5f8129a7e66bf30ecdb793a9811e1db6",
+      "labels_sha256": "19b8bbb19be87591472d0152e466d00df1edc7656a2af313ee3e62d500084429"
+    },
+    "jeduden_mdsmith_112-ac0127ef": {
+      "diff_sha256": "1720824248ac0c94fcb7e428c93addc36388d54ecf531b8e7f3a4ccf919ec2c2",
+      "labels_sha256": "cf1b382720bc1875b8efb485644cf09c6aadb487a02a7cddced97f0843992b2f"
+    },
+    "navikt_k9-brukerdialog-prosessering_480-f828e2d8": {
+      "diff_sha256": "3772b130dfbfeac7ddf34d12e16e1081e40d68c02166b2abfbd9163149d1ec6c",
+      "labels_sha256": "b18d214198c724e398b641f2213301e8ad6cb7ceb8f4956ba38f46a1e717376f"
+    },
+    "swt-labs_vibe-better-with-claude-code-vbw_358-c6082353": {
+      "diff_sha256": "def07e2aa2c1287774bab01d8f9fc3014507a793d8af9114bffb57b7fc5727be",
+      "labels_sha256": "65068fae0e2e8c6f0ab790bf1e6354c8a022f9324cd96079ad407e2f760df1a4"
+    }
+  }
+}

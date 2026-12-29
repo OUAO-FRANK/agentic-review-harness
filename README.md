@@ -103,6 +103,25 @@ git diff | diffledger review --format json
 `error.code`/`error.message`，同时返回非零退出码。JSON 模式只向 stdout
 写入 JSON，默认文本模式保持适合终端阅读的输出。
 
+### 用模型审查行为变化（可选）
+
+默认 CLI 仍在本地执行规则。配置模型后，显式指定 `--contracts` 会把补丁和可用的相关源码发给所配置的推理服务。请仅对允许发送的代码使用。纯补丁和带仓库的两种调用如下。
+
+```powershell
+diffledger review change.diff --contracts --format json
+$base = git merge-base origin/main HEAD
+$head = git rev-parse HEAD
+git diff --no-ext-diff --no-textconv $base $head | diffledger review --contracts --repository-root . --base-sha $base --head-sha $head --format json
+```
+
+提供仓库时，工具核对工作树、提交及补丁。无法核对时会使用纯补丁模式，在 `repository_context.reason` 记录原因。审查按变更区间分配任务，从可用源码提取调用方和分支证据，复核时尝试推翻每条候选。无法确认的候选计入 `collaboration.manual_review`，位置保存在 `pending_locations`，不会发为已确认评论。
+
+服务端可设置 `EVOAGENT_CONTRACT_REVIEW=true` 启用同一流程。若要读取本地代码，管理员还需同时配置 `EVOAGENT_CONTRACT_REPOSITORY=owner/repo` 和 `EVOAGENT_CONTRACT_CHECKOUT`（绝对路径）。仅默认租户的匹配仓库可使用该目录。其他请求仅使用补丁，客户端指定的本地路径不会生效。该模式使用固定的初审和复核角色，请省略请求里的 `enabled_agents`、`enabled_skills`。GitHub 事件仍走原有队列和发布开关。
+
+模型设置沿用 `EVOAGENT_LLM_PROVIDER`、`EVOAGENT_LLM_BASE_URL`、`EVOAGENT_LLM_MODEL` 和已有密钥配置。兼容接口的根地址不含 `/chat/completions`。按角色累计的令牌和时间上限分别由 `EVOAGENT_AGENT_TOKEN_BUDGET`、`EVOAGENT_AGENT_TIME_BUDGET_SECONDS` 控制，另有整体 `EVOAGENT_TIMEOUT_SECONDS`。大补丁可能超过默认预算，服务会明确报错。详见[行为审查的验证范围](docs/validation/behavior.md)。
+
+任务执行成功时还需要看 `collaboration.quality`。`incomplete` 表示有未覆盖内容或无效候选，`pending` 表示有候选需要核实，只有 `complete` 表示本轮完成了可检查范围内的判定。复核详情由启用认证并具备 `review` 权限的调用方通过 `GET /v1/tasks/{id}/verification` 读取。模型、代码版本、预算和上下文模式见 `execution.runtime`。详见[审查流程和复现实验](docs/validation/review-core.md)。
+
 GitHub Action 审查已准备好的 Diff 并上传报告。使用 `actions/checkout` 的工作流可声明以下权限。
 
 ```yaml

@@ -38,6 +38,14 @@ def to_markdown(report: Dict[str, Any]) -> str:
         ])
         if run_mode.get("fallback_reason"):
             lines.extend(["> %s" % run_mode["fallback_reason"], ""])
+        if runtime := execution.get("runtime"):
+            lines.extend([
+                f"Reviewer version `{runtime['review_version']}`, code `{runtime['code_version'][:12]}`, "
+                f"model `{runtime['model']}`, context `{runtime['context_mode']}`, "
+                f"working directory ID `{runtime['working_directory_id']}`.", "",
+            ])
+        if estimated := execution.get("estimated_model_calls"):
+            lines.extend([f"Token and cost totals include estimates for {estimated} model call(s).", ""])
         context = execution.get("context_management") or {}
         if context:
             memory = context.get("memory_recall") or {}
@@ -50,6 +58,19 @@ def to_markdown(report: Dict[str, Any]) -> str:
                 )
             ]
     collaboration = report.get("collaboration") or {}
+    quality = collaboration.get("quality")
+    if quality:
+        lines.extend([f"Review quality: **{quality}**", ""])
+    coverage = collaboration.get("coverage") or {}
+    if coverage:
+        lines.extend([
+            "Added lines assigned: %s/%s. Excluded: %s. Truncated: %s. Removal only: %s." % tuple(
+                coverage.get(key, 0) for key in ("assigned", "total", "excluded", "truncated", "removed_only")
+            ), "",
+        ])
+    repository_context = execution.get("repository_context") or {}
+    if repository_context.get("mode") == "patch":
+        lines.extend(["Patch-only review (%s)." % repository_context["reason"], ""])
     scope = collaboration.get("review_scope")
     if scope:
         lines.extend([
@@ -75,7 +96,8 @@ def to_markdown(report: Dict[str, Any]) -> str:
         ])
     findings = report.get("findings", [])
     if not findings:
-        lines.append("✅ No actionable issue detected in the added lines.")
+        if not collaboration.get("manual_review") and quality not in {"incomplete", "pending"}:
+            lines.append("✅ No actionable issue detected in the added lines.")
         return "\n".join(lines) + "\n"
     lines.extend(["## Findings", ""])
     icons = {"critical": "🚨", "high": "🔴", "medium": "🟠", "low": "🟡"}

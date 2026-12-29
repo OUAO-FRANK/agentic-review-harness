@@ -19,8 +19,11 @@ def pull_revision(pull):
     return refs if all(refs) else None
 
 
-def revision_task_id(tenant, repository, number, revision):
-    key = json.dumps([tenant, repository.lower(), number, *revision], separators=(",", ":"))
+def revision_task_id(tenant, repository, number, revision, *, profile=""):
+    parts = [tenant, repository.lower(), number, *revision]
+    if profile:
+        parts.append(profile)
+    key = json.dumps(parts, separators=(",", ":"))
     return str(uuid.uuid5(uuid.NAMESPACE_URL, "diffledger:github-review:" + key))
 
 

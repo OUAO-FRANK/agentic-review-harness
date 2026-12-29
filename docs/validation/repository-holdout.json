@@ -1,0 +1,437 @@
+{
+  "model": "xopdeepseekv4flash0731",
+  "ocr_commit": "55cf505ded0af01f1e142ab34b47b81d121e92f5",
+  "cases": [
+    {
+      "id": "Pushedskydiver_chief-clancy_216-6baec2ab",
+      "url": "https://github.com/Pushedskydiver/chief-clancy/pull/216",
+      "references": [
+        0,
+        1,
+        2,
+        3,
+        6,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        33
+      ],
+      "single": {
+        "ms": 18280,
+        "input_tokens": 20593,
+        "output_tokens": 1456,
+        "calls": 1,
+        "positions": [],
+        "comments": [
+          {
+            "file": "packages/plan/src/workflows/approve-plan.md",
+            "line": 388,
+            "score": -1
+          },
+          {
+            "file": "packages/plan/src/workflows/approve-plan.md",
+            "line": 500,
+            "score": -1
+          },
+          {
+            "file": "packages/plan/src/workflows/workflows.test.ts",
+            "line": 1020,
+            "score": -1
+          },
+          {
+            "file": "packages/plan/src/workflows/approve-plan.md",
+            "line": 700,
+            "score": -2
+          }
+        ]
+      },
+      "repository": {
+        "ms": 63945,
+        "input_tokens": 75401,
+        "output_tokens": 5120,
+        "calls": 3,
+        "positions": [],
+        "comments": [],
+        "proposals": 12,
+        "votes": {
+          "contradicted": 3,
+          "unproven": 9
+        },
+        "context": 24,
+        "external_files": 23
+      },
+      "ocr": {
+        "ms": 766,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "status": "skipped",
+        "files": 0,
+        "budget": false,
+        "comments": []
+      }
+    },
+    {
+      "id": "agent-sh_agentsys_298-a5224fae",
+      "url": "https://github.com/agent-sh/agentsys/pull/298",
+      "references": [
+        0,
+        1,
+        2,
+        3,
+        5,
+        14
+      ],
+      "single": {
+        "ms": 10936,
+        "input_tokens": 2132,
+        "output_tokens": 901,
+        "calls": 1,
+        "positions": [
+          {
+            "candidate": 1,
+            "reference": 0
+          }
+        ],
+        "comments": [
+          {
+            "file": "lib/collectors/git.js",
+            "line": 57,
+            "score": 0
+          },
+          {
+            "file": "lib/collectors/git.js",
+            "line": 66,
+            "score": -2
+          },
+          {
+            "file": "lib/collectors/git.js",
+            "line": 91,
+            "score": -1
+          },
+          {
+            "file": "lib/collectors/git.js",
+            "line": 126,
+            "score": -1
+          }
+        ]
+      },
+      "repository": {
+        "ms": 42387,
+        "input_tokens": 15937,
+        "output_tokens": 3168,
+        "calls": 3,
+        "positions": [],
+        "comments": [],
+        "proposals": 12,
+        "votes": {
+          "unproven": 5,
+          "contradicted": 7
+        },
+        "context": 24,
+        "external_files": 23
+      },
+      "ocr": {
+        "ms": 92953,
+        "input_tokens": 102892,
+        "output_tokens": 5776,
+        "status": "complete",
+        "files": 2,
+        "budget": true,
+        "comments": [
+          {
+            "file": "lib/collectors/git.js",
+            "line": 87,
+            "end": 94,
+            "score": -2
+          }
+        ]
+      }
+    },
+    {
+      "id": "joshjohanning_npm-version-check-action_92-a9fce756",
+      "url": "https://github.com/joshjohanning/npm-version-check-action/pull/92",
+      "references": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        14,
+        15
+      ],
+      "single": {
+        "ms": 18654,
+        "input_tokens": 44296,
+        "output_tokens": 1282,
+        "calls": 1,
+        "positions": [
+          {
+            "candidate": 3,
+            "reference": 0
+          }
+        ],
+        "comments": [
+          {
+            "file": "src/index.js",
+            "line": 350,
+            "score": -1
+          },
+          {
+            "file": "src/index.js",
+            "line": 170,
+            "score": -2
+          },
+          {
+            "file": "src/index.js",
+            "line": 240,
+            "score": -2
+          },
+          {
+            "file": "src/index.js",
+            "line": 920,
+            "score": 0
+          }
+        ]
+      },
+      "repository": {
+        "ms": 54192,
+        "input_tokens": 136582,
+        "output_tokens": 3858,
+        "calls": 3,
+        "positions": [],
+        "comments": [],
+        "proposals": 12,
+        "votes": {
+          "unproven": 12
+        },
+        "context": 5,
+        "external_files": 1
+      },
+      "ocr": {
+        "ms": 129329,
+        "input_tokens": 153363,
+        "output_tokens": 8204,
+        "status": "complete",
+        "files": 3,
+        "budget": true,
+        "comments": [
+          {
+            "file": "src/index.js",
+            "line": 264,
+            "end": 265,
+            "score": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "kutanti_litmusai_67-48e73983",
+      "url": "https://github.com/kutanti/litmusai/pull/67",
+      "references": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        23,
+        24
+      ],
+      "single": {
+        "ms": 16443,
+        "input_tokens": 17470,
+        "output_tokens": 1683,
+        "calls": 1,
+        "positions": [],
+        "comments": []
+      },
+      "repository": {
+        "ms": 35746,
+        "input_tokens": 68626,
+        "output_tokens": 2639,
+        "calls": 3,
+        "positions": [],
+        "comments": [],
+        "proposals": 12,
+        "votes": {
+          "contradicted": 7,
+          "unproven": 5
+        },
+        "context": 24,
+        "external_files": 15
+      },
+      "ocr": {
+        "ms": 196094,
+        "input_tokens": 206623,
+        "output_tokens": 14251,
+        "status": "partial",
+        "files": 6,
+        "budget": true,
+        "comments": [
+          {
+            "file": "src/litmusai/ci/__init__.py",
+            "line": 355,
+            "end": 358,
+            "score": -2
+          },
+          {
+            "file": "src/litmusai/ci/__init__.py",
+            "line": 392,
+            "end": 394,
+            "score": -2
+          }
+        ]
+      }
+    },
+    {
+      "id": "psalm_psalm-plugin-laravel_674-f3566085",
+      "url": "https://github.com/psalm/psalm-plugin-laravel/pull/674",
+      "references": [
+        0,
+        1,
+        2,
+        3,
+        10,
+        19,
+        20,
+        25,
+        28,
+        29,
+        30
+      ],
+      "single": {
+        "ms": 27859,
+        "input_tokens": 19838,
+        "output_tokens": 2155,
+        "calls": 1,
+        "positions": [
+          {
+            "candidate": 0,
+            "reference": 1
+          }
+        ],
+        "comments": [
+          {
+            "file": "src/Handlers/Collections/CollectionFilterHandler.php",
+            "line": 120,
+            "score": -1
+          },
+          {
+            "file": "src/Handlers/Collections/CollectionFlattenHandler.php",
+            "line": 60,
+            "score": -1
+          },
+          {
+            "file": "stubs/common/Database/Eloquent/Model.stubphp",
+            "line": 200,
+            "score": -2
+          }
+        ]
+      },
+      "repository": {
+        "ms": 42114,
+        "input_tokens": 71364,
+        "output_tokens": 3380,
+        "calls": 3,
+        "positions": [],
+        "comments": [],
+        "proposals": 12,
+        "votes": {
+          "contradicted": 12
+        },
+        "context": 24,
+        "external_files": 24
+      },
+      "ocr": {
+        "ms": 116547,
+        "input_tokens": 104410,
+        "output_tokens": 7335,
+        "status": "partial",
+        "files": 3,
+        "budget": true,
+        "comments": [
+          {
+            "file": "src/Handlers/Collections/CollectionFlattenHandler.php",
+            "line": 93,
+            "end": 97,
+            "score": -2
+          },
+          {
+            "file": "src/Handlers/Collections/CollectionFlattenHandler.php",
+            "line": 56,
+            "end": 57,
+            "score": -3
+          }
+        ]
+      }
+    },
+    {
+      "id": "superyyrrzz_ForgeMap_106-2f3977ed",
+      "url": "https://github.com/superyyrrzz/ForgeMap/pull/106",
+      "references": [
+        0,
+        4
+      ],
+      "single": {
+        "ms": 10136,
+        "input_tokens": 4928,
+        "output_tokens": 773,
+        "calls": 1,
+        "positions": [],
+        "comments": [
+          {
+            "file": "docfx/templates/forgemap/public/main.css",
+            "line": 5,
+            "score": -2
+          },
+          {
+            "file": "docfx/templates/forgemap/public/main.css",
+            "line": 400,
+            "score": -2
+          }
+        ]
+      },
+      "repository": {
+        "ms": 3052,
+        "input_tokens": 10806,
+        "output_tokens": 18,
+        "calls": 2,
+        "positions": [],
+        "comments": [],
+        "proposals": 0,
+        "votes": {},
+        "context": 0,
+        "external_files": 0
+      },
+      "ocr": {
+        "ms": 96938,
+        "input_tokens": 104296,
+        "output_tokens": 6289,
+        "status": "complete",
+        "files": 2,
+        "budget": false,
+        "comments": [
+          {
+            "file": "docfx/templates/forgemap/public/main.css",
+            "line": 9,
+            "end": 9,
+            "score": -2
+          },
+          {
+            "file": "docfx/templates/forgemap/public/main.css",
+            "line": 12,
+            "end": 13,
+            "score": -3
+          }
+        ]
+      }
+    }
+  ]
+}

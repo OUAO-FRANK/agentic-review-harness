@@ -1,5 +1,6 @@
 """Per-review accounting for real model/tool calls and complete agent traces."""
 from dataclasses import asdict, dataclass, field
+import math
 import threading
 import time
 from typing import Any, Dict, List, Optional
@@ -16,6 +17,7 @@ class ModelCall:
     duration_ms: int
     ok: bool
     error: str = ""
+    estimated: bool = False
 
 
 @dataclass
@@ -53,17 +55,25 @@ class ExecutionLedger:
     def record_model(
         self, role: str, provider: str, model: str, usage: Dict[str, Any],
         duration_ms: int, ok: bool = True, error: str = "",
+        *, input_estimate: int = 0, output_estimate: int = 0,
     ) -> None:
-        input_tokens = int(usage.get("prompt_tokens", usage.get("input_tokens", 0)) or 0)
-        output_tokens = int(usage.get("completion_tokens", usage.get("output_tokens", 0)) or 0)
+        usage = usage if isinstance(usage, dict) else {}
+        prompt = usage.get("prompt_tokens", usage.get("input_tokens"))
+        output = usage.get("completion_tokens", usage.get("output_tokens"))
+        known_prompt = type(prompt) is int and prompt > 0
+        known_output = type(output) is int and output >= 0
+        input_tokens = prompt if known_prompt else input_estimate
+        output_tokens = output if known_output else output_estimate
         reported_cost = usage.get("cost")
-        cost = (
-            float(reported_cost) if reported_cost is not None
-            else self.estimate_cost(input_tokens, output_tokens)
-        )
+        try:
+            cost = float(reported_cost)
+            if cost < 0 or not math.isfinite(cost):
+                raise ValueError("invalid cost")
+        except (ValueError, TypeError, OverflowError):
+            cost = self.estimate_cost(input_tokens, output_tokens)
         call = ModelCall(
             role, provider, model, input_tokens, output_tokens, round(cost, 8),
-            int(duration_ms), bool(ok), str(error)[:1000],
+            int(duration_ms), bool(ok), str(error)[:1000], not (known_prompt and known_output),
         )
         with self._lock:
             self.model_calls.append(call)
@@ -127,6 +137,7 @@ class ExecutionLedger:
             "cost_usd": round(sum(item["cost_usd"] for item in models), 8),
             "duration_ms": int((time.monotonic() - self.started) * 1000),
             "failed_model_calls": sum(not item["ok"] for item in models),
+            "estimated_model_calls": sum(item["estimated"] for item in models),
             "failed_tool_calls": sum(not item["ok"] for item in tools),
             "model_call_log": models,
             "tool_call_log": tools,

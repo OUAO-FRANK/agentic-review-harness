@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from evoagent.diff_parser import parse_unified_diff
 from evoagent.llm import JsonChatClient
+from evoagent.telemetry import ExecutionLedger
 from evoagent.reviewer import OpenAICompatibleReviewer
 
 
@@ -22,6 +23,20 @@ class _Response:
 
 
 class JsonChatClientTests(unittest.TestCase):
+    def test_retry_charges_malformed_response_and_estimates_missing_usage(self):
+        bad = _Response(b'{"choices":[{"message":{"content":""}}],'
+                        b'"usage":{"prompt_tokens":42,"completion_tokens":10,"cost":0.1}}')
+        good = _Response(b'{"choices":[{"message":{"content":"{}"}}]}')
+        client = JsonChatClient("https://provider.invalid", "", "fake")
+        ledger = ExecutionLedger("test", 1, 2)
+        with patch("urllib.request.urlopen", side_effect=[bad, good]):
+            client.complete_json("review", "Return JSON", "abc", ledger, max_tokens=200)
+        usage = ledger.summary()
+        self.assertEqual((2, 1), (usage["llm_calls"], usage["failed_model_calls"]))
+        self.assertEqual(1, usage["estimated_model_calls"])
+        self.assertGreater(usage["cost_usd"], 0.1)
+        self.assertGreater(usage["total_tokens"], 52)
+
     def test_single_reviewer_uses_shared_deepseek_request_and_response_handling(self):
         content = json.dumps({"findings": [{"path": "a.py", "line": 1, "title": "Incorrect total"}]})
         response = _Response(json.dumps({

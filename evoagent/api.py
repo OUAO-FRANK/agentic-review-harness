@@ -21,6 +21,7 @@ from .service import ReviewService
 
 TASK = re.compile(r"^/v1/tasks/([0-9a-f-]+)$")
 REPORT = re.compile(r"^/v1/tasks/([0-9a-f-]+)/report$")
+VERIFICATION = re.compile(r"^/v1/tasks/([0-9a-f-]+)/verification$")
 FIX = re.compile(r"^/v1/tasks/([0-9a-f-]+)/fix$")
 FEEDBACK = re.compile(r"^/v1/tasks/([0-9a-f-]+)/feedback$")
 CANCEL = re.compile(r"^/v1/tasks/([0-9a-f-]+)/cancel$")
@@ -275,6 +276,16 @@ class ApiHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         report_match = REPORT.match(path)
+        if verification := VERIFICATION.match(path):
+            if not self.settings.auth_required or not principal.can("review"):
+                self._send_json(403, {"error": "authenticated review access required"})
+                return
+            items = self.service.pending_verification(verification.group(1), principal.tenant_id)
+            if items is None:
+                self._send_json(404, {"error": "completed review not found"})
+            else:
+                self._send_json(200, {"items": items})
+            return
         task_match = TASK.match(path)
         feedback_match = FEEDBACK.match(path)
         if feedback_match:

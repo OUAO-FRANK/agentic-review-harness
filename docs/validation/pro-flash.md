@@ -7,7 +7,7 @@ Pro 在 20 个真实 PR 上提出 42 条评论。Flash 建议撤回 12 条，其
 运行 `python -m scripts.compare_pro_flash --help` 可查看参数。命令只处理固定的公开 PR。需安装 GitHub CLI 并登录，在当前进程设置 `HZY_API_KEY`。以下命令会调用讯飞星辰 MaaS 并可能计费。缓存原始补丁、标注和推理输出时使用独立目录。输出按 PR 追加，包含初审全文、复核决定、引用行和计量，适合在本机检查。任一模型未完成时进程会失败，不能将部分输出当作完整对照。
 
 ```powershell
-python -m scripts.compare_pro_flash --cache "$env:TEMP/pro-flash-confirm" --output "$env:TEMP/paired-results.jsonl"
+python -m scripts.compare_pro_flash --allow-pro --cache "$env:TEMP/pro-flash-confirm" --output "$env:TEMP/paired-results.jsonl"
 ```
 
 可加 `--calibration` 重跑前一批 19 个 PR。两批均取自公开的 [ReviewBench](https://github.com/review-bench/ReviewBench) 对照镜像。仓库中固定样本编号、版本、补丁和参考文件的 SHA-256，以及[不含补丁的配对记录](pro-flash-paired.json)。没有运行第三方项目。

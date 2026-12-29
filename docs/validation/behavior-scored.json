@@ -1,0 +1,1052 @@
+{
+  "revision": "64281f31df0863f584544d481463d9efe14d8dfb",
+  "per_case": [
+    {
+      "id": "AntManThePro_TwistedsCommandCenter_13-78f6157e",
+      "repo": "https://github.com/AntManThePro/TwistedsCommandCenter",
+      "pr_number": 13,
+      "base": "2b0966dec5579a66899f15bccabb6f93c1f3f47b",
+      "head": "78f6157eaec39a413d216616a44734ac53df3d6e",
+      "reviewed_sha256": "bbcc309f61abd05bf800b77ecb1eb63e312300f0c88442cb54509b7b07ecd826",
+      "url": "https://github.com/AntManThePro/TwistedsCommandCenter/pull/13",
+      "references": [
+        9,
+        11
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "bbcc309f61abd05bf800b77ecb1eb63e312300f0c88442cb54509b7b07ecd826",
+        "ms": 27590,
+        "input_tokens": 2851,
+        "output_tokens": 2209,
+        "raw_count": 1,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "F",
+            "reason": "InventoryPage 的 onClose 清空 editingItem，AddItemModal 遮罩也调用它，每次 openModal 都递增 modalKey。评论末尾亦自行撤回了问题。",
+            "path": "src/components/Inventory/InventoryPage.tsx",
+            "line": 112,
+            "blind_id": "C0"
+          }
+        ],
+        "result_sha256": "c4e93cf3b47457f5a759812eb72368f6defe94a304fa328747d21d2619a1b434",
+        "reconstructed_time": false
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "bbcc309f61abd05bf800b77ecb1eb63e312300f0c88442cb54509b7b07ecd826",
+        "ms": 18885,
+        "input_tokens": 6135,
+        "output_tokens": 1159,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "b0c3659b7be011fc43c7cd4972ca38cbe7b4b8fe00934b47b5812e5d4830a7b9",
+        "reconstructed_time": true
+      },
+      "ocr3": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "bbcc309f61abd05bf800b77ecb1eb63e312300f0c88442cb54509b7b07ecd826",
+        "ms": 60797,
+        "input_tokens": 55351,
+        "output_tokens": 3428,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "7c58d3f22fe6ee882dd67704e87fde9ae3260cbb4adb8727f9e0d2a092acadcb",
+        "reconstructed_time": false
+      },
+      "labels_sha256": "1966ce8b1d67dec35310377c839e0da169e05d7db4f7fc3df606d75e71b9ac15"
+    },
+    {
+      "id": "ardevd_jadx-collaboration_3-853179dc",
+      "repo": "https://github.com/ardevd/jadx-collaboration",
+      "pr_number": 3,
+      "base": "a9627c7cd6695e2389a68033c3985a0809f2978e",
+      "head": "853179dcb73aed6afab52d11324ea3ff3eac8b8a",
+      "reviewed_sha256": "a7b4355836c5c0949de4de41b56ea5352f22411d09b68f03cd14e1014f21a975",
+      "url": "https://github.com/ardevd/jadx-collaboration/pull/3",
+      "references": [
+        0,
+        1,
+        3,
+        4,
+        12
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "a7b4355836c5c0949de4de41b56ea5352f22411d09b68f03cd14e1014f21a975",
+        "ms": 22052,
+        "input_tokens": 3222,
+        "output_tokens": 1273,
+        "raw_count": 4,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "F",
+            "reason": "ConflictResolvers.kt 用 invokeAndWait 等待 EDT 执行完才读取 result，调用成功返回时写入可见，异常分支直接返回 null。",
+            "path": "src/main/kotlin/uk/oshawk/jadx/collaboration/ConflictResolvers.kt",
+            "line": 170,
+            "blind_id": "C4"
+          },
+          {
+            "candidate": 1,
+            "judgment": "T",
+            "reason": "Plugin.kt 的 runScript 直接调用 ProcessBuilder.start 和 waitFor，外层 thread 没有异常处理。推送后置脚本启动失败可在写远端之后、写本地之前终止线程。",
+            "path": "src/main/kotlin/uk/oshawk/jadx/collaboration/Plugin.kt",
+            "line": 44,
+            "blind_id": "C0"
+          },
+          {
+            "candidate": 2,
+            "judgment": "F",
+            "reason": "invokeAndWait 将回调抛出的异常封装为 InvocationTargetException，中断分支已调用 interrupt，调用方也会对 null 提示冲突解决失败。",
+            "path": "src/main/kotlin/uk/oshawk/jadx/collaboration/ConflictResolvers.kt",
+            "line": 176,
+            "blind_id": "C5"
+          },
+          {
+            "candidate": 3,
+            "judgment": "hit",
+            "reason": "菜单和快捷键分别创建线程，pull 和 push 共用 readLocalRepository、writeLocalRepository 等操作，文件读写可能交错。",
+            "path": "src/main/kotlin/uk/oshawk/jadx/collaboration/Plugin.kt",
+            "line": 44,
+            "blind_id": "C2",
+            "reference": 0,
+            "in_range": true
+          }
+        ],
+        "result_sha256": "d221656e1ce46471ec0f4bcbeef562d26d2ff0e7fa7857c7f95874255ec374de",
+        "reconstructed_time": false
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "a7b4355836c5c0949de4de41b56ea5352f22411d09b68f03cd14e1014f21a975",
+        "ms": 27004,
+        "input_tokens": 7808,
+        "output_tokens": 1515,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "ace04ad5be93abcf051795f4a42189bb7e4296e5df156f3c0a7e1a475dc33c92",
+        "reconstructed_time": true
+      },
+      "ocr3": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "a7b4355836c5c0949de4de41b56ea5352f22411d09b68f03cd14e1014f21a975",
+        "ms": 141547,
+        "input_tokens": 169546,
+        "output_tokens": 8532,
+        "raw_count": 3,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "hit",
+            "reason": "Plugin.kt 44–54 行的四个入口都独立启动 thread，连续触发会并发读写相同仓库文件，缺少串行控制。",
+            "path": "src/main/kotlin/uk/oshawk/jadx/collaboration/Plugin.kt",
+            "line": 44,
+            "blind_id": "C1",
+            "reference": 0,
+            "in_range": true
+          },
+          {
+            "candidate": 1,
+            "judgment": "T",
+            "reason": "Plugin.kt 195–215 行由工作线程先后读取重命名和注释，期间 EDT 可编辑项目，392–406 行再整体回写两份列表，可能覆盖中途编辑。此场景只需一次同步。",
+            "path": "src/main/kotlin/uk/oshawk/jadx/collaboration/Plugin.kt",
+            "line": 0,
+            "blind_id": "C6"
+          },
+          {
+            "candidate": 2,
+            "judgment": "X",
+            "reason": "只建议省掉成功路径中 showInfo 内嵌的 uiRun，没有指出具体性能后果或错误对话框乱序的触发条件。",
+            "path": "src/main/kotlin/uk/oshawk/jadx/collaboration/Plugin.kt",
+            "line": 572,
+            "blind_id": "C3"
+          }
+        ],
+        "result_sha256": "d90857180835723abad2a944e11e354594dcacd01a586d403f4dbd14eff2db5e",
+        "reconstructed_time": false
+      },
+      "labels_sha256": "4b60401e8bab294f086633d33585e1d27dc10017e58c7427fd1897f3742aa191"
+    },
+    {
+      "id": "bitmovin_bitmovin-player-ui_848-9d3d63c3",
+      "repo": "https://github.com/bitmovin/bitmovin-player-ui",
+      "pr_number": 848,
+      "base": "5625eaf297b28370b8918d403e774f4cc0d2da1d",
+      "head": "9d3d63c33a173fe565bb9bb5db74748ea4b88c54",
+      "reviewed_sha256": "898655a4a38cb1edc9f64dae68ecd8a56860c1d718df7e81b8be5b2aef816b99",
+      "url": "https://github.com/bitmovin/bitmovin-player-ui/pull/848",
+      "references": [
+        1,
+        2,
+        3
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "898655a4a38cb1edc9f64dae68ecd8a56860c1d718df7e81b8be5b2aef816b99",
+        "ms": 13554,
+        "input_tokens": 4234,
+        "output_tokens": 979,
+        "raw_count": 2,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "F",
+            "reason": "cueUpdate 无活动标签时返回 undefined，94 行不会进入 replaceLabel。未说明旧容器丢失的可达路径，旧实现也直接访问同一容器。",
+            "path": "src/ts/components/overlays/SubtitleOverlay.ts",
+            "line": 762,
+            "blind_id": "C0"
+          },
+          {
+            "candidate": 1,
+            "judgment": "F",
+            "reason": "跨区域更新时 addLabel 在 736–741 行按需创建新容器，旧容器的查找规则与添加一致。评论没有说明何时旧标签仍活动而旧容器已缺失。",
+            "path": "src/ts/components/overlays/SubtitleOverlay.ts",
+            "line": 766,
+            "blind_id": "C1"
+          }
+        ],
+        "result_sha256": "2bac5ffb775dcb6ae1a409f4ec582411030b011b405fd7bf2533f6a9c922d113",
+        "reconstructed_time": false
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "898655a4a38cb1edc9f64dae68ecd8a56860c1d718df7e81b8be5b2aef816b99",
+        "ms": 26676,
+        "input_tokens": 12668,
+        "output_tokens": 1477,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "1cb6d1578f7e448c55065fd6d87c9a02df25d84e7883bf82379a151627ab9c34",
+        "reconstructed_time": true
+      },
+      "ocr3": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "898655a4a38cb1edc9f64dae68ecd8a56860c1d718df7e81b8be5b2aef816b99",
+        "ms": 117703,
+        "input_tokens": 371634,
+        "output_tokens": 7330,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "eca308c970922778c0ed891f2369704564053ac2d6cc917ac31bef212229d0de",
+        "reconstructed_time": false
+      },
+      "labels_sha256": "2e438e764e2e1bec3c3ca0dafcee47aa038885d565e5a8a0cecae019deb3cdcf"
+    },
+    {
+      "id": "everruns_bashkit_1314-9afc1db1",
+      "repo": "https://github.com/everruns/bashkit",
+      "pr_number": 1314,
+      "base": "e51470a94becc1fab2e335ff7f1a41888d5cd113",
+      "head": "9afc1db1dfa755747eea72b33d004ae95c4cced9",
+      "reviewed_sha256": "dcd444375bd251738a348799a3f81f436150d80f9707be8d09e7ee92d926b170",
+      "url": "https://github.com/everruns/bashkit/pull/1314",
+      "references": [
+        0
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "dcd444375bd251738a348799a3f81f436150d80f9707be8d09e7ee92d926b170",
+        "ms": 2531,
+        "input_tokens": 3642,
+        "output_tokens": 9,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "4938d624fb029726cf49db0fa5b0991e02c9c4a9557dfc72c651bc915c87da4a",
+        "reconstructed_time": false
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "dcd444375bd251738a348799a3f81f436150d80f9707be8d09e7ee92d926b170",
+        "ms": 5001,
+        "input_tokens": 6184,
+        "output_tokens": 14,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "4ed9dae002c6f2a8f1c28a1684c0dcc1ec87deb86cebe346ea1f438cd508030a",
+        "reconstructed_time": false
+      },
+      "ocr3": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "dcd444375bd251738a348799a3f81f436150d80f9707be8d09e7ee92d926b170",
+        "ms": 40563,
+        "input_tokens": 90200,
+        "output_tokens": 2100,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "09e72c4b214f23d9b79ed653efda8b73a736ece26f2fe3323a4cfc05506c2d82",
+        "reconstructed_time": false
+      },
+      "labels_sha256": "51e5e8124bdf6ee819da30d1851e1ccdaaf71d5d33ddaed00a582701a7543d5c"
+    },
+    {
+      "id": "Imageomics_catalog_75-a8a7cdc7",
+      "repo": "https://github.com/Imageomics/catalog",
+      "pr_number": 75,
+      "base": "5f10688a0afd8b2891d6cec32f0c3bfca9a7aaed",
+      "head": "a8a7cdc7b0cbac54485dbcf53cf6ae6ddbecfe92",
+      "reviewed_sha256": "96fe206266af1228a4e89411b08539ff96aae68a33304c05dc7a797f80d791d0",
+      "url": "https://github.com/Imageomics/catalog/pull/75",
+      "references": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "96fe206266af1228a4e89411b08539ff96aae68a33304c05dc7a797f80d791d0",
+        "ms": 10727,
+        "input_tokens": 2815,
+        "output_tokens": 923,
+        "raw_count": 2,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "F",
+            "reason": "main.js 在 r.json 前检查 r.ok，非成功状态返回 null，网络或解析异常也由每项的 catch 处理，不会中断整批请求。",
+            "path": "main.js",
+            "line": 315,
+            "blind_id": "C2"
+          },
+          {
+            "candidate": 1,
+            "judgment": "F",
+            "reason": "export-tags.js 的 get 检查 res.ok，单个请求抛错会由第 136 行 catch 转成 null 并被过滤，不会使 Promise.all 拒绝。",
+            "path": "scripts/export-tags.js",
+            "line": 132,
+            "blind_id": "C0"
+          }
+        ],
+        "result_sha256": "0bd65cb94d77a33fcec13c3640a93b782fc28a3de4044512ea96ed2d63d8d8d7",
+        "reconstructed_time": false
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "96fe206266af1228a4e89411b08539ff96aae68a33304c05dc7a797f80d791d0",
+        "ms": 24978,
+        "input_tokens": 7963,
+        "output_tokens": 1696,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "32114a8adadafdd995e06d1f6f4860423f00e70e7cf7ae590d0bfbc29e8cb3a6",
+        "reconstructed_time": true
+      },
+      "ocr3": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "96fe206266af1228a4e89411b08539ff96aae68a33304c05dc7a797f80d791d0",
+        "ms": 74282,
+        "input_tokens": 69222,
+        "output_tokens": 4255,
+        "raw_count": 1,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "X",
+            "reason": "两个文件确实各自实现了筛选、去重和合并。评论只建议提取共用模块，属于可维护性意见。",
+            "path": "scripts/export-tags.js",
+            "line": 123,
+            "blind_id": "C1"
+          }
+        ],
+        "result_sha256": "6c10c7c322c7d301694e7c35f8256bd9c0ab3d7624324c8b0870f8af77a6e8e7",
+        "reconstructed_time": false
+      },
+      "labels_sha256": "f426d085d00a622bd5706350fa34156752e7151e5cf534154616afab90e1d87f"
+    },
+    {
+      "id": "jenkinsci_gitea-plugin_141-2e021e56",
+      "repo": "https://github.com/jenkinsci/gitea-plugin",
+      "pr_number": 141,
+      "base": "19c54c3e5d9cc19d47302688526d1b016dd2110d",
+      "head": "2e021e56de9104d8d124cac086cf6b208b6b4a88",
+      "reviewed_sha256": "1825e67399bf899da258f91109147a694b839dfd8c5ab7c1f7d09e90aedfeac3",
+      "url": "https://github.com/jenkinsci/gitea-plugin/pull/141",
+      "references": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "1825e67399bf899da258f91109147a694b839dfd8c5ab7c1f7d09e90aedfeac3",
+        "ms": 10758,
+        "input_tokens": 2957,
+        "output_tokens": 785,
+        "raw_count": 3,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "F",
+            "reason": "DefaultGiteaConnection.getObject 将缺字段的 JSON 对象读成 GiteaVersion 实例，网络错误则抛异常。评论误判为返回对象为 null，缺字段实际在方法内解引用 version 时才出错。",
+            "path": "src/main/java/org/jenkinsci/plugin/gitea/GiteaNotifier.java",
+            "line": 111,
+            "blind_id": "C0"
+          },
+          {
+            "candidate": 1,
+            "judgment": "F",
+            "reason": "GiteaVersion.getVersionNumber 只截去加号后缀并调用 VersionNumber。评论没有证据说明所举的 rc1 或空串会触发 IllegalArgumentException。",
+            "path": "src/main/java/org/jenkinsci/plugin/gitea/GiteaNotifier.java",
+            "line": 111,
+            "blind_id": "C1"
+          },
+          {
+            "candidate": 2,
+            "judgment": "F",
+            "reason": "retryOnServerError 从 3 开始逐次减一，仅在 500 且 tries > 0 时继续，第三次失败就抛出，无法进入负数循环。",
+            "path": "src/main/java/org/jenkinsci/plugin/gitea/GiteaNotifier.java",
+            "line": 151,
+            "blind_id": "C2"
+          }
+        ],
+        "result_sha256": "85f79cc26c54aa1a026040231269ca3075fa428b1e3dfd4470633627abf4ea6c",
+        "reconstructed_time": false
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "1825e67399bf899da258f91109147a694b839dfd8c5ab7c1f7d09e90aedfeac3",
+        "ms": 20192,
+        "input_tokens": 10186,
+        "output_tokens": 1019,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "32b009f6c9ae2d54a4b296a4f8b82a24cc0d446af0867eea7d37b7738602ac0a",
+        "reconstructed_time": true
+      },
+      "ocr3": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "1825e67399bf899da258f91109147a694b839dfd8c5ab7c1f7d09e90aedfeac3",
+        "ms": 117391,
+        "input_tokens": 149851,
+        "output_tokens": 6510,
+        "raw_count": 2,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "T",
+            "reason": "getObject 在版本接口返回非 200 时抛异常，retryOnServerError 仅重试 500。版本探测失败会在 createCommitStatus 之前退出，旧版直接设置 WARNING。",
+            "path": "src/main/java/org/jenkinsci/plugin/gitea/GiteaNotifier.java",
+            "line": 114,
+            "blind_id": "C3"
+          },
+          {
+            "candidate": 1,
+            "judgment": "hit",
+            "reason": "GiteaVersion.version 可为 null，getVersionNumber 直接调用 version.indexOf，缺失或显式 null 会中断 NOT_BUILT 状态更新。空字符串本身不会触发此空指针。",
+            "path": "src/main/java/org/jenkinsci/plugin/gitea/GiteaNotifier.java",
+            "line": 114,
+            "blind_id": "C4",
+            "reference": 2,
+            "in_range": true
+          }
+        ],
+        "result_sha256": "09b9344c8bd76a913e5571b9ba4614983c9a68997725c62f5080fcc37b08ec73",
+        "reconstructed_time": false
+      },
+      "labels_sha256": "6fb59d7662665945f149b99a1c8db49af4a83dda3ebcf2bf4a5a597d0b6f7ca9"
+    },
+    {
+      "id": "NightHawkATL_ntp-dashboard_84-2f4b8699",
+      "repo": "https://github.com/NightHawkATL/ntp-dashboard",
+      "pr_number": 84,
+      "base": "5d73d0043457328ca1b10d3cd413c4afbe807cca",
+      "head": "2f4b8699bd3703971333cb6e691f8f3132aec0b1",
+      "reviewed_sha256": "9c60bb748381bc35a6bd98687753df5e48a212101023755aab88c38058b4132a",
+      "url": "https://github.com/NightHawkATL/ntp-dashboard/pull/84",
+      "references": [
+        3,
+        11,
+        12
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "9c60bb748381bc35a6bd98687753df5e48a212101023755aab88c38058b4132a",
+        "ms": 14060,
+        "input_tokens": 1339,
+        "output_tokens": 975,
+        "raw_count": 4,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "hit",
+            "reason": "sw.js 的 cached 在未命中时为 undefined，网络失败后的 catch 又返回它，导致 respondWith 无有效响应。",
+            "path": "static/sw.js",
+            "line": 75,
+            "blind_id": "C4",
+            "reference": 3,
+            "in_range": false
+          },
+          {
+            "candidate": 1,
+            "judgment": "T",
+            "reason": "dashboard.js 第 394 至 398 行只在注册时初始化 isRefreshing。若用户取消重载并保留原页，标记仍为 true，后续 controllerchange 会直接返回。标题所称重复重载不成立。",
+            "path": "static/dashboard.js",
+            "line": 395,
+            "blind_id": "C1"
+          },
+          {
+            "candidate": 2,
+            "judgment": "X",
+            "reason": "评论讨论消息来源校验，超出本次评估范围。",
+            "path": "static/sw.js",
+            "line": 30,
+            "blind_id": "C2"
+          },
+          {
+            "candidate": 3,
+            "judgment": "F",
+            "reason": "sw.js 用 waitUntil 延长后台更新的生命周期，缓存命中时先返回旧值符合此策略。网络失败时没有新响应可写，未指出实际竞态。",
+            "path": "static/sw.js",
+            "line": 70,
+            "blind_id": "C3"
+          }
+        ],
+        "result_sha256": "25b1445f9c6832b679dc5314efed62888de7e4060c810fc3ab8c142df467a9cb",
+        "reconstructed_time": false
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "9c60bb748381bc35a6bd98687753df5e48a212101023755aab88c38058b4132a",
+        "ms": 17475,
+        "input_tokens": 3320,
+        "output_tokens": 925,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "58eb6b0595c68310fac802f0cab596d6075cc527befc3a28cb2c1ead884fe3d9",
+        "reconstructed_time": true
+      },
+      "ocr3": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "9c60bb748381bc35a6bd98687753df5e48a212101023755aab88c38058b4132a",
+        "ms": 107641,
+        "input_tokens": 38023,
+        "output_tokens": 6211,
+        "raw_count": 1,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "hit",
+            "reason": "sw.js 第 78 行在缓存未命中且网络拒绝时返回 undefined，respondWith 无法得到有效 Response，静态资源加载失败。",
+            "path": "static/sw.js",
+            "line": 78,
+            "blind_id": "C0",
+            "reference": 3,
+            "in_range": true
+          }
+        ],
+        "result_sha256": "303a2a7947b6d404601010aded5d5dc5b5d053dfd110d67213f2991432ce906e",
+        "reconstructed_time": false
+      },
+      "labels_sha256": "3fc4c2efc5fa68c4defe0b4181fd2899ed174ae6cd1a7707e4f070353c29f4a9"
+    },
+    {
+      "id": "playcanvas_editor_1955-f3fdcf8a",
+      "repo": "https://github.com/playcanvas/editor",
+      "pr_number": 1955,
+      "base": "03b2190e01216196b7149554840d3a7c8280ec5c",
+      "head": "f3fdcf8a7e5336a0019a4a38722677e63030bd32",
+      "reviewed_sha256": "73c17106810e73ad278ebd7a98afb5a4e1b92fbfa549d8a148cfb0e30aaf5e78",
+      "url": "https://github.com/playcanvas/editor/pull/1955",
+      "references": [
+        1
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "73c17106810e73ad278ebd7a98afb5a4e1b92fbfa549d8a148cfb0e30aaf5e78",
+        "ms": 13397,
+        "input_tokens": 3691,
+        "output_tokens": 974,
+        "raw_count": 1,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "F",
+            "reason": "构造时明确传入非空 headerText，项目其他 Panel 也同步访问 header.append。评论未指出本处 header 缺失或延迟创建的可达条件。",
+            "path": "src/editor/pickers/version-control/ui/version-control-side-panel-box.ts",
+            "line": 42,
+            "blind_id": "C0"
+          }
+        ],
+        "result_sha256": "51d746fd1b462122905bc0e3fd93bd2fbfcc7145f9d45b8dc655ce5034f3ed21",
+        "reconstructed_time": false
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "73c17106810e73ad278ebd7a98afb5a4e1b92fbfa549d8a148cfb0e30aaf5e78",
+        "ms": 51991,
+        "input_tokens": 17649,
+        "output_tokens": 3587,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "c91b207b3dac08a5d21d1dae04d4e31953f0524337c5887108c467a77fffb8a4",
+        "reconstructed_time": true
+      },
+      "ocr3": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "73c17106810e73ad278ebd7a98afb5a4e1b92fbfa549d8a148cfb0e30aaf5e78",
+        "ms": 201797,
+        "input_tokens": 206313,
+        "output_tokens": 12037,
+        "raw_count": 2,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "X",
+            "reason": "建议收紧 any 以防未来调用误传参数。现有调用传入 Container 和 LegacyPanel，未展示本次变更导致的实际 destroy 失败。",
+            "path": "src/editor/pickers/version-control/ui/version-control-side-panel-box.ts",
+            "line": 33,
+            "blind_id": "C1"
+          },
+          {
+            "candidate": 1,
+            "judgment": "X",
+            "reason": "属于类型约束建议。close-branch 传入 Container，checkpoint 工厂返回 LegacyPanel，评论未指出现有调用会传入不支持 destroy 的对象。",
+            "path": "src/editor/pickers/version-control/ui/version-control-side-panel-box.ts",
+            "line": 149,
+            "blind_id": "C2"
+          }
+        ],
+        "result_sha256": "66b975314c9c99f773b238fa6fb63fbfedd0dd3f3cc5c26e3d2391a1212b8fa3",
+        "reconstructed_time": false
+      },
+      "labels_sha256": "ffcfce388d0bdc0736030091f6ca528f899029c0885cf0e888170946676c4e4b"
+    },
+    {
+      "id": "psalm_psalm-plugin-laravel_668-b5bbf831",
+      "repo": "https://github.com/psalm/psalm-plugin-laravel",
+      "pr_number": 668,
+      "base": "379b56f488200652e3dd8a11792822fe174ddd06",
+      "head": "b5bbf831815009e4906eb69960364dc26102306c",
+      "reviewed_sha256": "78f923f2e5488d6ab41830c7dc0a025c2605a68617bccf6f8021f95cd40bf50a",
+      "url": "https://github.com/psalm/psalm-plugin-laravel/pull/668",
+      "references": [
+        0,
+        1,
+        2,
+        4,
+        13
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "78f923f2e5488d6ab41830c7dc0a025c2605a68617bccf6f8021f95cd40bf50a",
+        "ms": 19049,
+        "input_tokens": 3372,
+        "output_tokens": 1355,
+        "raw_count": 3,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "F",
+            "reason": "Plugin.php 在 init 前调用 bootApp，ApplicationProvider.php 会先完成内核 bootstrap。评论未证明初始化顺序有误。",
+            "path": "src/Providers/FacadeMapProvider.php",
+            "line": 38,
+            "blind_id": "C0"
+          },
+          {
+            "candidate": 1,
+            "judgment": "hit",
+            "reason": "标题所述 null 已被过滤，正文修正后指出代理对象会映射错误。FacadeMapProvider.php:60 按运行时类建键，代理子类会导致按 Factory 查询时漏掉门面。",
+            "path": "src/Providers/FacadeMapProvider.php",
+            "line": 55,
+            "blind_id": "C1",
+            "reference": 1,
+            "in_range": false
+          },
+          {
+            "candidate": 2,
+            "judgment": "F",
+            "reason": "小写 view 是合法 PHP 类名。Plugin.php 的 generateAliasStubs 同样按配置生成短别名，评论未指出同一门面类被重复追加的场景。",
+            "path": "src/Providers/FacadeMapProvider.php",
+            "line": 70,
+            "blind_id": "C2"
+          }
+        ],
+        "result_sha256": "1adfc1422b79e62d6130521f8af4546cd4de07af1c187befd84b3a3bdfaf26f4",
+        "reconstructed_time": false
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "78f923f2e5488d6ab41830c7dc0a025c2605a68617bccf6f8021f95cd40bf50a",
+        "ms": 29472,
+        "input_tokens": 9633,
+        "output_tokens": 1686,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "5352673b3b0763a4b0f4c3343bdb795c11874772a699b8be478e101653ac4b82",
+        "reconstructed_time": true
+      },
+      "ocr3": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "78f923f2e5488d6ab41830c7dc0a025c2605a68617bccf6f8021f95cd40bf50a",
+        "ms": 194656,
+        "input_tokens": 176783,
+        "output_tokens": 11035,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "580726e887741976f6a846ca7da94c3d35d390671d098175cac0774472b00f8f",
+        "reconstructed_time": false
+      },
+      "labels_sha256": "a8c299b251e9f5d5902d5149a085754e65ee331cfba01f8e5b0ed5b5a0fc1adb"
+    },
+    {
+      "id": "scorbo2_ext-sn-statistics_19-8ef352bd",
+      "repo": "https://github.com/scorbo2/ext-sn-statistics",
+      "pr_number": 19,
+      "base": "5165c1719d4a81eca84654760955663d297353c6",
+      "head": "8ef352bd1d5402b18b076bad6af7a34c96940e6a",
+      "reviewed_sha256": "b9eda8bc288ccf737bcc2b14bd4ba4144156be9a3a816ee9a3e4ba3d7631e213",
+      "url": "https://github.com/scorbo2/ext-sn-statistics/pull/19",
+      "references": [
+        0,
+        1,
+        2,
+        3,
+        10
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "b9eda8bc288ccf737bcc2b14bd4ba4144156be9a3a816ee9a3e4ba3d7631e213",
+        "ms": 13230,
+        "input_tokens": 2486,
+        "output_tokens": 920,
+        "raw_count": 4,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "F",
+            "reason": "两个操作均在同一个 synchronized(lockObject) 块中检查 loading 并置为 true，所述两次同时通过检查无法发生。",
+            "path": "src/main/java/ca/corbett/snotes/extensions/statistics/StatisticsExtension.java",
+            "line": 190,
+            "blind_id": "C4"
+          },
+          {
+            "candidate": 1,
+            "judgment": "F",
+            "reason": "getActionGroups 将操作挂在主窗口面板上，评论没有给出窗口尚未创建或已关闭时仍可触发操作且 getInstance 返回 null 的依据。",
+            "path": "src/main/java/ca/corbett/snotes/extensions/statistics/StatisticsExtension.java",
+            "line": 196,
+            "blind_id": "C2"
+          },
+          {
+            "candidate": 2,
+            "judgment": "F",
+            "reason": "setStatistics 在锁内先将 loading 设为 false，然后才异步显示对话框和消息。所述 UI 异常不会卡住加载标志。",
+            "path": "src/main/java/ca/corbett/snotes/extensions/statistics/StatisticsExtension.java",
+            "line": 260,
+            "blind_id": "C0"
+          },
+          {
+            "candidate": 3,
+            "judgment": "hit",
+            "reason": "取消后再次刷新可与旧任务重叠。chunkComplete 先通知取消，progressCanceled 随即清掉 loading，run 仍在等待其他 Future。可证的是并发消耗，未证明永久泄漏。",
+            "path": "src/main/java/ca/corbett/snotes/extensions/statistics/StatisticsExtension.java",
+            "line": 200,
+            "blind_id": "C1",
+            "reference": 10,
+            "in_range": false
+          }
+        ],
+        "result_sha256": "960f3bbaa693b64e1a77b9626a8db34a463763a924c3e80346b7cfc379cff3a8",
+        "reconstructed_time": false
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "b9eda8bc288ccf737bcc2b14bd4ba4144156be9a3a816ee9a3e4ba3d7631e213",
+        "ms": 18270,
+        "input_tokens": 7051,
+        "output_tokens": 898,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "4d0bcfdce03cccb1708e9f147427229ae422d343334542a112d0f25976024396",
+        "reconstructed_time": true
+      },
+      "ocr3": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "b9eda8bc288ccf737bcc2b14bd4ba4144156be9a3a816ee9a3e4ba3d7631e213",
+        "ms": 122516,
+        "input_tokens": 120445,
+        "output_tokens": 7566,
+        "raw_count": 1,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "hit",
+            "reason": "StatsDialogAction 先读缓存再进入另一个锁区间，只复查 loading，期间完成的结果会被 statistics = null 清掉并重复加载。",
+            "path": "src/main/java/ca/corbett/snotes/extensions/statistics/StatisticsExtension.java",
+            "line": 221,
+            "blind_id": "C3",
+            "reference": 0,
+            "in_range": true
+          }
+        ],
+        "result_sha256": "50ca47e9b06c93e44f6c687150706efd33248a0851dd36f82f1cb94efeb51bfa",
+        "reconstructed_time": false
+      },
+      "labels_sha256": "d89db77a469e65775a082a753b6c2912beac104cf91a0c9a88cc31042e4c5282"
+    },
+    {
+      "id": "SiaFoundation_indexd_939-933dc46d",
+      "repo": "https://github.com/SiaFoundation/indexd",
+      "pr_number": 939,
+      "base": "34903936328bedda64ba8ba4acbe0fa58d94ae4c",
+      "head": "933dc46dd64f5f927e1cc41fa845544dcbd749b1",
+      "reviewed_sha256": "2692b75b0e14662bc057737189fd68893083d864938296fcfd12274a2f2070f7",
+      "url": "https://github.com/SiaFoundation/indexd/pull/939",
+      "references": [
+        0,
+        1
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "2692b75b0e14662bc057737189fd68893083d864938296fcfd12274a2f2070f7",
+        "ms": 9668,
+        "input_tokens": 2007,
+        "output_tokens": 862,
+        "raw_count": 1,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "F",
+            "reason": "TipState 返回 consensus.State。contracts/chain_test.go:573 明确以 [11]time.Time 初始化 PrevTimestamps，固定数组即使时间为零也有下标 0。",
+            "path": "api/admin/admin.go",
+            "line": 1270,
+            "blind_id": "C0"
+          }
+        ],
+        "result_sha256": "8f1ae7660595ca465195bfd19df8641ea8c109126279aa7b66287d12907e003e",
+        "reconstructed_time": false
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "2692b75b0e14662bc057737189fd68893083d864938296fcfd12274a2f2070f7",
+        "ms": 21309,
+        "input_tokens": 8181,
+        "output_tokens": 1074,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "6b2138e92928c46384aefd7e329f65d426e3dcfb9a401b90f6ef704261af4fe2",
+        "reconstructed_time": true
+      },
+      "ocr3": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "2692b75b0e14662bc057737189fd68893083d864938296fcfd12274a2f2070f7",
+        "ms": 123594,
+        "input_tokens": 215038,
+        "output_tokens": 7038,
+        "raw_count": 1,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "hit",
+            "reason": "admin.go 中编码器直接向 ResponseWriter 逐项 Append，先前写入已提交 200，后续失败只记日志并返回，会留下截断的指标响应。",
+            "path": "api/admin/admin.go",
+            "line": 1336,
+            "blind_id": "C1",
+            "reference": 1,
+            "in_range": true
+          }
+        ],
+        "result_sha256": "8dfdfd48974aee7abf73685f5297675f95c7df30b1bbd33b131ba5acd4fc7535",
+        "reconstructed_time": false
+      },
+      "labels_sha256": "4fe89a92fddb1d12712c7d11050fc5fa14abf1a61673ffd846ad904667ce511b"
+    },
+    {
+      "id": "torchfont_torchfont_133-7604bc74",
+      "repo": "https://github.com/torchfont/torchfont",
+      "pr_number": 133,
+      "base": "5a2c993caa9c1183f58b1cc50aea6a2609d96959",
+      "head": "7604bc745c38d151e23b8f7528a65f74c2613545",
+      "reviewed_sha256": "614b4341f82885b1dff72fe235ec410e57990be8d8d9d0e5c303de3076eb111f",
+      "url": "https://github.com/torchfont/torchfont/pull/133",
+      "references": [
+        1,
+        4
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "614b4341f82885b1dff72fe235ec410e57990be8d8d9d0e5c303de3076eb111f",
+        "ms": 15824,
+        "input_tokens": 5088,
+        "output_tokens": 1212,
+        "raw_count": 3,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "F",
+            "reason": "locate_parts 对无实例字体传入 None，reader.rs 的 location_ref 返回默认位置，且有实例时也使用受检的 get，未见越界 panic 路径。",
+            "path": "src/dataset/entry.rs",
+            "line": 60,
+            "blind_id": "C2"
+          },
+          {
+            "candidate": 1,
+            "judgment": "F",
+            "reason": "index.rs 用 instance_count 计算偏移，该值就是 style_axes.len()。同一后端下的样式索引与轴列表长度一致，所称静态字体错位不成立。",
+            "path": "torchfont/datasets.py",
+            "line": 365,
+            "blind_id": "C3"
+          },
+          {
+            "candidate": 2,
+            "judgment": "F",
+            "reason": "__setstate__ 只在缺少缓存字段时设 None，已有缓存会保留。评论声称恢复时已清空，另举的直接替换私有后端或更改 patterns 没有给出受支持的重建路径。",
+            "path": "torchfont/datasets.py",
+            "line": 446,
+            "blind_id": "C4"
+          }
+        ],
+        "result_sha256": "c4fe5b7df431a5c9526153208b5bb37f8ba33d4797bff78a4f8e8a2246a3fec7",
+        "reconstructed_time": false
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "614b4341f82885b1dff72fe235ec410e57990be8d8d9d0e5c303de3076eb111f",
+        "ms": 49141,
+        "input_tokens": 17010,
+        "output_tokens": 3420,
+        "raw_count": 2,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "F",
+            "reason": "entry.rs:141 逐个读取命名实例的 inst.user_coords()，没有回退到默认坐标的分支。评论未提供 Thin 实际得到 400 的证据。",
+            "path": "src/dataset/entry.rs",
+            "line": 141,
+            "blind_id": "C0"
+          },
+          {
+            "candidate": 1,
+            "judgment": "F",
+            "reason": "mod.rs:108 的 extend 直接克隆所有内层向量，没有过滤空项。静态字体的 vec![vec![]] 会保留一个空项。",
+            "path": "src/dataset/mod.rs",
+            "line": 105,
+            "blind_id": "C1"
+          }
+        ],
+        "result_sha256": "c69ca28da09454ba60bfa743fb2442fa444098283cacdbd80509e3c0d6a12c21",
+        "reconstructed_time": true
+      },
+      "ocr3": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "614b4341f82885b1dff72fe235ec410e57990be8d8d9d0e5c303de3076eb111f",
+        "ms": 141031,
+        "input_tokens": 133980,
+        "output_tokens": 9295,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "2a6cf1ef2b566a878a51712d7a8c40d7d10a18a4b2f3be4e1e72932bbb2749d4",
+        "reconstructed_time": false
+      },
+      "labels_sha256": "76a02c91194b43934ac48637f842cdab3258d3a04981e6b6ece6fb1334acb9f7"
+    }
+  ],
+  "gate": {
+    "passed": false,
+    "reasons": [
+      "Recall did not improve over single",
+      "Recall did not improve over ocr3",
+      "More false comments than ocr3"
+    ],
+    "arms": {
+      "single": {
+        "prs": 12,
+        "references": 40,
+        "comments": 28,
+        "counts": {
+          "F": 21,
+          "T": 2,
+          "hit": 4,
+          "X": 1
+        },
+        "hits": 4,
+        "false_positives": 21,
+        "recall": 0.1,
+        "exact_location_hits": 1,
+        "mean_seconds": 14.37,
+        "input_tokens": 37704,
+        "output_tokens": 12476,
+        "estimated_cny": 0.225396
+      },
+      "repository": {
+        "prs": 12,
+        "references": 40,
+        "comments": 2,
+        "counts": {
+          "F": 2
+        },
+        "hits": 0,
+        "false_positives": 2,
+        "recall": 0.0,
+        "exact_location_hits": 0,
+        "mean_seconds": 25.86616666666667,
+        "input_tokens": 113788,
+        "output_tokens": 18470,
+        "estimated_cny": 0.507594
+      },
+      "ocr3": {
+        "prs": 12,
+        "references": 40,
+        "comments": 11,
+        "counts": {
+          "hit": 5,
+          "T": 2,
+          "X": 4
+        },
+        "hits": 5,
+        "false_positives": 0,
+        "recall": 0.125,
+        "exact_location_hits": 5,
+        "mean_seconds": 120.29316666666666,
+        "input_tokens": 1796386,
+        "output_tokens": 85337,
+        "estimated_cny": 6.157191
+      }
+    }
+  },
+  "ocr_sha": "55cf505ded0af01f1e142ab34b47b81d121e92f5",
+  "model": "xopdeepseekv4flash0731",
+  "variant": "behavior-initial"
+}

@@ -15,7 +15,7 @@ class DotenvTests(unittest.TestCase):
             handle.write("invalid line\n")
             path = handle.name
         try:
-            with patch.dict(os.environ, {}, clear=True):
+            with patch("os.environ", {}):
                 load_dotenv([path])
                 self.assertEqual("deepseek", os.environ["EVOAGENT_LLM_PROVIDER"])
                 self.assertEqual("test-key", os.environ["EVOAGENT_DEEPSEEK_API_KEY"])
@@ -27,7 +27,7 @@ class DotenvTests(unittest.TestCase):
             handle.write("EVOAGENT_LLM_PROVIDER=deepseek\n")
             path = handle.name
         try:
-            with patch.dict(os.environ, {"EVOAGENT_LLM_PROVIDER": "custom"}, clear=True):
+            with patch("os.environ", {"EVOAGENT_LLM_PROVIDER": "custom"}):
                 load_dotenv([path])
                 self.assertEqual("custom", os.environ["EVOAGENT_LLM_PROVIDER"])
         finally:

@@ -1,0 +1,49 @@
+{
+  "revision": "64281f31df0863f584544d481463d9efe14d8dfb",
+  "samples": {
+    "haoling_diary-notebook-blog-transformer_24-876934a6": {
+      "diff_sha256": "4f62a65888bd136fb7953a5a3b6598a6234f729c1007d7214e00c4088083bbb5",
+      "labels_sha256": "db031ddf4726239e7b9382e134fcaec18196f08a82712cbced585a89458a7f87"
+    },
+    "brexhq_CrabTrap_15-5ef0884c": {
+      "diff_sha256": "a41c5980bd62a7e7d9113178c3ce968ad23f4ecdc8658c790331d8a32ddada89",
+      "labels_sha256": "5b2bc9de66c557b47c0080d414e77bcf03f9e26fe0830503e3aa9718cfe3d61b"
+    },
+    "LittleAndi_FileHorizon_19-958f48b3": {
+      "diff_sha256": "7fb9760238ad2656e7e4a984dbf49c51985b6b2879372747f55f86772004f6fd",
+      "labels_sha256": "f90840210a7c338025caef4605431df96bcbc50d7e2812c36e297f69fdf5ea55"
+    },
+    "fentas_b_136-6423e610": {
+      "diff_sha256": "bd7286c157d8affeb48a70cda3a98f3c59f586c03c35e5e39f15b799f7a0992b",
+      "labels_sha256": "43f6e6184cdd9afa69b4358c044d8fd06db5f65d279da76c5187bb694db6a755"
+    },
+    "Mirkiux_featkit_17-de0187b0": {
+      "diff_sha256": "116f7f3eb8abd256584169b62fd3a5a2c817aa9cb694ee0a5740f760523cdf13",
+      "labels_sha256": "073b1e8c68898aa665e23938287e7e057fb7db6a6ccf5e8c85b749fb18f45a5e"
+    },
+    "edercnj_ia-dev-environment_202-7e51d062": {
+      "diff_sha256": "f60979e567c5e63d1ed17aaf591c5086df7523f23e1d6d03f831094e98a615e6",
+      "labels_sha256": "097a470b341ed786a15dbe9adba535a96cca6eca642e4f32c7c64e898dfbd8a2"
+    },
+    "Tzeusy_butlers_1021-403e15fe": {
+      "diff_sha256": "0ddcb90a9f783ddb80447c595c379b594d7b5d4aee2497340aaa7828c872ebea",
+      "labels_sha256": "2d74995fcc41b0acd49761e8f831427c486c08c7501386f70ee01391da03a52d"
+    },
+    "wirechat_wirechat_183-6e3156e7": {
+      "diff_sha256": "41ddb639006c13e5ce2bc6e88f9ed0a1c6dc8c28a19aa7663bf8c1daf033a8f6",
+      "labels_sha256": "6f5d428c233fc7ba2b110716b5c74ad627dfb67d70ecf30b73d736ac7749c227"
+    },
+    "s205109_AHKFlowApp_35-9ec13217": {
+      "diff_sha256": "bbe540675a40e67b7ef31fe37e841f72670ee8bf74a025e761fcaa8fda04113b",
+      "labels_sha256": "89ee71dd28c653e2663a6f0a27a640bb9b65ba98412b2102ecf30603a5d2e1cb"
+    },
+    "Nixbug_entebus-web-executive_120-630b29d5": {
+      "diff_sha256": "90dec17f18376518ac99cfc74e8679c113cac1ba0b7f31065880da4026fb26c1",
+      "labels_sha256": "136bd318b0ebdc254c297deef420258c5f509bb0cbfc7e4aa54de5371d411f6e"
+    },
+    "Waferguard_waferguard-ml_17-62d4f66f": {
+      "diff_sha256": "0d769dad61a550fcf72b233005fa254c966ef06eb04663aec11ce236df0224ea",
+      "labels_sha256": "b47bc16658454136e65728132ebfb3de679c9f80e69f46c0760da08db4a4ef85"
+    }
+  }
+}

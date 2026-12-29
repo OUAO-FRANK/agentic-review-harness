@@ -1,11 +1,8 @@
 """Hierarchical four-role review engine with a Lead and bounded worker roles."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict
-import ast
-import hashlib
 import json
 import os
-import textwrap
 import threading
 import time
 from typing import Any, Dict, List, Optional, Set
@@ -14,12 +11,13 @@ from .diff_parser import ParsedDiff
 from .context_manager import ContextManager
 from .gates import FindingGate
 from .llm import JsonChatClient
-from .models import ComponentKind, Finding, Severity
+from .models import ComponentKind, Finding
 from .modes import component, resolve_mode
 from .repository_tools import RepositoryToolSuite
 from .review import adjudication, delegation
 from .review.pipeline import ReviewPipeline
 from .review.types import ChangeSet
+from .review_profile import fingerprint
 from .reviewer import LocalRuleReviewer, Reviewer
 from .runtime import AgentTool, RuntimeBudgetExceeded, ToolRegistry
 from .telemetry import ExecutionLedger
@@ -243,7 +241,9 @@ class AgenticReviewer(Reviewer):
         context_manager: Optional[ContextManager] = None,
         skill_provider=None,
         max_concurrent_groups: int = 2,
+        configuration_id: str = "",
     ):
+        self.configuration_id = configuration_id
         self.store = store
         self.client = llm_client
         self.default_token_budget = default_token_budget
@@ -453,7 +453,7 @@ class AgenticReviewer(Reviewer):
                     finding.source = "declarative-scanner:%s" % scanner_name
             findings.extend(scanned)
         findings = adjudication.merge_findings(findings)
-        ast_scans = self._attach_diff_ast_evidence(findings, parsed, ledger)
+        ast_scans = adjudication.attach_diff_ast_evidence(findings, parsed, ledger)
         return findings, {}, [
             component(ComponentKind.TOOL_SCANNER, "local-rule-scanner"),
         ] + [
@@ -471,7 +471,14 @@ class AgenticReviewer(Reviewer):
             name for name in ("security", "correctness-reliability")
             if name in enabled
         ]
-        session = self._load_lead_session(task_id, ledger)
+        profile = fingerprint(
+            self.configuration_id, diff, getattr(self.client, "provider", ""), getattr(self.client, "model", ""),
+            self.default_token_budget, self.default_time_budget, self.prompt_overlay,
+            sorted(enabled), suite.root, requested_skills, self.review_test_command,
+            self.context_manager.input_token_budget, self.context_manager.context_window_tokens,
+            [(name, skill.content_sha256) for name, skill in (available_skills or {}).items()],
+        )
+        session = self._load_lead_session(task_id, ledger, profile)
         memory_context = memory_context or {
             "trust": "untrusted historical hints; verify with current diff or tools",
             "items": [],
@@ -480,7 +487,7 @@ class AgenticReviewer(Reviewer):
         requested_skills = list(requested_skills or [])
         if not session:
             session = {
-                "protocol": "lead-workers-v3", "phase": "created",
+                "protocol": "lead-workers-v3", "phase": "created", "profile": profile,
                 "scanner_complete": False, "scanner_findings": [],
                 "scanner_components": [],
                 "delegations": [], "worker_results": {},
@@ -1062,7 +1069,7 @@ class AgenticReviewer(Reviewer):
             if not str(key).startswith("_")
         }
 
-    def _load_lead_session(self, task_id, ledger):
+    def _load_lead_session(self, task_id, ledger, profile):
         if not task_id:
             return {}
         loader = getattr(self.store, "load_checkpoints", None)
@@ -1070,7 +1077,7 @@ class AgenticReviewer(Reviewer):
             return {}
         checkpoint = (loader(task_id) or {}).get("agentic-lead-session") or {}
         state = checkpoint.get("state") or {}
-        if state.get("protocol") != "lead-workers-v3":
+        if state.get("protocol") != "lead-workers-v3" or state.get("session", {}).get("profile") != profile:
             return {}
         if state.get("execution"):
             ledger.restore(state["execution"])
@@ -1097,51 +1104,3 @@ class AgenticReviewer(Reviewer):
     def _scanner_name(name: str) -> str:
         value = str(name)
         return value[:-5] + "scanner" if value.endswith("-agent") else value
-
-    @staticmethod
-    def _attach_diff_ast_evidence(
-        findings: List[Finding], parsed: ParsedDiff, ledger: ExecutionLedger,
-    ) -> int:
-        lines = {(item.path, item.line): item.content for item in parsed.added_lines}
-        scans = 0
-        for finding in findings:
-            if finding.severity not in {Severity.CRITICAL, Severity.HIGH}:
-                continue
-            source = lines.get((finding.path, finding.line), "")
-            if not finding.path.endswith(".py") or not source.strip():
-                continue
-            started = time.monotonic()
-            try:
-                tree = ast.parse(textwrap.dedent(source))
-                structures = [
-                    type(node).__name__ for node in ast.walk(tree)
-                    if isinstance(node, (ast.Call, ast.Assign, ast.AnnAssign, ast.keyword))
-                ]
-                supported = bool(structures)
-                payload = {
-                    "path": finding.path, "line": finding.line,
-                    "valid_python_ast": True, "structures": structures,
-                    "rule_id": finding.rule_id,
-                }
-            except SyntaxError as exc:
-                supported = False
-                payload = {
-                    "path": finding.path, "line": finding.line,
-                    "valid_python_ast": False, "error": str(exc),
-                }
-            ledger.record_tool(
-                "agentic-scanner", "diff-ast-analyze",
-                {"path": finding.path, "line": finding.line}, supported,
-                int((time.monotonic() - started) * 1000), payload,
-                "" if supported else payload.get("error", "no relevant AST structure"),
-            )
-            scans += 1
-            if supported:
-                rendered = json.dumps(payload, sort_keys=True)
-                finding.evidence_refs.append({
-                    "evidence_id": "diff-ast:%s" % hashlib.sha256(
-                        rendered.encode("utf-8")
-                    ).hexdigest()[:16],
-                    "tool": "diff-ast-analyze", **payload,
-                })
-        return scans

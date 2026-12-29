@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock
 
-from evoagent.publication import build_review_payload, filter_unpublished, prepare_review
+from evoagent.publication import build_review_payload, filter_unpublished, prepare_review, publication_markers
 
 
 REPORT = {
@@ -69,6 +69,23 @@ class PublicationTests(unittest.TestCase):
         client.get_pull_request.side_effect = [revision, new_revision]
         client.fetch_diff.return_value = "reviewed diff"
         self.assertIsNone(prepare_review(client, "org/repo", 7, REPORT, "reviewed diff"))
+
+    def test_new_summary_survives_inline_deduplication_exactly_once(self):
+        client = Mock()
+        client.get_pull_request.return_value = {"head": {"sha": "b" * 40}, "base": {"sha": "a" * 40}}
+        diff = "--- a/src/app.py\n+++ b/src/app.py\n@@ -8 +8 @@\n-old\n+dispatch(request)\n"
+        client.fetch_diff.return_value = diff
+        client.list_review_comments.return_value = []
+        first = prepare_review(client, "org/repo", 7, REPORT, diff)
+        markers = publication_markers(first)
+        client.list_review_comments.return_value = first["comments"]
+        updated = dict(REPORT, summary="One pending verification.")
+        second = prepare_review(client, "org/repo", 7, updated, diff, markers)
+        self.assertIsNotNone(second)
+        self.assertEqual([], second["comments"])
+        self.assertIn("pending verification", second["body"])
+        markers.extend(publication_markers(second))
+        self.assertIsNone(prepare_review(client, "org/repo", 7, updated, diff, markers))
 
     def test_incremental_review_only_anchors_lines_visible_in_the_pr_diff(self):
         client = Mock()

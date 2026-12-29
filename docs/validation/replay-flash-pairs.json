@@ -1,0 +1,1029 @@
+{
+  "model": "xopdeepseekv4flash0731",
+  "revision": "64281f31df0863f584544d481463d9efe14d8dfb",
+  "freeze_sha256": "e025adc61badbeb056ea6c057d93381e0d37623c9574fb69512d37e6c45d9c7a",
+  "ocr_sha": "55cf505ded0af01f1e142ab34b47b81d121e92f5",
+  "arms": {
+    "single": {
+      "calls": 6,
+      "ms": 84550,
+      "input_tokens": 130005,
+      "output_tokens": 5832,
+      "estimated_cny": 0.442503,
+      "mean_ms": 14092,
+      "comments": 14,
+      "judgments": {
+        "U": 5,
+        "F": 8,
+        "X": 1
+      }
+    },
+    "repository": {
+      "calls": 23,
+      "ms": 280496,
+      "input_tokens": 584924,
+      "output_tokens": 18443,
+      "estimated_cny": 1.920759,
+      "mean_ms": 46749,
+      "comments": 5,
+      "judgments": {
+        "F": 3,
+        "U": 2
+      }
+    }
+  },
+  "complete_subsets": {
+    "effortlow": {
+      "cases": 2,
+      "denominator": 10,
+      "arms": {
+        "single": {
+          "calls": 2,
+          "ms": 20044,
+          "input_tokens": 30376,
+          "output_tokens": 1243,
+          "estimated_cny": 0.102315,
+          "mean_ms": 10022,
+          "comments": 3,
+          "judgments": {
+            "U": 2,
+            "F": 1
+          }
+        },
+        "repository": {
+          "calls": 8,
+          "ms": 106324,
+          "input_tokens": 152309,
+          "output_tokens": 7246,
+          "estimated_cny": 0.522141,
+          "mean_ms": 53162,
+          "comments": 4,
+          "judgments": {
+            "F": 2,
+            "U": 2
+          }
+        },
+        "official_eval": {
+          "calls": 52,
+          "ms": 471562,
+          "input_tokens": 417779,
+          "output_tokens": 28006,
+          "estimated_cny": 1.505391,
+          "mean_ms": 235781,
+          "comments": 10,
+          "judgments": {
+            "U": 7,
+            "F": 1,
+            "gold": 2
+          }
+        }
+      }
+    },
+    "fallback": {
+      "cases": 4,
+      "denominator": 20,
+      "arms": {
+        "single": {
+          "calls": 4,
+          "ms": 56999,
+          "input_tokens": 82308,
+          "output_tokens": 3816,
+          "estimated_cny": 0.281268,
+          "mean_ms": 14250,
+          "comments": 9,
+          "judgments": {
+            "U": 4,
+            "F": 4,
+            "X": 1
+          }
+        },
+        "repository": {
+          "calls": 15,
+          "ms": 188468,
+          "input_tokens": 356322,
+          "output_tokens": 12422,
+          "estimated_cny": 1.180764,
+          "mean_ms": 47117,
+          "comments": 4,
+          "judgments": {
+            "F": 2,
+            "U": 2
+          }
+        },
+        "official_eval": {
+          "calls": 109,
+          "ms": 1251453,
+          "input_tokens": 1390137,
+          "output_tokens": 75930,
+          "estimated_cny": 4.853781,
+          "mean_ms": 312863,
+          "comments": 20,
+          "judgments": {
+            "U": 12,
+            "X": 3,
+            "F": 1,
+            "gold": 3,
+            "D": 1
+          }
+        }
+      }
+    }
+  },
+  "per_case": [
+    {
+      "id": "wspulse_client-ts_18-436a4dea",
+      "url": "https://github.com/wspulse/client-ts/pull/18",
+      "head": "436a4dea148a3c23668c41d435849d21598e6367",
+      "base": "bc83e29d0253c3544674d151a4fccefacb4b4703",
+      "diff_sha256": "709efc7b4e4872ff7f9ddc95326dadd09797243f4c853e9023535da81fa571bf",
+      "references": [],
+      "single": {
+        "calls": 1,
+        "ms": 2285,
+        "input_tokens": 11831,
+        "output_tokens": 7,
+        "estimated_cny": 0.035556,
+        "comments": [],
+        "match_by_position": []
+      },
+      "repository": {
+        "calls": 4,
+        "ms": 47061,
+        "input_tokens": 59331,
+        "output_tokens": 3162,
+        "estimated_cny": 0.206451,
+        "comments": [
+          {
+            "file": "src/clock.ts",
+            "line": 7,
+            "judgment": "F",
+            "basis": "The clock interface and its actual implementation both use the same global timeout and interval functions."
+          }
+        ],
+        "match_by_position": [],
+        "drafts": 10,
+        "deduplicated": 1,
+        "replay": {
+          "contradicted": 8,
+          "unproven": 1,
+          "supported": 1
+        },
+        "pending": 1,
+        "blocked": 0,
+        "draft_paths": 4,
+        "collision": 0,
+        "snippets": 24
+      },
+      "ocr": {
+        "official": {
+          "calls": 24,
+          "ms": 438000,
+          "input_tokens": 330531,
+          "output_tokens": 27530,
+          "estimated_cny": 1.239363,
+          "status": "partial",
+          "omitted": 2,
+          "comments": [
+            {
+              "file": "src/client.ts",
+              "start": 441,
+              "end": 448
+            },
+            {
+              "file": "test/component/fake-clock.ts",
+              "start": 71,
+              "end": 81
+            },
+            {
+              "file": "test/component/fake-clock.ts",
+              "start": 110,
+              "end": 114
+            }
+          ],
+          "files": 7
+        },
+        "effortlow": {
+          "calls": 30,
+          "ms": 248156,
+          "input_tokens": 201740,
+          "output_tokens": 14743,
+          "estimated_cny": 0.737907,
+          "status": "complete",
+          "omitted": 0,
+          "comments": [
+            {
+              "file": "test/component/fake-clock.ts",
+              "start": 93,
+              "end": 93,
+              "judgment": "U"
+            },
+            {
+              "file": "test/component/fake-clock.ts",
+              "start": 114,
+              "end": 114,
+              "judgment": "U"
+            }
+          ],
+          "files": 7
+        }
+      },
+      "ocr_first_complete": "effortlow"
+    },
+    {
+      "id": "heyitsaamir_teamscli_31-ec0e9d9a",
+      "url": "https://github.com/heyitsaamir/teamscli/pull/31",
+      "head": "ec0e9d9a60bff66e8b28af4656803836c22001dd",
+      "base": "e06b7f24444a75a36acd28fbaab3a3f08b33abce",
+      "diff_sha256": "dd3a16f49f5dfc5ced11d7a07e1d47aeafdd9490529e746e06d9496b6ffe5484",
+      "references": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        9
+      ],
+      "single": {
+        "calls": 1,
+        "ms": 14031,
+        "input_tokens": 24431,
+        "output_tokens": 1087,
+        "estimated_cny": 0.083076,
+        "comments": [
+          {
+            "file": "src/index.ts",
+            "line": 19,
+            "judgment": "U",
+            "basis": "A logger that throws inside the handler is assumed, but no such failure was shown."
+          }
+        ],
+        "match_by_position": []
+      },
+      "repository": {
+        "calls": 4,
+        "ms": 52829,
+        "input_tokens": 108614,
+        "output_tokens": 3522,
+        "estimated_cny": 0.35754,
+        "comments": [],
+        "match_by_position": [],
+        "drafts": 11,
+        "deduplicated": 0,
+        "replay": {
+          "unproven": 7,
+          "contradicted": 4
+        },
+        "pending": 7,
+        "blocked": 0,
+        "draft_paths": 6,
+        "collision": 0,
+        "snippets": 23
+      },
+      "ocr": {
+        "official": {
+          "calls": 47,
+          "ms": 380016,
+          "input_tokens": 310154,
+          "output_tokens": 22610,
+          "estimated_cny": 1.133952,
+          "status": "partial",
+          "omitted": 24,
+          "comments": [],
+          "files": 36
+        },
+        "effortlow": {
+          "calls": 29,
+          "ms": 350422,
+          "input_tokens": 320505,
+          "output_tokens": 21767,
+          "estimated_cny": 1.157418,
+          "status": "partial",
+          "omitted": 21,
+          "comments": [
+            {
+              "file": "src/commands/app/auth/oauth/add.ts",
+              "start": 8,
+              "end": 8,
+              "judgment": "X"
+            }
+          ],
+          "files": 36
+        }
+      },
+      "ocr_first_complete": null
+    },
+    {
+      "id": "wiyco_review-insights_31-e9c5280f",
+      "url": "https://github.com/wiyco/review-insights/pull/31",
+      "head": "e9c5280f80a69136f5f247f4ac7f1c0fa49f1e29",
+      "base": "5614fbab711f17e800401d6bacca0200bd4eff0a",
+      "diff_sha256": "7b242c1b9fb9d15e01d6ea51a505467fb336daddcbcbbc478f6dd932f7fc9137",
+      "references": [],
+      "single": {
+        "calls": 1,
+        "ms": 22082,
+        "input_tokens": 21379,
+        "output_tokens": 1382,
+        "estimated_cny": 0.076575,
+        "comments": [
+          {
+            "file": "src/analyze/bias-detector.ts",
+            "line": 337,
+            "judgment": "U",
+            "basis": "The residual uses a fitted denominator. Reachability of a zero fitted count for a positive cell is unclear."
+          },
+          {
+            "file": "src/analyze/bias-detector.ts",
+            "line": 354,
+            "judgment": "F",
+            "basis": "Stringification is deliberate. The draft never identifies a failing input in the actual caller."
+          },
+          {
+            "file": "src/analyze/bias-detector.ts",
+            "line": 341,
+            "judgment": "X",
+            "basis": "The explanation expressly withdraws its own defect claim."
+          },
+          {
+            "file": "src/main.ts",
+            "line": 60,
+            "judgment": "U",
+            "basis": "No reachable failure produces an empty error string."
+          }
+        ],
+        "match_by_position": []
+      },
+      "repository": {
+        "calls": 3,
+        "ms": 34788,
+        "input_tokens": 73612,
+        "output_tokens": 2355,
+        "estimated_cny": 0.242031,
+        "comments": [],
+        "match_by_position": [],
+        "drafts": 4,
+        "deduplicated": 4,
+        "replay": {
+          "contradicted": 4
+        },
+        "pending": 0,
+        "blocked": 0,
+        "draft_paths": 3,
+        "collision": 0,
+        "snippets": 24
+      },
+      "ocr": {
+        "official": {
+          "calls": 16,
+          "ms": 325844,
+          "input_tokens": 332987,
+          "output_tokens": 18836,
+          "estimated_cny": 1.168485,
+          "status": "partial",
+          "omitted": 5,
+          "comments": [
+            {
+              "file": "src/analyze/bias-detector.ts",
+              "start": 328,
+              "end": 330
+            },
+            {
+              "file": "src/analyze/bias-detector.ts",
+              "start": 162,
+              "end": 172
+            }
+          ],
+          "files": 7
+        },
+        "effortlow": {
+          "calls": 21,
+          "ms": 276797,
+          "input_tokens": 332091,
+          "output_tokens": 16710,
+          "estimated_cny": 1.146663,
+          "status": "partial",
+          "omitted": 4,
+          "comments": [
+            {
+              "file": "src/analyze/bias-detector.ts",
+              "start": 192,
+              "end": 199,
+              "judgment": "U"
+            },
+            {
+              "file": "src/analyze/bias-detector.ts",
+              "start": 235,
+              "end": 237,
+              "judgment": "X"
+            },
+            {
+              "file": "src/visualize/html-report.ts",
+              "start": 131,
+              "end": 134,
+              "judgment": "X"
+            }
+          ],
+          "files": 7
+        },
+        "extended": {
+          "calls": 24,
+          "ms": 262532,
+          "input_tokens": 447002,
+          "output_tokens": 15684,
+          "estimated_cny": 1.482162,
+          "status": "complete",
+          "omitted": 0,
+          "comments": [
+            {
+              "file": "src/analyze/bias-detector.ts",
+              "start": 329,
+              "end": 330,
+              "judgment": "U"
+            },
+            {
+              "file": "src/output/job-summary.ts",
+              "start": 57,
+              "end": 62,
+              "judgment": "X"
+            },
+            {
+              "file": "src/output/pr-comment.ts",
+              "start": 56,
+              "end": 61,
+              "judgment": "X"
+            },
+            {
+              "file": "src/visualize/html-report.ts",
+              "start": 311,
+              "end": 313,
+              "judgment": "X"
+            }
+          ],
+          "files": 7
+        }
+      },
+      "ocr_first_complete": "extended"
+    },
+    {
+      "id": "mamu7211_feirb-mailclient_215-d15c6ca6",
+      "url": "https://github.com/mamu7211/feirb-mailclient/pull/215",
+      "head": "d15c6ca689e20a95a1c5468d0e87f71f8b5e7496",
+      "base": "76d9db59beaf6a0942c84522b9d33058f721ee86",
+      "diff_sha256": "631ff6bb89115a54654dbdc7ddd3742ea659b2409b9f9acf9b59cb7b8422256a",
+      "references": [
+        2,
+        3,
+        4,
+        13,
+        28,
+        35,
+        39,
+        42,
+        43,
+        44
+      ],
+      "single": {
+        "calls": 1,
+        "ms": 17759,
+        "input_tokens": 18545,
+        "output_tokens": 1236,
+        "estimated_cny": 0.066759,
+        "comments": [
+          {
+            "file": "src/Feirb.Shared/Mail/SendMailRequest.cs",
+            "line": 6,
+            "judgment": "U",
+            "basis": "No resource bound or observed failure for this request size was established."
+          },
+          {
+            "file": "src/Feirb.Api/Services/OutgoingHtmlSanitizer.cs",
+            "line": 10,
+            "judgment": "U",
+            "basis": "The suggested memory threshold is not justified by the public changes."
+          },
+          {
+            "file": "src/Feirb.Api/Services/MailSendingService.cs",
+            "line": 47,
+            "judgment": "F",
+            "basis": "CC and BCC are coalesced with empty arrays, and the endpoint validates the combined recipients."
+          }
+        ],
+        "match_by_position": []
+      },
+      "repository": {
+        "calls": 4,
+        "ms": 59263,
+        "input_tokens": 92978,
+        "output_tokens": 4084,
+        "estimated_cny": 0.31569,
+        "comments": [
+          {
+            "file": "src/Feirb.Api/Endpoints/ComposeEndpoints.cs",
+            "line": 26,
+            "judgment": "U",
+            "basis": "Explicit JSON null can reach a Length access with standard binding. This differs from reference 3 on empty recipients and missing validation. Separate finding pending runtime confirmation."
+          },
+          {
+            "file": "src/Feirb.Api/Endpoints/ComposeEndpoints.cs",
+            "line": 36,
+            "judgment": "U",
+            "basis": "The address comparison rejects display names, but the consumer may only allow plain addresses."
+          },
+          {
+            "file": "src/Feirb.Api/Services/MailSendingService.cs",
+            "line": 74,
+            "judgment": "F",
+            "basis": "The client supports a Boolean useSsl overload. The stated Boolean-to-enum conversion does not occur."
+          }
+        ],
+        "match_by_position": [
+          {
+            "candidate": 0,
+            "reference": 3
+          }
+        ],
+        "drafts": 12,
+        "deduplicated": 0,
+        "replay": {
+          "supported": 4,
+          "contradicted": 4,
+          "unproven": 4
+        },
+        "pending": 4,
+        "blocked": 0,
+        "draft_paths": 4,
+        "collision": 1,
+        "snippets": 24
+      },
+      "ocr": {
+        "effortlow": {
+          "calls": 22,
+          "ms": 223406,
+          "input_tokens": 216039,
+          "output_tokens": 13263,
+          "estimated_cny": 0.767484,
+          "status": "complete",
+          "omitted": 0,
+          "comments": [
+            {
+              "file": "src/Feirb.Api/Endpoints/ComposeEndpoints.cs",
+              "start": 26,
+              "end": 26,
+              "judgment": "U"
+            },
+            {
+              "file": "src/Feirb.Api/Services/MailSendingService.cs",
+              "start": 74,
+              "end": 74,
+              "judgment": "F"
+            },
+            {
+              "file": "src/Feirb.Api/Services/MailSendingService.cs",
+              "start": 45,
+              "end": 46,
+              "judgment": "U"
+            },
+            {
+              "file": "src/Feirb.Api/Services/MailSendingService.cs",
+              "start": 104,
+              "end": 105,
+              "judgment": "U"
+            },
+            {
+              "file": "src/Feirb.Api/Services/MailSendingService.cs",
+              "start": 121,
+              "end": 124,
+              "judgment": "gold",
+              "reference": 13
+            },
+            {
+              "file": "src/Feirb.Web/wwwroot/js/quill-interop.js",
+              "start": 35,
+              "end": 38,
+              "judgment": "gold",
+              "reference": 2
+            },
+            {
+              "file": "src/Feirb.Web/wwwroot/js/quill-interop.js",
+              "start": 45,
+              "end": 49,
+              "judgment": "U"
+            },
+            {
+              "file": "src/Feirb.Web/wwwroot/js/quill-interop.js",
+              "start": 60,
+              "end": 65,
+              "judgment": "U"
+            }
+          ],
+          "files": 10
+        },
+        "official": {
+          "calls": 5,
+          "ms": 153186,
+          "input_tokens": 1037057,
+          "output_tokens": 2117,
+          "estimated_cny": 3.130224,
+          "status": "failed",
+          "omitted": 10,
+          "comments": [],
+          "files": null
+        }
+      },
+      "ocr_first_complete": "effortlow"
+    },
+    {
+      "id": "brendanjerwin_simple_wiki_766-dc1bd9ae",
+      "url": "https://github.com/brendanjerwin/simple_wiki/pull/766",
+      "head": "dc1bd9aecf652eaa797a22df901c3792b71b0d59",
+      "base": "642528cca446173e59a044717165351a2b9c3f52",
+      "diff_sha256": "f570d4dc11d985985ed9aad646dd30b195c0bf1b6af8b4af083db733de75af60",
+      "references": [
+        5,
+        6,
+        18,
+        19,
+        20,
+        22,
+        23,
+        24,
+        30,
+        31
+      ],
+      "single": {
+        "calls": 1,
+        "ms": 14873,
+        "input_tokens": 30553,
+        "output_tokens": 1191,
+        "estimated_cny": 0.102378,
+        "comments": [
+          {
+            "file": "static/js/web-components/collapsible-heading.ts",
+            "line": 51,
+            "judgment": "F",
+            "basis": "The property is defined in the imported shared styles."
+          },
+          {
+            "file": "static/js/web-components/frontmatter-key.ts",
+            "line": 32,
+            "judgment": "F",
+            "basis": "Same missing-property claim, same import supplying it."
+          }
+        ],
+        "match_by_position": []
+      },
+      "repository": {
+        "calls": 4,
+        "ms": 47356,
+        "input_tokens": 130401,
+        "output_tokens": 2821,
+        "estimated_cny": 0.416592,
+        "comments": [],
+        "match_by_position": [],
+        "drafts": 6,
+        "deduplicated": 5,
+        "replay": {
+          "contradicted": 5,
+          "unproven": 1
+        },
+        "pending": 1,
+        "blocked": 0,
+        "draft_paths": 6,
+        "collision": 0,
+        "snippets": 24
+      },
+      "ocr": {
+        "official": {
+          "calls": 15,
+          "ms": 260563,
+          "input_tokens": 369577,
+          "output_tokens": 15220,
+          "estimated_cny": 1.245711,
+          "status": "partial",
+          "omitted": 23,
+          "comments": [
+            {
+              "file": "static/js/web-components/shared-styles.ts",
+              "start": 51,
+              "end": 51
+            },
+            {
+              "file": "static/js/web-components/shared-styles.ts",
+              "start": 51,
+              "end": 51
+            }
+          ],
+          "files": 24
+        },
+        "effortlow": {
+          "calls": 17,
+          "ms": 187828,
+          "input_tokens": 323079,
+          "output_tokens": 10820,
+          "estimated_cny": 1.066617,
+          "status": "partial",
+          "omitted": 22,
+          "comments": [
+            {
+              "file": "static/js/web-components/shared-styles.ts",
+              "start": 98,
+              "end": 98,
+              "judgment": "U"
+            }
+          ],
+          "files": 24
+        },
+        "extended": {
+          "calls": 33,
+          "ms": 517359,
+          "input_tokens": 525356,
+          "output_tokens": 32240,
+          "estimated_cny": 1.866228,
+          "status": "complete",
+          "omitted": 0,
+          "comments": [
+            {
+              "file": "static/js/web-components/shared-styles.ts",
+              "start": 98,
+              "end": 98,
+              "judgment": "U"
+            },
+            {
+              "file": "static/js/web-components/confirmation-dialog.ts",
+              "start": 163,
+              "end": 164,
+              "judgment": "D"
+            },
+            {
+              "file": "static/js/web-components/chat-message-bubble.ts",
+              "start": 44,
+              "end": 45,
+              "judgment": "gold",
+              "reference": 22
+            },
+            {
+              "file": "static/js/web-components/inventory-move-item-dialog.ts",
+              "start": 138,
+              "end": 138,
+              "judgment": "U"
+            },
+            {
+              "file": "static/js/web-components/inventory-move-item-dialog.ts",
+              "start": 142,
+              "end": 143,
+              "judgment": "U"
+            },
+            {
+              "file": "static/js/web-components/wiki-search.ts",
+              "start": 57,
+              "end": 67,
+              "judgment": "U"
+            }
+          ],
+          "files": 24
+        }
+      },
+      "ocr_first_complete": "extended"
+    },
+    {
+      "id": "Tzeusy_butlers_990-d66a3fe8",
+      "url": "https://github.com/Tzeusy/butlers/pull/990",
+      "head": "d66a3fe89cb5806944235ab540f233c79433d615",
+      "base": "bb491643b06ff6474b7f3f36094bed5ad5d353da",
+      "diff_sha256": "58eb9af6234e31f8f147055fa9eda16fa5ee4ad2a97a96b70480568a12f6116e",
+      "references": [
+        0,
+        1,
+        2,
+        4,
+        11,
+        17,
+        20,
+        21,
+        22,
+        23
+      ],
+      "single": {
+        "calls": 1,
+        "ms": 13520,
+        "input_tokens": 23266,
+        "output_tokens": 929,
+        "estimated_cny": 0.078159,
+        "comments": [
+          {
+            "file": "frontend/src/hooks/use-qa.ts",
+            "line": 47,
+            "judgment": "F",
+            "basis": "TanStack Query uses structured key hashing. Recreating an equal parameter object does not force an infinite loop."
+          },
+          {
+            "file": "frontend/src/hooks/use-qa.ts",
+            "line": 74,
+            "judgment": "F",
+            "basis": "TanStack Query uses structured key hashing. Recreating an equal parameter object does not force an infinite loop."
+          },
+          {
+            "file": "frontend/src/hooks/use-qa.ts",
+            "line": 89,
+            "judgment": "F",
+            "basis": "TanStack Query uses structured key hashing. Recreating an equal parameter object does not force an infinite loop."
+          },
+          {
+            "file": "frontend/src/hooks/use-qa.ts",
+            "line": 151,
+            "judgment": "F",
+            "basis": "TanStack Query uses structured key hashing. Recreating an equal parameter object does not force an infinite loop."
+          }
+        ],
+        "match_by_position": [
+          {
+            "candidate": 2,
+            "reference": 17
+          }
+        ]
+      },
+      "repository": {
+        "calls": 4,
+        "ms": 39199,
+        "input_tokens": 119988,
+        "output_tokens": 2499,
+        "estimated_cny": 0.382455,
+        "comments": [
+          {
+            "file": "frontend/src/hooks/use-qa-badge.ts",
+            "line": 19,
+            "judgment": "F",
+            "basis": "The comment's type description and use of meta.total agree. The stated return of undefined does not follow."
+          }
+        ],
+        "match_by_position": [],
+        "drafts": 6,
+        "deduplicated": 0,
+        "replay": {
+          "supported": 1,
+          "unproven": 5
+        },
+        "pending": 5,
+        "blocked": 0,
+        "draft_paths": 2,
+        "collision": 0,
+        "snippets": 24
+      },
+      "ocr": {
+        "official": {
+          "calls": 33,
+          "ms": 414734,
+          "input_tokens": 331642,
+          "output_tokens": 24998,
+          "estimated_cny": 1.219908,
+          "status": "partial",
+          "omitted": 5,
+          "comments": [
+            {
+              "file": "frontend/src/components/layout/Sidebar.tsx",
+              "start": 351,
+              "end": 351
+            },
+            {
+              "file": "frontend/src/components/layout/Sidebar.tsx",
+              "start": 105,
+              "end": 105
+            },
+            {
+              "file": "frontend/src/components/layout/nav-config.ts",
+              "start": 79,
+              "end": 79
+            },
+            {
+              "file": "frontend/src/hooks/use-qa-badge.ts",
+              "start": 19,
+              "end": 20
+            },
+            {
+              "file": "frontend/src/hooks/use-qa.ts",
+              "start": 114,
+              "end": 117
+            }
+          ],
+          "files": 12
+        },
+        "effortlow": {
+          "calls": 22,
+          "ms": 119072,
+          "input_tokens": 362660,
+          "output_tokens": 5706,
+          "estimated_cny": 1.139334,
+          "status": "failed",
+          "omitted": 12,
+          "comments": [],
+          "files": null
+        }
+      },
+      "ocr_first_complete": null
+    }
+  ],
+  "ocr_attempts": {
+    "ocr": [
+      {
+        "id": "brendanjerwin_simple_wiki_766-dc1bd9ae",
+        "status": "partial",
+        "reported_input": 369577,
+        "reported_output": 15220
+      },
+      {
+        "id": "heyitsaamir_teamscli_31-ec0e9d9a",
+        "status": "partial",
+        "reported_input": 309244,
+        "reported_output": 22331
+      },
+      {
+        "id": "mamu7211_feirb-mailclient_215-d15c6ca6",
+        "status": "failed",
+        "reported_input": 1037057,
+        "reported_output": 2117
+      },
+      {
+        "id": "Tzeusy_butlers_990-d66a3fe8",
+        "status": "partial",
+        "reported_input": 331642,
+        "reported_output": 24998
+      },
+      {
+        "id": "wiyco_review-insights_31-e9c5280f",
+        "status": "partial",
+        "reported_input": 332987,
+        "reported_output": 18836
+      },
+      {
+        "id": "wspulse_client-ts_18-436a4dea",
+        "status": "partial",
+        "reported_input": 330531,
+        "reported_output": 27530
+      }
+    ],
+    "lowlog": [
+      {
+        "id": "brendanjerwin_simple_wiki_766-dc1bd9ae",
+        "status": "partial",
+        "reported_input": 323079,
+        "reported_output": 10820
+      },
+      {
+        "id": "heyitsaamir_teamscli_31-ec0e9d9a",
+        "status": "partial",
+        "reported_input": 320505,
+        "reported_output": 21767
+      },
+      {
+        "id": "mamu7211_feirb-mailclient_215-d15c6ca6",
+        "status": "complete",
+        "reported_input": 216039,
+        "reported_output": 13263
+      },
+      {
+        "id": "Tzeusy_butlers_990-d66a3fe8",
+        "status": "failed",
+        "reported_input": 362660,
+        "reported_output": 5706
+      },
+      {
+        "id": "wiyco_review-insights_31-e9c5280f",
+        "status": "partial",
+        "reported_input": 332091,
+        "reported_output": 16710
+      },
+      {
+        "id": "wspulse_client-ts_18-436a4dea",
+        "status": "complete",
+        "reported_input": 201366,
+        "reported_output": 14692
+      }
+    ],
+    "ocrFinal": [
+      {
+        "id": "brendanjerwin_simple_wiki_766-dc1bd9ae",
+        "status": "complete",
+        "reported_input": 525356,
+        "reported_output": 32240
+      },
+      {
+        "id": "heyitsaamir_teamscli_31-ec0e9d9a",
+        "status": "timed-out",
+        "reported_input": 442412,
+        "reported_output": 30203
+      },
+      {
+        "id": "Tzeusy_butlers_990-d66a3fe8",
+        "status": "timed-out",
+        "reported_input": 677677,
+        "reported_output": 27640
+      },
+      {
+        "id": "wiyco_review-insights_31-e9c5280f",
+        "status": "complete",
+        "reported_input": 447002,
+        "reported_output": 15684
+      }
+    ]
+  }
+}

@@ -1,0 +1,50 @@
+[
+  {
+    "id": "allan-mobley-jr_gimmes_468-e1477f8b",
+    "repo": "https://github.com/allan-mobley-jr/gimmes",
+    "pr_number": 468,
+    "base": "08efd0bbc34fd29de2a4077f07d24f3dc02a63b6",
+    "head": "e1477f8b3f18c1de6ff87dbca9465a7b106dc193",
+    "reviewed_sha256": "6628d97c750caee1aeb01777c77a9d1608867bdc38fb1420575eef91b9ebde0c"
+  },
+  {
+    "id": "demaconsulting_BuildMark_137-74a4b88d",
+    "repo": "https://github.com/demaconsulting/BuildMark",
+    "pr_number": 137,
+    "base": "8d706c3e4ce616802f682c696a00dca848c67b63",
+    "head": "74a4b88d07f6d2d66f4f5f8b34ec83a53cf12f02",
+    "reviewed_sha256": "f88e7b582999f0e2d3054a52247379dfb4817f9350e93522652dd7d22e94a81a"
+  },
+  {
+    "id": "dotnet_efcore_38115-009f4190",
+    "repo": "https://github.com/dotnet/efcore",
+    "pr_number": 38115,
+    "base": "fec5da438f8879ca73c9752683e323cda8be77e6",
+    "head": "009f41901ee1a943ce85425652bc454fe85d2278",
+    "reviewed_sha256": "2c0e00a5d1433949020c35ef7e08243090aa6ac5d955fa9a259a6f7b629500d8"
+  },
+  {
+    "id": "godaddy_antares_142-12f376d0",
+    "repo": "https://github.com/godaddy/antares",
+    "pr_number": 142,
+    "base": "f910afef727b67f484a672fcae7a94d86272aed9",
+    "head": "12f376d05689fdecb86096f51f7ab2f7169c3f0a",
+    "reviewed_sha256": "d33ecf35c5aa73041b5caa36a4dcab721bf48822ea9ac64e30a0bdd66a962d87"
+  },
+  {
+    "id": "resplab_leap_48-fced0644",
+    "repo": "https://github.com/resplab/leap",
+    "pr_number": 48,
+    "base": "e7e2065f7e50e2525683947d6ec6e39d79ad2f4c",
+    "head": "fced06441c1e3969952312e13525ee355d7a9356",
+    "reviewed_sha256": "062d554fe460f5b75f3e9a6395b2c3c7d2c5e3a53e98ac2f8ee95d6b7e5185b4"
+  },
+  {
+    "id": "T-K-233_Actuator-Control_7-87a346b7",
+    "repo": "https://github.com/T-K-233/Actuator-Control",
+    "pr_number": 7,
+    "base": "963383f074645c7e813de775762395f9bc12d2f5",
+    "head": "87a346b7d0ed0d3b7ebcdce8a23453d8670e1964",
+    "reviewed_sha256": "e99fcd1f849873d91cde2d017149a0c8d433b818a8073fc216e90b1a4b44ed7f"
+  }
+]

@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import os
 import re
 import uuid
 from typing import Any, Dict, Optional
@@ -8,6 +9,7 @@ from .agentic_core import AgenticReviewer
 from .auth import AuthManager
 from .config import Settings
 from .context_manager import ContextManager
+from .contract_runtime import ContractReviewer, _checkout_reason
 from .evolution import EvolutionEngine
 from .evolution_v2 import RootCauseEvolutionGenerator
 from .fixer import SafeFixer
@@ -23,6 +25,7 @@ from .observability import AlertManager, Observability
 from .postgres_store import create_store
 from .publication_outbox import PublicationWorker
 from .review.incremental import StalePullRequest, normalize_sha, pull_revision, revision_task_id, select_diff
+from .review_profile import review_profile
 from .reviewer import (
     OpenAICompatibleReviewer, ReliabilityRuleReviewer, SecurityRuleReviewer,
 )
@@ -79,16 +82,12 @@ class ReviewService:
             )
         self.registry.reload()
         self.chat_client = (
-            JsonChatClient(
-                str(self.llm_config["base_url"]), str(self.llm_config["api_key"]),
-                str(self.llm_config["model"]), str(self.llm_config["provider"]),
-                settings.timeout_seconds, dict(self.llm_config.get("headers") or {}),
-            ) if self.llm_config else None
+            JsonChatClient.from_config(self.llm_config, settings.timeout_seconds) if self.llm_config else None
         )
         self.reviewer = self._build_agentic_reviewer()
         self.harness = ReviewHarness(
             self.store, self.reviewer, settings.max_steps, settings.timeout_seconds,
-            observability=self.observability,
+            observability=self.observability, profile_provider=self._review_profile,
         )
         self.github = GitHubClient(settings.github_token)
         repair_verifier = RepairVerifier(
@@ -164,7 +163,9 @@ class ReviewService:
             extra_headers=dict(self.llm_config.get("headers") or {}),
         )
 
-    def _build_agentic_reviewer(self) -> AgenticReviewer:
+    def _build_agentic_reviewer(self) -> AgenticReviewer | ContractReviewer:
+        if self.settings.contract_review:
+            return ContractReviewer(self.settings, self.chat_client, self.store)
         enabled = {
             item.strip() for item in self.settings.enabled_agents.split(",") if item.strip()
         }
@@ -203,6 +204,9 @@ class ReviewService:
             self.memory,
             self.context_manager,
             self._active_agent_skills,
+            configuration_id=review_profile(
+                self.settings, self.chat_client, "agentic", AgenticReviewer.name, rules=self.registry.list(),
+            )["profile"],
         )
 
     def reload_skills(self) -> list:
@@ -218,7 +222,7 @@ class ReviewService:
         self.reviewer = self._build_agentic_reviewer()
         self.harness = ReviewHarness(
             self.store, self.reviewer, self.settings.max_steps, self.settings.timeout_seconds,
-            observability=self.observability,
+            observability=self.observability, profile_provider=self._review_profile,
         )
         return skills
 
@@ -264,7 +268,13 @@ class ReviewService:
         self._validate_review(repository, diff)
         RunMode.parse(mode)
         self._require_agentic_model()
-        self._validate_repository_root(repository_root)
+        if self.settings.contract_review:
+            if enabled_agents or enabled_skills:
+                raise ValueError("contract review does not accept enabled_agents or enabled_skills")
+            # Only an operator-bound checkout is eligible for this reviewer.
+            repository_root = ""
+        else:
+            self._validate_repository_root(repository_root)
         self._validate_enabled_agents(enabled_agents)
         self._validate_enabled_skills(enabled_skills, tenant_id)
         self._authorize_repository(tenant_id, repository)
@@ -287,17 +297,35 @@ class ReviewService:
         }, diff=diff)
         return task_id
 
+    def _review_profile(self, tenant_id, repository, options, diff=None):
+        rules = ()
+        if isinstance(self.reviewer, ContractReviewer):
+            root = self.reviewer.checkout_root(tenant_id, repository)
+            mode = "checkout" if root else "patch"
+            revision = options.get("github_revision") or (None, None)
+            if root and (diff is not None or revision[1]):
+                reason = _checkout_reason(root, options.get("base_sha") or revision[0],
+                                          options.get("head_sha") or revision[1], diff)
+                mode = "patch" if reason else "checkout"
+        else:
+            mode = "checkout" if os.path.isdir(options.get("repository_root") or repository) else "patch"
+            rules = (self.list_skills(tenant_id), getattr(self.reviewer, "prompt_overlay", ""),
+                     options.get("enabled_agents"), options.get("enabled_skills"))
+        return review_profile(self.settings, self.chat_client, mode, self.reviewer.name, rules=rules)
+
     def _create_deferred_task(
         self, repository: str, pull_request: Optional[int], source: str,
         tenant_id: str, payload: Dict[str, Any], *, revision=None,
     ) -> tuple[str, bool]:
+        profile = self._review_profile(tenant_id, repository, payload)["profile"]
         task_id = (
-            revision_task_id(tenant_id, repository, pull_request, revision)
+            revision_task_id(tenant_id, repository, pull_request, revision, profile=profile)
             if revision else str(uuid.uuid4())
         )
         created = self._persist_review_task(
             task_id, repository, pull_request, tenant_id, source,
-            {**payload, "diff_pending": True}, revision=revision,
+            {**payload, "diff_pending": True, "review_profile": profile},
+            revision=(*revision, profile) if revision else None,
         )
         return task_id, created
 
@@ -305,7 +333,10 @@ class ReviewService:
         self, task_id: str, repository: str, pull_request: int | None, tenant_id: str,
         source: str, options: dict, *, diff: str | None = None, revision=None,
     ) -> bool:
-        assignment = self.releases.assignment(tenant_id, "llm-review", task_id)
+        assignment = (
+            {"lane": "not-applicable", "shadow": False} if self.settings.contract_review
+            else self.releases.assignment(tenant_id, "llm-review", task_id)
+        )
         return self.store.create(task_id, repository, pull_request, {
             **options,
             "source": source,
@@ -368,6 +399,10 @@ class ReviewService:
 
         options = task["input"]
         # Older producers stored these options in the queued message.
+        if options.get("github_revision"):
+            profile = self._review_profile(task["tenant_id"], task["repository"], options)
+            if profile["profile"] != options.get("review_profile"):
+                raise PermanentTaskError("Review configuration changed. Request a fresh GitHub review.")
         diff_url = options.get("diff_url", payload.get("diff_url"))
         issue_url = options.get("github_issue_url", payload.get("github_issue_url"))
         installation_id = options.get("installation_id", payload.get("installation_id"))
@@ -413,11 +448,20 @@ class ReviewService:
         tenant_id = task["tenant_id"]
         lane = task["input"].get("release_lane", "stable")
         try:
-            self.releases.observe(tenant_id, "llm-review", failed, lane)
+            if not self.settings.contract_review and lane != "not-applicable":
+                self.releases.observe(tenant_id, "llm-review", failed, lane)
             if failed:
                 self.alerts.evaluate(tenant_id)
         except Exception:
             log.exception("Could not record the rollout outcome for review %s", task["id"])
+
+    def pending_verification(self, task_id: str, tenant_id: str):
+        """Read private, tenant-scoped verification notes separately from published reports."""
+        task = self.store.get(task_id, tenant_id)
+        if not task or task["state"] != TaskState.SUCCESS.value:
+            return None
+        entry = self.store.load_checkpoints(task_id).get("contract-verification", {})
+        return entry.get("state", {}).get("items", [])
 
     def _capture_review_diff(self, task, diff_url, installation_id):
         task_id, tenant_id = task["id"], task["tenant_id"]
@@ -428,12 +472,20 @@ class ReviewService:
         updates = {"diff_pending": False}
         if revision:
             revision = tuple(revision)
-            anchor = self.store.review_revisions.previous_head(tenant_id, repository, number, revision)
+            anchor = self.store.review_revisions.previous_head(
+                tenant_id, repository, number, revision, profile=task["input"]["review_profile"],
+            )
             try:
                 diff, scope = select_diff(
                     client, repository, number, revision, anchor, self.settings.max_diff_bytes,
                     before=task["input"].get("github_before_sha"),
                 )
+                if scope["mode"] == "incremental":
+                    options = dict(task["input"], base_sha=scope["anchor_sha"])
+                    if self._review_profile(tenant_id, repository, options, diff)["profile"] != options["review_profile"]:
+                        diff, scope = select_diff(
+                            client, repository, number, revision, None, self.settings.max_diff_bytes,
+                        )
             except StalePullRequest as exc:
                 raise PermanentTaskError(str(exc)) from exc
             updates.update(review_scope=scope, base_sha=scope["anchor_sha"], head_sha=revision[1])

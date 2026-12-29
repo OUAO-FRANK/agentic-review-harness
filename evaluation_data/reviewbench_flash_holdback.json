@@ -1,0 +1,37 @@
+{
+  "revision": "64281f31df0863f584544d481463d9efe14d8dfb",
+  "samples": {
+    "LegionIO_legion-interlink_16-c3dafce0": {
+      "diff_sha256": "cba7ec1df929a3a3f528568bdd0d309ab8cfc739f70e54d578ffde5c1526d496",
+      "labels_sha256": "916ae1fc0ca404d120a0f55322421e392aaca42bc9cddfd9aad176d9b7ad6ed9"
+    },
+    "NCATSTranslator_translator-ingests_336-efb31e9c": {
+      "diff_sha256": "80c94e4c0ae997e713d8c9c6dfcdb1b5606877dba23990805e242ba3044aa5b7",
+      "labels_sha256": "1a665b0c06c03f7fcc40efcc2b97453a99fcc9ae46bdbc03326307c28e0825ee"
+    },
+    "basecamp_basecamp-cli_415-f78f6fb8": {
+      "diff_sha256": "6c6cf71094c17be7047b89c1a61203103b6c32933a9d5850815eb42738d72647",
+      "labels_sha256": "7d494d39482ab8878424ac850837b6d54b24a3466cee6ac177be09787e2d496c"
+    },
+    "evdboom_Bindery_63-3dd03d66": {
+      "diff_sha256": "965515a4acf59fe27223d1669237ffd4aa82767d45797bedf3eb04ed571b6733",
+      "labels_sha256": "ea2b4b1fc7201cb9f91ee7b2e625a9a3dbce9e805e8a125b0701f3ce43eaa35a"
+    },
+    "fredericboyer_dev-team_797-3bc9ea25": {
+      "diff_sha256": "d9dd5421982d0cf0c6b1ad53b4fbedb52b5cdd08c8950c34ac5e0d49e708eb80",
+      "labels_sha256": "a3de96e69d100db5a19f260f567e86cca5f4a1aed98de2a2c4c9f6f3481130fc"
+    },
+    "joshjohanning_bulk-github-repo-settings-sync-action_120-7d62e090": {
+      "diff_sha256": "7ef413f76c1b24b32a56fdd3a8257fc98044c4adcf0d9a1b4bfbde9f9f37f60c",
+      "labels_sha256": "4e1b6e648d286c75a9a783f55f16fb6ddb01bac1b6601322b1b6eae6ab7eb97d"
+    },
+    "scorbo2_ext-sn-statistics_20-12fad831": {
+      "diff_sha256": "a5a7c4ff9e9d31869912e0d4b634855420f5921a0c0b1d507d030f0f917f640c",
+      "labels_sha256": "cf248ede25be96b6855b385fb6a2e25e37951c19069896d6035c6ef6841a1c08"
+    },
+    "taskless_skills_16-d7b6f3f5": {
+      "diff_sha256": "c7c8672e887bfbeb5a49ba21ba0f5961fa92ceba542d1b3a3f9cacd31d8b7355",
+      "labels_sha256": "3f69aaa62443bf5eec4b0e45c6975a2a5a30073ab45c8dd4df689c2900d3cc1b"
+    }
+  }
+}

@@ -28,7 +28,7 @@ class FindingReconciler:
         return results
 
     @classmethod
-    def transitions(cls, repository, pull_request, head_sha, findings, states):
+    def transitions(cls, repository, pull_request, head_sha, findings, states, *, resolve_absent=True):
         current = {cls.identity(finding): finding for finding in findings}
         output = []
         for finding_id, finding in current.items():
@@ -45,6 +45,8 @@ class FindingReconciler:
             }
             output.append(state)
 
+        if not resolve_absent:
+            return output
         for finding_id in sorted(states.keys() - current.keys()):
             prior = states[finding_id]
             if prior["status"] in {"ACTIVE", "REOPENED"}:

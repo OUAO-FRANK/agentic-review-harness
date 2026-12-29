@@ -1,0 +1,29 @@
+{
+  "revision": "64281f31df0863f584544d481463d9efe14d8dfb",
+  "samples": {
+    "wspulse_client-ts_18-436a4dea": {
+      "diff_sha256": "709efc7b4e4872ff7f9ddc95326dadd09797243f4c853e9023535da81fa571bf",
+      "labels_sha256": "25f2fa1edc0eb5ea64f05bbb573d4bf0312c8e835f80997eca8e797841be45b3"
+    },
+    "heyitsaamir_teamscli_31-ec0e9d9a": {
+      "diff_sha256": "dd3a16f49f5dfc5ced11d7a07e1d47aeafdd9490529e746e06d9496b6ffe5484",
+      "labels_sha256": "a94ab357826a9009c7673b4b9ac614a7962f1b4a843cf2076a2c42ee96b9d67c"
+    },
+    "wiyco_review-insights_31-e9c5280f": {
+      "diff_sha256": "ecb8fdd0930ea0bb3c057c9f05331770293c017caa76ea76835e6f504632ce06",
+      "labels_sha256": "4d622b622869e21c74182ab110ddb1954da183bf22b3fd06c897fee9a603d684"
+    },
+    "mamu7211_feirb-mailclient_215-d15c6ca6": {
+      "diff_sha256": "b14fbf9c5a29be82e0ba375b3a18d5eb3d2d3d367a8bb4207746c7ba84a1fe65",
+      "labels_sha256": "ae268c264bbeaf1174637f4da7a60d68c153cf4eae19e1866df172018ceb976c"
+    },
+    "brendanjerwin_simple_wiki_766-dc1bd9ae": {
+      "diff_sha256": "df89a19fc03385e78c549887c5119972c85c3578a4a09496e9e7be35e11d20ef",
+      "labels_sha256": "14cb3669c30c460abd0d199aac3007f65c68ecdc1f19aa26aed0c3249a13e3ef"
+    },
+    "Tzeusy_butlers_990-d66a3fe8": {
+      "diff_sha256": "498a81fb0f3eea57fd7112381446a88ec3aa0a27a94ad23bbece970a365ea390",
+      "labels_sha256": "29cfbec6b7c676610156aeb143d9ef4c7aeeee0602f627cf64a092af56ebdc3f"
+    }
+  }
+}

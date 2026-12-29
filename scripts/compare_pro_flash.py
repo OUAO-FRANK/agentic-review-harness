@@ -93,7 +93,10 @@ def main():
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--calibration", action="store_true", help="Use the earlier, smaller calibration PRs")
+    parser.add_argument("--allow-pro", action="store_true", help="Explicitly opt into paid historical Pro runs")
     args = parser.parse_args()
+    if not args.allow_pro:
+        parser.error("Pro requires --allow-pro. For Flash only use scripts.compare_flash_recall")
     key = os.environ.get("HZY_API_KEY")
     if not key:
         parser.error("Set HZY_API_KEY in the process environment")

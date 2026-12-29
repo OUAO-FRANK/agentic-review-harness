@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 RISKY_DIFF = """--- a/app.py
@@ -16,6 +17,10 @@ RISKY_DIFF = """--- a/app.py
 
 
 class CliTests(unittest.TestCase):
+    def setUp(self):
+        # Clearing the native Windows environment loses empty Git config entries.
+        self.enterContext(patch("os.environ", dict(os.environ)))
+
     def _cli(self):
         self.assertIsNotNone(
             importlib.util.find_spec("evoagent.cli"),

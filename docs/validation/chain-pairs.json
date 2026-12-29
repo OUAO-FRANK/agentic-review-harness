@@ -1,0 +1,1164 @@
+{
+  "dataset_revision": "64281f31df0863f584544d481463d9efe14d8dfb",
+  "freeze_sha256": "c07e8d2bb151c9ef64c9cbb647fdfe7da22d08239d5231e70fa940216e9bfefb",
+  "ocr_sha": "55cf505ded0af01f1e142ab34b47b81d121e92f5",
+  "historical": [
+    {
+      "id": "heyitsaamir_teamscli_31-ec0e9d9a",
+      "groups": [
+        [
+          "CLAUDE.md",
+          "src/apps/basic-info.ts",
+          "src/apps/home.ts",
+          "src/auth/cache.ts",
+          "src/auth/client.ts",
+          "src/auth/config.ts",
+          "src/commands/app/actions.ts",
+          "src/commands/app/auth/oauth/add.ts",
+          "src/commands/app/auth/oauth/list.ts",
+          "src/commands/app/auth/oauth/remove.ts",
+          "src/commands/app/auth/require-azure.ts",
+          "src/commands/app/auth/sso/edit.ts",
+          "src/commands/app/auth/sso/list.ts",
+          "src/commands/app/auth/sso/remove.ts",
+          "src/commands/app/auth/sso/setup.ts",
+          "src/commands/app/bot/migrate.ts",
+          "src/commands/app/bot/status.ts",
+          "src/commands/app/doctor.ts",
+          "src/commands/app/edit.ts",
+          "src/commands/app/index.ts",
+          "src/commands/app/list.ts",
+          "src/commands/app/manifest/actions.ts",
+          "src/commands/app/manifest/download.ts",
+          "src/commands/app/manifest/index.ts",
+          "src/commands/app/manifest/upload.ts",
+          "src/commands/app/package/download.ts",
+          "src/commands/app/view.ts",
+          "src/commands/auth/login.ts",
+          "src/commands/auth/logout.ts",
+          "src/commands/config/index.ts",
+          "src/commands/self-update.ts",
+          "src/commands/status.ts"
+        ],
+        [
+          "src/index.ts",
+          "src/utils/app-picker.ts",
+          "src/utils/errors.ts",
+          "src/utils/logger.ts",
+          "src/utils/update-check.ts"
+        ]
+      ],
+      "drafts": 7,
+      "published": 0,
+      "hits": [],
+      "estimated_cny": 0.28188
+    },
+    {
+      "id": "mamu7211_feirb-mailclient_215-d15c6ca6",
+      "groups": [
+        [
+          "src/Feirb.Api/Endpoints/ComposeEndpoints.cs",
+          "src/Feirb.Api/Feirb.Api.csproj",
+          "src/Feirb.Api/Program.cs",
+          "src/Feirb.Api/Resources/ApiMessages.de-DE.resx",
+          "src/Feirb.Api/Resources/ApiMessages.fr-FR.resx",
+          "src/Feirb.Api/Resources/ApiMessages.it-IT.resx",
+          "src/Feirb.Api/Resources/ApiMessages.resx"
+        ],
+        [
+          "src/Feirb.Api/Services/IMailSendingService.cs",
+          "src/Feirb.Api/Services/MailSendingService.cs",
+          "src/Feirb.Api/Services/OutgoingHtmlSanitizer.cs",
+          "src/Feirb.Shared/Mail/SendMailRequest.cs",
+          "src/Feirb.Shared/Mail/SendMailResponse.cs"
+        ],
+        [
+          "src/Feirb.Web/Pages/Compose.razor"
+        ],
+        [
+          "src/Feirb.Web/Resources/SharedResources.de-DE.resx",
+          "src/Feirb.Web/Resources/SharedResources.fr-FR.resx"
+        ],
+        [
+          "src/Feirb.Web/Resources/SharedResources.it-IT.resx",
+          "src/Feirb.Web/Resources/SharedResources.resx",
+          "src/Feirb.Web/wwwroot/index.html",
+          "src/Feirb.Web/wwwroot/js/quill-interop.js"
+        ],
+        [
+          "tests/Feirb.Api.Tests/Endpoints/ComposeEndpointsTests.cs"
+        ]
+      ],
+      "drafts": 24,
+      "published": 4,
+      "hits": [],
+      "estimated_cny": 0.629124
+    },
+    {
+      "id": "brendanjerwin_simple_wiki_766-dc1bd9ae",
+      "groups": [
+        [
+          "static/css/default.css"
+        ],
+        [
+          "static/js/web-components/automagic-identifier-input.ts",
+          "static/js/web-components/blog-new-post-dialog.ts",
+          "static/js/web-components/chat-message-bubble.ts",
+          "static/js/web-components/collapsible-heading.ts",
+          "static/js/web-components/confirmation-dialog.ts",
+          "static/js/web-components/editor-toolbar.ts",
+          "static/js/web-components/frontmatter-editor-dialog.ts",
+          "static/js/web-components/frontmatter-key.ts"
+        ],
+        [
+          "static/js/web-components/frontmatter-value-array.ts",
+          "static/js/web-components/frontmatter-value.ts",
+          "static/js/web-components/insert-new-page-dialog.ts",
+          "static/js/web-components/inventory-add-item-dialog.ts",
+          "static/js/web-components/inventory-move-item-dialog.ts",
+          "static/js/web-components/inventory-qr-scanner.ts",
+          "static/js/web-components/shared-styles.ts"
+        ],
+        [
+          "static/js/web-components/system-info.ts",
+          "static/js/web-components/table-filter-popover.ts",
+          "static/js/web-components/wiki-blog.ts",
+          "static/js/web-components/wiki-checklist.ts",
+          "static/js/web-components/wiki-editor.ts",
+          "static/js/web-components/wiki-search-results.ts",
+          "static/js/web-components/wiki-search.ts",
+          "static/js/web-components/wiki-table.ts",
+          "static/templates/index.tmpl"
+        ]
+      ],
+      "drafts": 19,
+      "published": 9,
+      "hits": [],
+      "estimated_cny": 0.496629
+    },
+    {
+      "id": "Tzeusy_butlers_990-d66a3fe8",
+      "groups": [
+        [
+          "AGENTS.md",
+          "frontend/src/api/client.ts",
+          "frontend/src/api/index.ts"
+        ],
+        [
+          "frontend/src/api/types.ts",
+          "frontend/src/components/layout/Sidebar.test.tsx",
+          "frontend/src/components/layout/Sidebar.tsx",
+          "frontend/src/components/layout/nav-config.ts"
+        ],
+        [
+          "frontend/src/hooks/use-qa-badge.ts",
+          "frontend/src/hooks/use-qa.ts"
+        ],
+        [
+          "frontend/src/pages/DashboardPage.tsx"
+        ],
+        [
+          "frontend/src/pages/QaInvestigationDetailPage.tsx"
+        ],
+        [
+          "frontend/src/pages/QaOverviewPage.tsx"
+        ],
+        [
+          "frontend/src/pages/QaPatrolDetailPage.tsx"
+        ],
+        [
+          "frontend/src/router.tsx"
+        ]
+      ],
+      "drafts": 24,
+      "published": 2,
+      "hits": [
+        11
+      ],
+      "estimated_cny": 0.837597
+    }
+  ],
+  "paired": {
+    "single": {
+      "n": 5,
+      "references": 34,
+      "judgments": {
+        "F": 8,
+        "D": 2,
+        "U": 4,
+        "hit": 1,
+        "X": 1
+      },
+      "comments": 16,
+      "mean_seconds": 20.16,
+      "estimated_cny": 0.192195
+    },
+    "repository": {
+      "n": 5,
+      "references": 34,
+      "judgments": {
+        "F": 4,
+        "D": 1,
+        "U": 3,
+        "hit": 1
+      },
+      "comments": 9,
+      "mean_seconds": 75.89,
+      "estimated_cny": 1.544886
+    },
+    "official": {
+      "n": 5,
+      "references": 34,
+      "judgments": {
+        "U": 9,
+        "hit": 5
+      },
+      "comments": 14,
+      "mean_seconds": 230.52,
+      "estimated_cny": 4.982502
+    }
+  },
+  "all_samples": {
+    "single": {
+      "n": 6,
+      "references": 42,
+      "judgments": {
+        "F": 10,
+        "D": 2,
+        "U": 4,
+        "hit": 1,
+        "X": 1
+      },
+      "comments": 18,
+      "mean_seconds": 21.15,
+      "estimated_cny": 0.438306
+    },
+    "repository": {
+      "n": 6,
+      "references": 42,
+      "judgments": {
+        "F": 6,
+        "D": 1,
+        "U": 3,
+        "hit": 1
+      },
+      "comments": 11,
+      "mean_seconds": 97.01,
+      "estimated_cny": 3.285459
+    }
+  },
+  "first_pass": {
+    "single": {
+      "n": 3,
+      "references": 5,
+      "judgments": {
+        "F": 6,
+        "D": 2,
+        "U": 1
+      },
+      "comments": 9,
+      "mean_seconds": 14.17,
+      "estimated_cny": 0.055833
+    },
+    "repository": {
+      "n": 3,
+      "references": 5,
+      "judgments": {
+        "F": 1,
+        "D": 1,
+        "U": 1
+      },
+      "comments": 3,
+      "mean_seconds": 34.79,
+      "estimated_cny": 0.255669
+    },
+    "official": {
+      "n": 3,
+      "references": 5,
+      "judgments": {
+        "U": 1
+      },
+      "comments": 1,
+      "mean_seconds": 106.69,
+      "estimated_cny": 1.35774
+    }
+  },
+  "estimates_including_incomplete": {
+    "single": 0.438306,
+    "repository": 3.285459,
+    "first": 4.646832,
+    "retry": 6.633432
+  },
+  "per_case": [
+    {
+      "id": "Marvell-Consulting_statswales-frontend_626-30ba27a5",
+      "url": "https://github.com/Marvell-Consulting/statswales-frontend/pull/626",
+      "base": "c1707c79a5a947cf7c6912af3ad00848c42a28e0",
+      "head": "30ba27a5f20318f12fe74f26059d8b62d62874e9",
+      "git_diff_sha256": "a9b1c2b0a0c86586cce942e14d87e7b1873f8033d95ed77911e158bb1572355d",
+      "references": [],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 10564,
+        "input_tokens": 1416,
+        "output_tokens": 828,
+        "estimated_cny": 0.0117,
+        "calls": 1,
+        "comments": [
+          {
+            "file": "src/consumer/services/consumer-api.ts",
+            "line": 227,
+            "title": "Unsafe type assertion from string to Locale",
+            "reason": "运行时入参仍为相同字符串，未给出本次新增的失败路径",
+            "judgment": "F"
+          },
+          {
+            "file": "src/consumer/services/consumer-api.ts",
+            "line": 240,
+            "title": "Unsafe type assertion from string to Locale in pivot method",
+            "reason": "与上一条是同一 locale 断言",
+            "judgment": "D"
+          },
+          {
+            "file": "src/publisher/services/publisher-api.ts",
+            "line": 931,
+            "title": "Unsafe type assertion from string to Locale in publisher",
+            "reason": "同一转换在第三处的重复提示",
+            "judgment": "D"
+          }
+        ]
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 22569,
+        "input_tokens": 17866,
+        "output_tokens": 1008,
+        "estimated_cny": 0.06267,
+        "calls": 4,
+        "comments": []
+      },
+      "first": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 45766,
+        "input_tokens": 68436,
+        "output_tokens": 2280,
+        "estimated_cny": 0.225828,
+        "comments": []
+      },
+      "official": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 45766,
+        "input_tokens": 68436,
+        "output_tokens": 2280,
+        "estimated_cny": 0.225828,
+        "comments": []
+      }
+    },
+    {
+      "id": "YasserShkeir_django-smart-ratelimit_25-d7c5c7c2",
+      "url": "https://github.com/YasserShkeir/django-smart-ratelimit/pull/25",
+      "base": "442d4ac196a0dcac3aef6bc41a09ebf5a9a354d9",
+      "head": "d7c5c7c2ba6399e3cfcfa7f74eeb8c35c4429a79",
+      "git_diff_sha256": "32f734b5b3caba2ab615e5e35c5c3106d71a047c55c15e3ab7310ec7af3c75bd",
+      "references": [
+        3,
+        4,
+        5,
+        14,
+        21
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 19064,
+        "input_tokens": 4856,
+        "output_tokens": 1270,
+        "estimated_cny": 0.025998,
+        "calls": 1,
+        "comments": [
+          {
+            "file": "django_smart_ratelimit/backends/database.py",
+            "line": 150,
+            "title": "Incorrect type conversion for token count in database backend",
+            "reason": "正常读取优先用浮点 JSON，截断不会多发额度，未指出 #3 的回退情形",
+            "judgment": "F"
+          },
+          {
+            "file": "django_smart_ratelimit/backends/database.py",
+            "line": 120,
+            "title": "Potential data loss when deserializing invalid or missing data field",
+            "reason": "第 123 行已有缺失键回退",
+            "judgment": "F"
+          },
+          {
+            "file": "django_smart_ratelimit/backends/database.py",
+            "line": 123,
+            "title": "Missing handling for missing 'tokens' or 'last_refill' keys in stored data",
+            "reason": "没证实合法写入会生成错误类型",
+            "judgment": "U"
+          },
+          {
+            "file": "django_smart_ratelimit/backends/database.py",
+            "line": 94,
+            "title": "Potential race condition in get_or_create with select_for_update",
+            "reason": "Django get_or_create 在唯一冲突时会重取",
+            "judgment": "F"
+          }
+        ]
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 54400,
+        "input_tokens": 30407,
+        "output_tokens": 3437,
+        "estimated_cny": 0.122154,
+        "calls": 4,
+        "comments": [
+          {
+            "file": "django_smart_ratelimit/backends/database.py",
+            "line": 93,
+            "title": "Token bucket state not persisted on denied requests",
+            "reason": "拒绝时仍保存累计后的余额，回写时钟不抹除余额",
+            "judgment": "F"
+          },
+          {
+            "file": "django_smart_ratelimit/backends/database.py",
+            "line": 155,
+            "title": "Data field not updated on denied requests",
+            "reason": "同一拒绝分支重复报告",
+            "judgment": "D"
+          },
+          {
+            "file": "django_smart_ratelimit/backends/database.py",
+            "line": 287,
+            "title": "get() returns raw dict instead of expected value",
+            "reason": "未证明通用存储 get 只能返回整数",
+            "judgment": "U"
+          }
+        ]
+      },
+      "first": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 211219,
+        "input_tokens": 215551,
+        "output_tokens": 13285,
+        "estimated_cny": 0.766218,
+        "comments": [
+          {
+            "file": "django_smart_ratelimit/backends/database.py",
+            "line": 154,
+            "title": "Every token-bucket request now persists both `data` (JSON dict with float token state) and `count` (an `",
+            "reason": "指出双写精度差异，但没有给出 #3 的回退触发路径",
+            "judgment": "U"
+          }
+        ]
+      },
+      "official": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 211219,
+        "input_tokens": 215551,
+        "output_tokens": 13285,
+        "estimated_cny": 0.766218,
+        "comments": [
+          {
+            "file": "django_smart_ratelimit/backends/database.py",
+            "line": 154,
+            "title": "Every token-bucket request now persists both `data` (JSON dict with float token state) and `count` (an `",
+            "reason": "指出双写精度差异，但没有给出 #3 的回退触发路径",
+            "judgment": "U"
+          }
+        ]
+      }
+    },
+    {
+      "id": "namehash_ensnode_1938-73085b32",
+      "url": "https://github.com/namehash/ensnode/pull/1938",
+      "base": "d594a384de9dbd8e323c2ff55963acff5bd5d3ad",
+      "head": "73085b3296a7991cd1351e5cd010ebb6fab80cb3",
+      "git_diff_sha256": "f13c3d231992c96368aa957f71768822d6add0c268c7c809e0856e57f66e17b3",
+      "references": [],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 12890,
+        "input_tokens": 3129,
+        "output_tokens": 972,
+        "estimated_cny": 0.018135,
+        "calls": 1,
+        "comments": [
+          {
+            "file": "packages/ens-referrals/README.md",
+            "line": 161,
+            "title": "README import changed from viem to enssdk without verifying export",
+            "reason": "SDK 通过 types/evm 和上层索引导出 Address",
+            "judgment": "F"
+          },
+          {
+            "file": "packages/ens-referrals/src/address.ts",
+            "line": 4,
+            "title": "Renamed `validateAddress` to `validateNormalizedAddress` without updating all references",
+            "reason": "搜索该包未找到残余的旧调用",
+            "judgment": "F"
+          }
+        ]
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 27388,
+        "input_tokens": 19226,
+        "output_tokens": 1463,
+        "estimated_cny": 0.070845,
+        "calls": 3,
+        "comments": []
+      },
+      "first": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 63093,
+        "input_tokens": 113744,
+        "output_tokens": 2718,
+        "estimated_cny": 0.365694,
+        "comments": []
+      },
+      "official": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 63093,
+        "input_tokens": 113744,
+        "output_tokens": 2718,
+        "estimated_cny": 0.365694,
+        "comments": []
+      }
+    },
+    {
+      "id": "gagneurlab_PROTRIDER_10-b462b109",
+      "url": "https://github.com/gagneurlab/PROTRIDER/pull/10",
+      "base": "22740c695315543a1064915930f806abf5b058ce",
+      "head": "b462b109b630dd1e1a9a78088b18429d2baaae9b",
+      "git_diff_sha256": "1360f64ae62262c2ea1c44871b80fb6a4e56973e735700e5486e5ea0a25b53be",
+      "references": [
+        0,
+        1,
+        3,
+        7,
+        16,
+        23,
+        24,
+        26
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 26099,
+        "input_tokens": 77255,
+        "output_tokens": 1594,
+        "estimated_cny": 0.246111,
+        "calls": 1,
+        "comments": [
+          {
+            "file": "src/protrider/cli.py",
+            "line": 258,
+            "title": "`gs_result` may be `None` when model is loaded from checkpoint, causing `AttributeError` in CLI",
+            "reason": "调用前已有非空判断",
+            "judgment": "F"
+          },
+          {
+            "file": "src/protrider/model/model_helper.py",
+            "line": 47,
+            "title": "Unbound variable `injected_dataset` in `find_latent_dim` for OHT method",
+            "reason": "该分支未执行引用变量的闭包",
+            "judgment": "F"
+          }
+        ]
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 202615,
+        "input_tokens": 549234,
+        "output_tokens": 10319,
+        "estimated_cny": 1.740573,
+        "calls": 11,
+        "comments": [
+          {
+            "file": "src/protrider/model/model_helper.py",
+            "line": 44,
+            "title": "Unbound variable `injected_dataset` in `find_latent_dim` for OHT method",
+            "reason": "定义闭包不会执行它",
+            "judgment": "F"
+          },
+          {
+            "file": "src/protrider/model/model_helper.py",
+            "line": 123,
+            "title": "Binary search may evaluate q values exceeding data dimensions",
+            "reason": "边界确实可能越界，但维度不同时跳过初始化，和所称的异常不符。第 8 条不在计分范围",
+            "judgment": "F"
+          }
+        ]
+      },
+      "first": {
+        "status": "partial",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 215562,
+        "input_tokens": 332812,
+        "output_tokens": 12077,
+        "estimated_cny": 1.107129,
+        "comments": [
+          {
+            "file": "config.yaml",
+            "line": 56,
+            "title": "This default config sets `common_degrees_freedom: False`, but the corresponding dataclass field in confi",
+            "reason": "默认配置差异是否属预期未核",
+            "judgment": "U"
+          },
+          {
+            "file": "src/protrider/config.py",
+            "line": 49,
+            "title": "Type annotation inconsistency: `gs_epochs` is annotated as `int` but the default is now `None`. Downstre",
+            "reason": "注解问题，没给出运行时故障",
+            "judgment": "X"
+          },
+          {
+            "file": "src/protrider/datasets/protein_intensities.py",
+            "line": 32,
+            "title": "Forcing `engine='fastparquet'` narrows compatibility unnecessarily. This library only reads parquet exte",
+            "reason": "限定读取引擎，需要数据或依赖环境确认",
+            "judgment": "U"
+          }
+        ]
+      },
+      "retry": {
+        "status": "timeout",
+        "input_tokens": 877817,
+        "output_tokens": 41691,
+        "estimated_cny": 3.00867
+      }
+    },
+    {
+      "id": "CommunityToolkit_Maui_3181-1e8d2e2f",
+      "url": "https://github.com/CommunityToolkit/Maui/pull/3181",
+      "base": "c7cb65bc98e429401e4f792f6b7aa21f94e81933",
+      "head": "1e8d2e2f880cfe1d9bcbdfbc6078cb6b72fd35ce",
+      "git_diff_sha256": "885a68aff19e4879a95cc82a767f3294f99320f494620b5df140b56ddff391d0",
+      "references": [
+        0,
+        2,
+        3,
+        4,
+        5,
+        6,
+        9,
+        16,
+        17,
+        21,
+        22,
+        24,
+        28,
+        29,
+        30
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 15057,
+        "input_tokens": 25072,
+        "output_tokens": 979,
+        "estimated_cny": 0.084027,
+        "calls": 1,
+        "comments": [
+          {
+            "file": "samples/CommunityToolkit.Maui.Sample/Pages/Views/MediaElement/MediaElementFromStreamPage.xaml.cs",
+            "line": 74,
+            "title": "Unhandled exceptions in async void event handlers",
+            "reason": "明确点名打开视频事件和未捕获的打开失败。合并为一条评论，只计一次",
+            "reference": 16,
+            "judgment": "hit"
+          },
+          {
+            "file": "samples/CommunityToolkit.Maui.Sample/Pages/Views/MediaElement/MediaElementFromStreamPage.xaml.cs",
+            "line": 170,
+            "title": "Unbounded read from network stream into memory",
+            "reason": "内存风险，未指出 #9 的每次重新进入下载",
+            "judgment": "U"
+          },
+          {
+            "file": "samples/CommunityToolkit.Maui.Sample/Pages/Views/MediaElement/MediaElementFromStreamPage.xaml.cs",
+            "line": 66,
+            "title": "Race condition between stream disposal and media playback",
+            "reason": "离开之前已有停止和断开操作，残余引用未核实",
+            "judgment": "U"
+          },
+          {
+            "file": "src/CommunityToolkit.Maui.MediaElement/MediaSource/MediaSource.shared.cs",
+            "line": 61,
+            "title": "Potential null stream assignment without validation",
+            "reason": "未给出空流通过平台保护后的可达路径",
+            "judgment": "U"
+          }
+        ]
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 155450,
+        "input_tokens": 282814,
+        "output_tokens": 9526,
+        "estimated_cny": 0.934176,
+        "calls": 16,
+        "comments": [
+          {
+            "file": "samples/CommunityToolkit.Maui.Sample/AppShell.xaml.cs",
+            "line": 128,
+            "title": "Missing registration for MediaElementFromStreamPage in sample gallery",
+            "reason": "ViewsGalleryViewModel 已列出该页面",
+            "judgment": "F"
+          },
+          {
+            "file": "samples/CommunityToolkit.Maui.Sample/Pages/Views/MediaElement/MediaElementFromStreamPage.xaml.cs",
+            "line": 58,
+            "title": "Network stream not disposed on exception",
+            "reason": "获取流失败时没有已返回的流需要释放，获取成功则有 await using",
+            "judgment": "F"
+          }
+        ]
+      },
+      "first": {
+        "status": "partial",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 298125,
+        "input_tokens": 320895,
+        "output_tokens": 17740,
+        "estimated_cny": 1.122345,
+        "comments": [
+          {
+            "file": "src/CommunityToolkit.Maui.MediaElement/Extensions/StreamExtensions.shared.cs",
+            "line": 38,
+            "title": "`stream.Read(header)` performs a single read that may return fewer bytes than requested for non-`MemoryS",
+            "reason": "头部短读和标注中的只判断首字节原因不同",
+            "judgment": "U"
+          },
+          {
+            "file": "src/CommunityToolkit.Maui.MediaElement/Converters/MediaSourceConverter.shared.cs",
+            "line": 57,
+            "title": "`StreamMediaSource.ToString()` returns a debug-style string such as `\"Stream: MemoryStream\"`, which is n",
+            "reason": "调试字符串是否要求反向转换待核",
+            "judgment": "U"
+          },
+          {
+            "file": "src/CommunityToolkit.Maui.MediaElement/Primitives/StreamAssetResourceLoader.macios.cs",
+            "line": 75,
+            "title": "When FillDataRequest throws (e.g., a non-seekable stream that cannot honor a subsequent request with Req",
+            "reason": "吞掉异常后仍完成请求",
+            "reference": 2,
+            "judgment": "hit"
+          },
+          {
+            "file": "src/CommunityToolkit.Maui.MediaElement/Primitives/StreamAssetResourceLoader.macios.cs",
+            "line": 50,
+            "title": "Shared non-thread-safe Stream is accessed concurrently. GetStreamContentType (called synchronously on th",
+            "reason": "同一流的并发读待核",
+            "judgment": "U"
+          },
+          {
+            "file": "src/CommunityToolkit.Maui.MediaElement/Views/MediaManager.macios.cs",
+            "line": 545,
+            "title": "GetStreamContentType requires the stream to be seekable (guard returns the default content type otherwis",
+            "reason": "不可定位流的元数据待核",
+            "judgment": "U"
+          },
+          {
+            "file": "src/CommunityToolkit.Maui.MediaElement/Views/MediaManager.android.cs",
+            "line": 804,
+            "title": "When the stream is disposed and recreated on each stream source switch (CreateMediaItemFromStream), the ",
+            "reason": "播放切换时旧对象的生存期待核",
+            "judgment": "U"
+          },
+          {
+            "file": "src/CommunityToolkit.Maui.MediaElement/Primitives/StreamDataSourceFactory.android.cs",
+            "line": 58,
+            "title": "For non-seekable streams, Open() throws InvalidOperationException whenever dataSpec.Position > 0. ExoPla",
+            "reason": "平台初次读取行为待核",
+            "judgment": "U"
+          }
+        ]
+      },
+      "retry": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 348422,
+        "input_tokens": 444522,
+        "output_tokens": 21023,
+        "estimated_cny": 1.522773,
+        "comments": [
+          {
+            "file": "samples/CommunityToolkit.Maui.Sample/Pages/Views/MediaElement/MediaElementFromStreamPage.xaml.cs",
+            "line": 173,
+            "title": "`UpdateSourceStream` mutates the `sourceStream` field and copies into it without acquiring `sourceStream",
+            "reason": "写入与释放并发操作共享流",
+            "reference": 6,
+            "judgment": "hit"
+          },
+          {
+            "file": "samples/CommunityToolkit.Maui.Sample/Pages/Views/MediaElement/MediaElementFromStreamPage.xaml.cs",
+            "line": 260,
+            "title": "`OnDisappearing` disposes the `MemoryStream` here, but the platform `MediaManager` (Android `StreamDataS",
+            "reason": "离开页面后流的使用时机仍需验证",
+            "judgment": "U"
+          },
+          {
+            "file": "src/CommunityToolkit.Maui.MediaElement/Extensions/StreamExtensions.shared.cs",
+            "line": 56,
+            "title": "The `finally` block restores `stream.Position` but only catches `IOException`/`NotSupportedException`, n",
+            "reason": "并发释放后恢复位置的异常需复现",
+            "judgment": "U"
+          },
+          {
+            "file": "src/CommunityToolkit.Maui.MediaElement/MediaSource/StreamMediaSource.shared.cs",
+            "line": 28,
+            "title": "This implicit operator silently returns `null` when the stream is `null`, whereas the other `MediaSource",
+            "reason": "转换行为差异的可见后果未核实",
+            "judgment": "U"
+          },
+          {
+            "file": "src/CommunityToolkit.Maui.MediaElement/Primitives/StreamAssetResourceLoader.macios.cs",
+            "line": 50,
+            "title": "For non-seekable streams `ContentLength` is reported as 0 in `FillContentInformation`. In that situation",
+            "reason": "请求长度的外部约定需要验证",
+            "judgment": "U"
+          },
+          {
+            "file": "src/CommunityToolkit.Maui.MediaElement/Primitives/StreamAssetResourceLoader.macios.cs",
+            "line": 35,
+            "title": "`ShouldWaitForLoadingOfRequestedResource` always calls `FinishLoading()` regardless of whether the data ",
+            "reason": "异常后仍上报完成，与处理短读的标注触发条件不同",
+            "judgment": "U"
+          },
+          {
+            "file": "src/CommunityToolkit.Maui.MediaElement/Primitives/StreamAssetResourceLoader.macios.cs",
+            "line": 59,
+            "title": "The shared `stream` is accessed without any synchronization. `GetStreamContentType` in `MediaManager.mac",
+            "reason": "共享位置的并发时序仍需确认",
+            "judgment": "U"
+          }
+        ]
+      },
+      "official": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 348422,
+        "input_tokens": 444522,
+        "output_tokens": 21023,
+        "estimated_cny": 1.522773,
+        "comments": [
+          {
+            "file": "samples/CommunityToolkit.Maui.Sample/Pages/Views/MediaElement/MediaElementFromStreamPage.xaml.cs",
+            "line": 173,
+            "title": "`UpdateSourceStream` mutates the `sourceStream` field and copies into it without acquiring `sourceStream",
+            "reason": "写入与释放并发操作共享流",
+            "reference": 6,
+            "judgment": "hit"
+          },
+          {
+            "file": "samples/CommunityToolkit.Maui.Sample/Pages/Views/MediaElement/MediaElementFromStreamPage.xaml.cs",
+            "line": 260,
+            "title": "`OnDisappearing` disposes the `MemoryStream` here, but the platform `MediaManager` (Android `StreamDataS",
+            "reason": "离开页面后流的使用时机仍需验证",
+            "judgment": "U"
+          },
+          {
+            "file": "src/CommunityToolkit.Maui.MediaElement/Extensions/StreamExtensions.shared.cs",
+            "line": 56,
+            "title": "The `finally` block restores `stream.Position` but only catches `IOException`/`NotSupportedException`, n",
+            "reason": "并发释放后恢复位置的异常需复现",
+            "judgment": "U"
+          },
+          {
+            "file": "src/CommunityToolkit.Maui.MediaElement/MediaSource/StreamMediaSource.shared.cs",
+            "line": 28,
+            "title": "This implicit operator silently returns `null` when the stream is `null`, whereas the other `MediaSource",
+            "reason": "转换行为差异的可见后果未核实",
+            "judgment": "U"
+          },
+          {
+            "file": "src/CommunityToolkit.Maui.MediaElement/Primitives/StreamAssetResourceLoader.macios.cs",
+            "line": 50,
+            "title": "For non-seekable streams `ContentLength` is reported as 0 in `FillContentInformation`. In that situation",
+            "reason": "请求长度的外部约定需要验证",
+            "judgment": "U"
+          },
+          {
+            "file": "src/CommunityToolkit.Maui.MediaElement/Primitives/StreamAssetResourceLoader.macios.cs",
+            "line": 35,
+            "title": "`ShouldWaitForLoadingOfRequestedResource` always calls `FinishLoading()` regardless of whether the data ",
+            "reason": "异常后仍上报完成，与处理短读的标注触发条件不同",
+            "judgment": "U"
+          },
+          {
+            "file": "src/CommunityToolkit.Maui.MediaElement/Primitives/StreamAssetResourceLoader.macios.cs",
+            "line": 59,
+            "title": "The shared `stream` is accessed without any synchronization. `GetStreamContentType` in `MediaManager.mac",
+            "reason": "共享位置的并发时序仍需确认",
+            "judgment": "U"
+          }
+        ]
+      }
+    },
+    {
+      "id": "superhighfives_pika_200-b227aff0",
+      "url": "https://github.com/superhighfives/pika/pull/200",
+      "base": "bdda75cbeeb8cd72a2cb197f93623c3e197cf49c",
+      "head": "b227aff048155b8d2a8426b4d84bcec4504e7c01",
+      "git_diff_sha256": "61836e6d849df1ab2d0ca62b6d32c402ec9193eeb99d7b2527a6978a06c9e57a",
+      "references": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        12,
+        14,
+        15,
+        16,
+        19
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 43218,
+        "input_tokens": 13965,
+        "output_tokens": 1160,
+        "estimated_cny": 0.052335,
+        "calls": 1,
+        "comments": [
+          {
+            "file": "Pika/Services/Eyedroppers.swift",
+            "line": 91,
+            "title": "Potential out-of-bounds array access in swapColors",
+            "reason": "查找 ID 得到的下标来自当前快照",
+            "judgment": "F"
+          },
+          {
+            "file": "Pika/Services/Eyedroppers.swift",
+            "line": 158,
+            "title": "Unchecked array index in deleteCurrentEntry",
+            "reason": "调用前有下标范围判断",
+            "judgment": "F"
+          },
+          {
+            "file": "Pika/Services/Eyedroppers.swift",
+            "line": 211,
+            "title": "Unchecked array index in addCurrentToPalette",
+            "reason": "评论自身撤回越界说法",
+            "judgment": "X"
+          }
+        ]
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 119631,
+        "input_tokens": 102105,
+        "output_tokens": 5414,
+        "estimated_cny": 0.355041,
+        "calls": 8,
+        "comments": [
+          {
+            "file": "Pika/Services/Eyedroppers.swift",
+            "line": 10,
+            "title": "init reads from palettes[0] but activePaletteIndex may not be 0",
+            "reason": "首次载入和已选项不一致，缺少实际恢复路径",
+            "judgment": "U"
+          },
+          {
+            "file": "Pika/Services/Eyedroppers.swift",
+            "line": 154,
+            "title": "deleteCurrentEntry applies first palette entry after deletion",
+            "reason": "删除方法使用 activeHistoryID，举例要求删除非当前项",
+            "judgment": "F"
+          },
+          {
+            "file": "Pika/Services/Eyedroppers.swift",
+            "line": 239,
+            "title": "applyEntry records history when applying palette entries",
+            "reason": "浏览命名色板也写自动历史",
+            "reference": 3,
+            "judgment": "hit"
+          },
+          {
+            "file": "Pika/Constants/Defaults.swift",
+            "line": 70,
+            "title": "Default palettes array creates new UUID each launch",
+            "reason": "随机默认标识未提供可观察的错误引用",
+            "judgment": "U"
+          }
+        ]
+      },
+      "first": {
+        "status": "partial",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 295547,
+        "input_tokens": 299635,
+        "output_tokens": 17857,
+        "estimated_cny": 1.059618,
+        "comments": [
+          {
+            "file": "Pika/AppDelegate.swift",
+            "line": 132,
+            "title": "This migration runs on every launch and unconditionally overwrites `palettes` whenever `colorHistory` is",
+            "reason": "迁移时覆盖已有色板",
+            "reference": 5,
+            "judgment": "hit"
+          },
+          {
+            "file": "Pika/Services/Eyedroppers.swift",
+            "line": 287,
+            "title": "When deleting a palette, the active palette index is not shifted for palettes that precede the deleted o",
+            "reason": "删除更早的色板后活动下标错误",
+            "reference": 1,
+            "judgment": "hit"
+          },
+          {
+            "file": "Pika/Services/Eyedroppers.swift",
+            "line": 239,
+            "title": "`applyEntry` calls `recordHistory()` on <b>every</b> apply whenever the active palette index != 0, which",
+            "reason": "仅浏览就写历史",
+            "reference": 3,
+            "judgment": "hit"
+          },
+          {
+            "file": "Pika/Services/Eyedroppers.swift",
+            "line": 159,
+            "title": "When deleting the last chip from a non-auto palette, `deleteChipFromPalette` empties the palette but `ap",
+            "reason": "删光后保留旧选择",
+            "reference": 4,
+            "judgment": "hit"
+          }
+        ]
+      },
+      "retry": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 484078,
+        "input_tokens": 613705,
+        "output_tokens": 28986,
+        "estimated_cny": 2.101989,
+        "comments": [
+          {
+            "file": "Pika/AppDelegate.swift",
+            "line": 132,
+            "title": "This migration runs on every launch and unconditionally overwrites `Defaults[.palettes]`, relying solely",
+            "reason": "迁移覆盖已有色板",
+            "reference": 5,
+            "judgment": "hit"
+          },
+          {
+            "file": "Pika/Views/NavigationMenu.swift",
+            "line": 45,
+            "title": "Both branches of the ternary produce the same icon name (`checkmark.shield`), so the compliance toggle's",
+            "reason": "开关两种状态的图标相同",
+            "reference": 7,
+            "judgment": "hit"
+          },
+          {
+            "file": "Pika/Services/Eyedroppers.swift",
+            "line": 236,
+            "title": "Undo/redo corrupts history when a named palette (index > 0) is active. `undo()`/`redo()` operate on `aut",
+            "reason": "撤销时重入写历史，与 #3 的浏览写入共用函数，触发和后果不同",
+            "judgment": "U"
+          },
+          {
+            "file": "Pika/Services/Eyedroppers.swift",
+            "line": 159,
+            "title": "When deleting the last chip from a named palette, `palettes[paletteIndex].pairs.first` is nil, so no `ap",
+            "reason": "最后一项删除后仍指向旧项",
+            "reference": 4,
+            "judgment": "hit"
+          },
+          {
+            "file": "Pika/Services/Exporter.swift",
+            "line": 80,
+            "title": "A new `ISO8601DateFormatter` is constructed on every iteration of `map` for each color pair. Formatters ",
+            "reason": "循环内为每个条目构造格式化器",
+            "reference": 6,
+            "judgment": "hit"
+          },
+          {
+            "file": "Pika/Views/ColorHistoryDrawer.swift",
+            "line": 115,
+            "title": "`renamingIndex` (and the index captured by each palette tab's context-menu and rename actions) is index-",
+            "reason": "重命名的暂存下标与 #1 活动下标不同，交互可达性待核",
+            "judgment": "U"
+          }
+        ]
+      },
+      "official": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "ms": 484078,
+        "input_tokens": 613705,
+        "output_tokens": 28986,
+        "estimated_cny": 2.101989,
+        "comments": [
+          {
+            "file": "Pika/AppDelegate.swift",
+            "line": 132,
+            "title": "This migration runs on every launch and unconditionally overwrites `Defaults[.palettes]`, relying solely",
+            "reason": "迁移覆盖已有色板",
+            "reference": 5,
+            "judgment": "hit"
+          },
+          {
+            "file": "Pika/Views/NavigationMenu.swift",
+            "line": 45,
+            "title": "Both branches of the ternary produce the same icon name (`checkmark.shield`), so the compliance toggle's",
+            "reason": "开关两种状态的图标相同",
+            "reference": 7,
+            "judgment": "hit"
+          },
+          {
+            "file": "Pika/Services/Eyedroppers.swift",
+            "line": 236,
+            "title": "Undo/redo corrupts history when a named palette (index > 0) is active. `undo()`/`redo()` operate on `aut",
+            "reason": "撤销时重入写历史，与 #3 的浏览写入共用函数，触发和后果不同",
+            "judgment": "U"
+          },
+          {
+            "file": "Pika/Services/Eyedroppers.swift",
+            "line": 159,
+            "title": "When deleting the last chip from a named palette, `palettes[paletteIndex].pairs.first` is nil, so no `ap",
+            "reason": "最后一项删除后仍指向旧项",
+            "reference": 4,
+            "judgment": "hit"
+          },
+          {
+            "file": "Pika/Services/Exporter.swift",
+            "line": 80,
+            "title": "A new `ISO8601DateFormatter` is constructed on every iteration of `map` for each color pair. Formatters ",
+            "reason": "循环内为每个条目构造格式化器",
+            "reference": 6,
+            "judgment": "hit"
+          },
+          {
+            "file": "Pika/Views/ColorHistoryDrawer.swift",
+            "line": 115,
+            "title": "`renamingIndex` (and the index captured by each palette tab's context-menu and rename actions) is index-",
+            "reason": "重命名的暂存下标与 #1 活动下标不同，交互可达性待核",
+            "judgment": "U"
+          }
+        ]
+      }
+    }
+  ]
+}

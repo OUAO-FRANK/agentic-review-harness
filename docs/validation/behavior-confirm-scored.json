@@ -1,0 +1,437 @@
+{
+  "revision": "64281f31df0863f584544d481463d9efe14d8dfb",
+  "per_case": [
+    {
+      "id": "allan-mobley-jr_gimmes_468-e1477f8b",
+      "repo": "https://github.com/allan-mobley-jr/gimmes",
+      "pr_number": 468,
+      "base": "08efd0bbc34fd29de2a4077f07d24f3dc02a63b6",
+      "head": "e1477f8b3f18c1de6ff87dbca9465a7b106dc193",
+      "reviewed_sha256": "6628d97c750caee1aeb01777c77a9d1608867bdc38fb1420575eef91b9ebde0c",
+      "url": "https://github.com/allan-mobley-jr/gimmes/pull/468",
+      "references": [
+        2,
+        4
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "6628d97c750caee1aeb01777c77a9d1608867bdc38fb1420575eef91b9ebde0c",
+        "ms": 1583,
+        "input_tokens": 4251,
+        "output_tokens": 7,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "8a490d805616b77ba975faaa96b65d3dde58aa1d88e7ef303d20cd425d8ee7e0",
+        "reconstructed_time": false
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "6628d97c750caee1aeb01777c77a9d1608867bdc38fb1420575eef91b9ebde0c",
+        "ms": 57448,
+        "input_tokens": 14929,
+        "output_tokens": 3938,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "334ffd48fc701904ab43a714388f30d363cf8362d2db8bfeb108121d376bd8c3",
+        "reconstructed_time": false
+      },
+      "ocr3": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "6628d97c750caee1aeb01777c77a9d1608867bdc38fb1420575eef91b9ebde0c",
+        "ms": 81422,
+        "input_tokens": 60287,
+        "output_tokens": 4983,
+        "raw_count": 1,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "T",
+            "reason": "staleness.py 第 72、79–83 行用 24 小时成交总量直接比较阈值。同一笔达标成交仍在窗口内时，各轮都清零计数。参考 4 讨论的是 24 小时成交量为零时回退到历史总量。",
+            "path": "src/gimmes/strategy/staleness.py",
+            "line": 79,
+            "blind_id": "C0"
+          }
+        ],
+        "result_sha256": "defc500312aab053fe930d55e4e41a5681a6997d6ce4a44c163288d4df305393",
+        "reconstructed_time": false
+      },
+      "labels_sha256": "1552af5ae4cb65d2f1edab601dd7a58182b778bad60017b74e56adc27ed39a9d"
+    },
+    {
+      "id": "demaconsulting_BuildMark_137-74a4b88d",
+      "repo": "https://github.com/demaconsulting/BuildMark",
+      "pr_number": 137,
+      "base": "8d706c3e4ce616802f682c696a00dca848c67b63",
+      "head": "74a4b88d07f6d2d66f4f5f8b34ec83a53cf12f02",
+      "reviewed_sha256": "f88e7b582999f0e2d3054a52247379dfb4817f9350e93522652dd7d22e94a81a",
+      "url": "https://github.com/demaconsulting/BuildMark/pull/137",
+      "references": [],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "f88e7b582999f0e2d3054a52247379dfb4817f9350e93522652dd7d22e94a81a",
+        "ms": 1929,
+        "input_tokens": 2936,
+        "output_tokens": 9,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "f2e199859cefaa460c0b2224dbf09a43ec95cbe1d54e9dc8aaeac50e6429795f",
+        "reconstructed_time": false
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "f88e7b582999f0e2d3054a52247379dfb4817f9350e93522652dd7d22e94a81a",
+        "ms": 60191,
+        "input_tokens": 9168,
+        "output_tokens": 444,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "c72712e72204ef254d4fb6c714fc72344b00182b9ebd65f061c0c1110a8ba7f3",
+        "reconstructed_time": false
+      },
+      "ocr3": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "f88e7b582999f0e2d3054a52247379dfb4817f9350e93522652dd7d22e94a81a",
+        "ms": 12656,
+        "input_tokens": 11703,
+        "output_tokens": 411,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "97ffe13404773b6770766f40b4ba850bfed1ceee3a1599ea8de6c1706d430884",
+        "reconstructed_time": false
+      },
+      "labels_sha256": "998dcfb52f5a39acc352a2094000431005edbfc401f8b9e4146e10d73d3eb90d"
+    },
+    {
+      "id": "dotnet_efcore_38115-009f4190",
+      "repo": "https://github.com/dotnet/efcore",
+      "pr_number": 38115,
+      "base": "fec5da438f8879ca73c9752683e323cda8be77e6",
+      "head": "009f41901ee1a943ce85425652bc454fe85d2278",
+      "reviewed_sha256": "2c0e00a5d1433949020c35ef7e08243090aa6ac5d955fa9a259a6f7b629500d8",
+      "url": "https://github.com/dotnet/efcore/pull/38115",
+      "references": [
+        0
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "2c0e00a5d1433949020c35ef7e08243090aa6ac5d955fa9a259a6f7b629500d8",
+        "ms": 1306,
+        "input_tokens": 1639,
+        "output_tokens": 9,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "6048f46dee3748e36dfc408b233f9fdb9338ddccd88581439acba4075b082721",
+        "reconstructed_time": false
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "2c0e00a5d1433949020c35ef7e08243090aa6ac5d955fa9a259a6f7b629500d8",
+        "ms": 54832,
+        "input_tokens": 7606,
+        "output_tokens": 848,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "aae65d2e3d0df15987f85fa2e777fb486b2075bd089fe8a4c515f4633d9cf28e",
+        "reconstructed_time": false
+      },
+      "ocr3": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "2c0e00a5d1433949020c35ef7e08243090aa6ac5d955fa9a259a6f7b629500d8",
+        "ms": 76625,
+        "input_tokens": 99032,
+        "output_tokens": 4241,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "6d37af0132ccd9ee49055a913d3dc7af8949eb1dd9a595745a9ee40ed583c3d0",
+        "reconstructed_time": false
+      },
+      "labels_sha256": "bb2daa129c4206e5c77490037c26f90495b5fdf544b503eae1807c82966d8ad7"
+    },
+    {
+      "id": "godaddy_antares_142-12f376d0",
+      "repo": "https://github.com/godaddy/antares",
+      "pr_number": 142,
+      "base": "f910afef727b67f484a672fcae7a94d86272aed9",
+      "head": "12f376d05689fdecb86096f51f7ab2f7169c3f0a",
+      "reviewed_sha256": "d33ecf35c5aa73041b5caa36a4dcab721bf48822ea9ac64e30a0bdd66a962d87",
+      "url": "https://github.com/godaddy/antares/pull/142",
+      "references": [
+        3
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "d33ecf35c5aa73041b5caa36a4dcab721bf48822ea9ac64e30a0bdd66a962d87",
+        "ms": 10571,
+        "input_tokens": 20759,
+        "output_tokens": 807,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "a398e9a4db8cee93f2da1b05a1e38e0f2af2c2165e220c22db6600c1b7b64871",
+        "reconstructed_time": false
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "d33ecf35c5aa73041b5caa36a4dcab721bf48822ea9ac64e30a0bdd66a962d87",
+        "ms": 53073,
+        "input_tokens": 31572,
+        "output_tokens": 2854,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "662b4086a1ed21de5cce79b4659c7253185c8bd52d9a86535a8466db6b622b80",
+        "reconstructed_time": false
+      },
+      "ocr3": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "d33ecf35c5aa73041b5caa36a4dcab721bf48822ea9ac64e30a0bdd66a962d87",
+        "ms": 216500,
+        "input_tokens": 281865,
+        "output_tokens": 12648,
+        "raw_count": 1,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "T",
+            "reason": "LegendProps 保留了 div 的 style，rootFlexProps 将它传给 Flex。Flex 在布局值之后合并 style，mergeObjects 用后值覆盖前值，因而 display 和 gap 确实可被覆盖。",
+            "path": "packages/@godaddy/antares/components/chart/legend/src/index.tsx",
+            "line": 75,
+            "blind_id": "C0"
+          }
+        ],
+        "result_sha256": "942b0cee4f1c0a88137adbb9ded1a31f667e8ed2b565fe21d55d937d9a4c080c",
+        "reconstructed_time": false
+      },
+      "labels_sha256": "d2e62a7f91c04d36cbe8e0095266f03b26793130ae8786bc98c269328bc1f682"
+    },
+    {
+      "id": "resplab_leap_48-fced0644",
+      "repo": "https://github.com/resplab/leap",
+      "pr_number": 48,
+      "base": "e7e2065f7e50e2525683947d6ec6e39d79ad2f4c",
+      "head": "fced06441c1e3969952312e13525ee355d7a9356",
+      "reviewed_sha256": "062d554fe460f5b75f3e9a6395b2c3c7d2c5e3a53e98ac2f8ee95d6b7e5185b4",
+      "url": "https://github.com/resplab/leap/pull/48",
+      "references": [
+        0
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "062d554fe460f5b75f3e9a6395b2c3c7d2c5e3a53e98ac2f8ee95d6b7e5185b4",
+        "ms": 4493,
+        "input_tokens": 2942,
+        "output_tokens": 224,
+        "raw_count": 1,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "F",
+            "reason": "utils.py 第 181 行先相减再转 float。control.py 第 165 行用默认 logistic.cdf，差值已是双精度，未给出会因该转换损失精度的实际调用。",
+            "path": "leap/utils.py",
+            "line": 181,
+            "blind_id": "C0"
+          }
+        ],
+        "result_sha256": "0e5bd63b5117ca6e97ecb380eb46a95ba127be207a464330d7ace2569b239dcc",
+        "reconstructed_time": false
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "062d554fe460f5b75f3e9a6395b2c3c7d2c5e3a53e98ac2f8ee95d6b7e5185b4",
+        "ms": 2640,
+        "input_tokens": 4011,
+        "output_tokens": 7,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "e71d890117a93c7de821d2b889c6a9673c30f93f11acb4c7c3ed41336ead9a5d",
+        "reconstructed_time": false
+      },
+      "ocr3": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "062d554fe460f5b75f3e9a6395b2c3c7d2c5e3a53e98ac2f8ee95d6b7e5185b4",
+        "ms": 33563,
+        "input_tokens": 33089,
+        "output_tokens": 1998,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "c7b916db0b52023617a78222de1c13bfe7a7d49fe3b95578ce589d05110d497e",
+        "reconstructed_time": false
+      },
+      "labels_sha256": "73c82ec7b30c9b7cf82fcfccc93b59df5df8afe96d5b84e9dbe2ff7942a4834c"
+    },
+    {
+      "id": "T-K-233_Actuator-Control_7-87a346b7",
+      "repo": "https://github.com/T-K-233/Actuator-Control",
+      "pr_number": 7,
+      "base": "963383f074645c7e813de775762395f9bc12d2f5",
+      "head": "87a346b7d0ed0d3b7ebcdce8a23453d8670e1964",
+      "reviewed_sha256": "e99fcd1f849873d91cde2d017149a0c8d433b818a8073fc216e90b1a4b44ed7f",
+      "url": "https://github.com/T-K-233/Actuator-Control/pull/7",
+      "references": [
+        0,
+        1,
+        4,
+        6,
+        16,
+        18
+      ],
+      "single": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "e99fcd1f849873d91cde2d017149a0c8d433b818a8073fc216e90b1a4b44ed7f",
+        "ms": 13906,
+        "input_tokens": 2562,
+        "output_tokens": 989,
+        "raw_count": 3,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "hit",
+            "reason": "robstride.py 第 339–343 行先清本地记录再发送。若 transmit 抛错，旧记录已丢且没有回滚。收到新故障帧时则会重新写入。",
+            "path": "actuator_control/robstride.py",
+            "line": 337,
+            "blind_id": "C0",
+            "reference": 16,
+            "in_range": false
+          },
+          {
+            "candidate": 1,
+            "judgment": "hit",
+            "reason": "普通状态帧在第 275 行按帧头更新缓存，第 277–278 行才检查长度并抛错，异常帧也会改变缓存。",
+            "path": "actuator_control/robstride.py",
+            "line": 263,
+            "blind_id": "C1",
+            "reference": 4,
+            "in_range": false
+          },
+          {
+            "candidate": 2,
+            "judgment": "X",
+            "reason": "评论最终认可现有处理，未提出可复现的错误。第 82–88 行按非空列表覆盖或移除记录，第 272–273 行更新后抛错。",
+            "path": "actuator_control/robstride.py",
+            "line": 260,
+            "blind_id": "C4"
+          }
+        ],
+        "result_sha256": "440f9233221a509eb715b37a4bf4c3916ccbed444cc9818c25707adad6cbc7bc",
+        "reconstructed_time": false
+      },
+      "repository": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "e99fcd1f849873d91cde2d017149a0c8d433b818a8073fc216e90b1a4b44ed7f",
+        "ms": 17187,
+        "input_tokens": 8095,
+        "output_tokens": 952,
+        "raw_count": 0,
+        "comments": [],
+        "result_sha256": "8d5a05e53ba7ae83688d5963a8a3d33211aaefc235dbb6201521f8dd33e5f2f1",
+        "reconstructed_time": false
+      },
+      "ocr3": {
+        "status": "complete",
+        "model": "xopdeepseekv4flash0731",
+        "reviewed_sha256": "e99fcd1f849873d91cde2d017149a0c8d433b818a8073fc216e90b1a4b44ed7f",
+        "ms": 146406,
+        "input_tokens": 120976,
+        "output_tokens": 9033,
+        "raw_count": 2,
+        "comments": [
+          {
+            "candidate": 0,
+            "judgment": "T",
+            "reason": "第 264–265 行只从故障载荷提取过压，普通帧头无此位。随后无标志的普通帧在第 275 行传入空列表，第 88 行移除旧记录。可证实缓存覆盖，无法据此认定设备仍故障。",
+            "path": "actuator_control/robstride.py",
+            "line": 275,
+            "blind_id": "C3"
+          },
+          {
+            "candidate": 1,
+            "judgment": "F",
+            "reason": "第 343 行仍会接收响应，第 272、275 行会重新写入上报的故障。仅凭固件忽略首字节，无法推出缓存会显示正常。",
+            "path": "actuator_control/robstride.py",
+            "line": 339,
+            "blind_id": "C2"
+          }
+        ],
+        "result_sha256": "be27fc87954f0e56b5323501d8ba68930e669a2f6da8c2c2fa34cffa990f29be",
+        "reconstructed_time": false
+      },
+      "labels_sha256": "5e8deb1e9e5eb38a8ca39e0a2e135155fe7a528aeb18385d47bd3a5572728adf"
+    }
+  ],
+  "gate": {
+    "passed": false,
+    "reasons": [
+      "Recall did not improve over single",
+      "Recall did not improve over ocr3"
+    ],
+    "arms": {
+      "single": {
+        "prs": 6,
+        "references": 11,
+        "comments": 4,
+        "counts": {
+          "F": 1,
+          "hit": 2,
+          "X": 1
+        },
+        "hits": 2,
+        "false_positives": 1,
+        "recall": 0.18181818181818182,
+        "exact_location_hits": 0,
+        "mean_seconds": 5.631333333333333,
+        "input_tokens": 35089,
+        "output_tokens": 2045,
+        "estimated_cny": 0.123672
+      },
+      "repository": {
+        "prs": 6,
+        "references": 11,
+        "comments": 0,
+        "counts": {},
+        "hits": 0,
+        "false_positives": 0,
+        "recall": 0.0,
+        "exact_location_hits": 0,
+        "mean_seconds": 40.89516666666667,
+        "input_tokens": 75381,
+        "output_tokens": 9043,
+        "estimated_cny": 0.30753
+      },
+      "ocr3": {
+        "prs": 6,
+        "references": 11,
+        "comments": 4,
+        "counts": {
+          "T": 3,
+          "F": 1
+        },
+        "hits": 0,
+        "false_positives": 1,
+        "recall": 0.0,
+        "exact_location_hits": 0,
+        "mean_seconds": 94.52866666666667,
+        "input_tokens": 606952,
+        "output_tokens": 33314,
+        "estimated_cny": 2.120682
+      }
+    }
+  },
+  "variant": "behavior-confirm",
+  "ocr_sha": "55cf505ded0af01f1e142ab34b47b81d121e92f5",
+  "model": "xopdeepseekv4flash0731"
+}

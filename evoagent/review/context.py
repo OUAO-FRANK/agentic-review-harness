@@ -2,16 +2,19 @@
 
 import ast
 import hashlib
+import re
+import subprocess
 from bisect import bisect_left
 from collections.abc import Iterable
 from heapq import heappop, heappush
 from io import StringIO
-from itertools import chain
+from itertools import chain, zip_longest
 from pathlib import Path
 
-from ..context_manager import estimate_tokens
+from ..context_manager import SYMBOL, estimate_tokens
 from ..repository_tools import read_repository_source
 from .tree_sitter_context import tree_sitter_spans
+from .planner import ChangePlanner
 from .types import ChangeSet, ContextBundle, ContextItem, ReviewGroup
 
 
@@ -197,3 +200,151 @@ class ContextBuilder:
                 break
             keep(*item)
         return ContextBundle(group.group_id, group.head_sha, budget, total, tuple(items))
+
+_SOURCE = {"py", "go", "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "java", "cs", "php",
+           "kt", "kts", "swift", "rs", "c", "cpp", "h", "rb", "vue", "svelte", "sql", "scala",
+           "json", "yaml", "yml", "toml", "css", "scss", "html", "razor"}
+_CALL = re.compile(r"\b([A-Za-z_]\w{3,})\s*\(")
+_COMMON = {"return", "function", "require", "import", "print", "range", "error", "catch",
+           "switch", "super", "test", "assert", "expect", "String", "StringBuilder"}
+
+
+def is_source_path(path: str) -> bool:
+    """Apply one source policy to both snapshot indexing and reference lookup."""
+    if not ChangePlanner.is_reviewable(path):
+        return False
+    file = Path(path)
+    suffix = file.suffix[1:].lower()
+    if file.name != "Dockerfile" and suffix not in _SOURCE | {"sh", "bash", "ps1"}:
+        return False
+    if file.stem.lower() in {"credentials", "secrets", "tokens"}:
+        return False
+    parts = file.parts
+    if suffix in {"yml", "yaml"} and parts[:2] == (".github", "workflows") and len(parts) == 3:
+        parts = parts[2:]
+    return not any(part.startswith(".") for part in parts)
+
+
+def _references(root, change, names):
+    """Find tracked callers, definitions and tests without loading the whole checkout."""
+    if not names:
+        return
+    entries = subprocess.check_output(
+        ["git", "-C", str(root), "ls-files", "--stage", "-z"], timeout=20,
+    )
+    changed = {item.path for item in change.files}
+    pattern = re.compile(r"(?<![\w-])(?:" + "|".join(map(re.escape, names)) + r")(?![\w-])")
+    scanned = 0
+    for entry in entries.split(b"\0"):
+        meta, _, raw_path = entry.partition(b"\t")
+        if not meta.startswith(b"100"):
+            continue
+        path = raw_path.decode("utf8", errors="replace")
+        if path in changed or not is_source_path(path):
+            continue
+        try:
+            size = (root / path).stat().st_size
+            if size > 300_000:
+                continue
+            scanned += size
+            if scanned > 32_000_000:
+                break
+            lines = read_repository_source(root, path).splitlines()
+        except (OSError, ValueError, RuntimeError, SyntaxError):
+            continue
+        for number, text in enumerate(lines, 1):
+            if len(text) <= 480 and pattern.search(text):
+                start = max(1, number - 2)
+                yield path, start, "\n".join(lines[start - 1:number + 3])
+                break
+
+
+def review_context(root, change, parsed, budget=3600, *, removed=()):
+    """Share real source excerpts across draft and verification calls. No labels are used."""
+    root = Path(root).resolve(strict=True)
+    if change.head_sha != "0" * 40:
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(root), *args], timeout=20).strip()
+        if git("rev-parse", "HEAD").decode() != change.head_sha or git("status", "--porcelain", "-uno"):
+            raise ValueError("Expected a clean checkout at the review head")
+    builder = ContextBuilder(root, change)
+    names = {}
+    evidence = []
+    spent = 0
+    # Existing consumers still call the old API after a rename.
+    for text in removed:
+        for name in SYMBOL.findall(text) + re.findall(r"--[a-zA-Z][\w-]+(?=\s*:)", text):
+            names.setdefault(name, None)
+    for item in parsed.added_lines:
+        for name in SYMBOL.findall(item.content):
+            names.setdefault(name, None)
+    for item in parsed.added_lines:
+        for name in _CALL.findall(item.content):
+            if name not in _COMMON and len(name) >= 4:
+                names.setdefault(name, None)
+    for group in ChangePlanner().plan(change):
+        if spent >= budget // 2:
+            break
+        bundle = builder.build(group, min(650, budget // 2 - spent))
+        for part in bundle.items:
+            if part.reason == "changed-line" or len(part.content.splitlines()) < 2:
+                continue
+            evidence.append({"path": part.path, "line": part.start_line, "reason": part.reason,
+                             "text": part.content})
+            spent += part.estimated_tokens
+            for name in SYMBOL.findall(part.content):
+                names.setdefault(name, None)
+
+    tests, callers = [], []
+    for path, start, text in _references(root, change, list(names)[:64]):
+        is_test = any(token in path.lower() for token in ("test", "spec.", "fixture"))
+        (tests if is_test else callers).append({
+            "path": path, "line": start, "reason": "related-test" if is_test else "symbol-use", "text": text,
+        })
+        if len(tests) >= 24 and len(callers) >= 24:
+            break
+    # Reserve space for both tests and callers before spending the remaining budget.
+    for pair in zip_longest(callers, tests):
+        for snippet in pair:
+            if snippet is None:
+                continue
+            cost = estimate_tokens(snippet)
+            if spent + cost > budget:
+                continue
+            evidence.append(snippet)
+            spent += cost
+            if len(evidence) >= 24 or budget - spent < 25:
+                return evidence
+    return evidence
+
+
+def challenge_context(root, change, drafts):
+    """Read the head around actual proposals, then look for unchanged callers or guard definitions."""
+    root = Path(root)
+    symbols = {}
+    excerpts = []
+    used = set()
+    for draft in drafts:
+        path, line = draft["path"], draft["line"]
+        if (path, line) in used or not ChangePlanner.is_reviewable(path):
+            continue
+        used.add((path, line))
+        try:
+            lines = read_repository_source(root, path).splitlines()
+        except (OSError, ValueError, RuntimeError, SyntaxError):
+            continue
+        if not 1 <= line <= len(lines):
+            continue
+        start = max(1, line - 14)
+        window = lines[start - 1:line + 14]
+        for code in [lines[line - 1], *reversed(lines[start - 1:line - 1])]:
+            for name in SYMBOL.findall(code) + _CALL.findall(code):
+                if name not in _COMMON:
+                    symbols.setdefault(name, None)
+        excerpts.append({"path": path, "line": start, "reason": "guard-window",
+                         "text": "\n".join(row if len(row) < 400 else "" for row in window)})
+    for path, number, text in _references(root, change, list(symbols)[:32]):
+        excerpts.append({"path": path, "line": number, "text": text, "reason": "cross-check"})
+        if len(excerpts) >= len(used) + 12:
+            break
+    return excerpts

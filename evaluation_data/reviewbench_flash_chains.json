@@ -1,0 +1,29 @@
+{
+  "revision": "64281f31df0863f584544d481463d9efe14d8dfb",
+  "samples": {
+    "Marvell-Consulting_statswales-frontend_626-30ba27a5": {
+      "diff_sha256": "e2cdb8013a56695256195a1c92a9c4f380431ea82f1244b5ffbd2131c83e00ab",
+      "labels_sha256": "55cbf9e498ee82722fcc10a006fb901c1d7a2c20867a353ebf4f9f1335686d00"
+    },
+    "YasserShkeir_django-smart-ratelimit_25-d7c5c7c2": {
+      "diff_sha256": "eb677ff705df5addc90abafece7a9c24cb21e33b88221b95a1a1795a2467f2cc",
+      "labels_sha256": "fd75ea0113a2e1736ac3ea03427206da943990f4ff8f6d92b9a6b075f990aa39"
+    },
+    "namehash_ensnode_1938-73085b32": {
+      "diff_sha256": "d15d6f10350552d0a9714a79187ccc045b54c54aa26bf5667e96e5ef4582989b",
+      "labels_sha256": "b95a997558398d0435e412695bdb5b4a1c3a357527471783fe212422ef6695bb"
+    },
+    "gagneurlab_PROTRIDER_10-b462b109": {
+      "diff_sha256": "bb840e98cac59a8ab726db6636512ede820472cddd4d0034d3a8b45263939fb3",
+      "labels_sha256": "984d51d1f3a8ba6b6e5884ad5d61a0d5d30a271867536b16f6387fa8726ab6c7"
+    },
+    "CommunityToolkit_Maui_3181-1e8d2e2f": {
+      "diff_sha256": "9fc256dc5db4398a49aaa8110ec05c60ed355914f878c5a7d338a155d58df797",
+      "labels_sha256": "8dd1908ea9b42c6acdcef0e8d5ec0778f78406356a354c36cf45c39fc92e667f"
+    },
+    "superhighfives_pika_200-b227aff0": {
+      "diff_sha256": "61836e6d849df1ab2d0ca62b6d32c402ec9193eeb99d7b2527a6978a06c9e57a",
+      "labels_sha256": "6dbbbfb3cb86ce3f6c232d110c1d7afb150594ae57c6d283b462bc2399d0143c"
+    }
+  }
+}

@@ -1,11 +1,16 @@
 """Convert worker, critic and lead responses into publishable finding candidates."""
 
+import ast
+import hashlib
 import json
+import textwrap
+import time
 from typing import Dict, Iterable, List
 
 from ..diff_parser import ParsedDiff
 from ..finding_identity import canonical_identity
 from ..models import Finding, Severity
+from ..telemetry import ExecutionLedger
 
 
 def _evidence_by_id(observations: List[dict]) -> Dict[str, dict]:
@@ -157,3 +162,51 @@ def accepted_findings(decision, candidates):
         _adjust_confidence(finding, adjustments.get(index, 0))
         accepted.append(finding)
     return accepted
+
+
+def attach_diff_ast_evidence(
+    findings: List[Finding], parsed: ParsedDiff, ledger: ExecutionLedger,
+) -> int:
+    lines = {(item.path, item.line): item.content for item in parsed.added_lines}
+    scans = 0
+    for finding in findings:
+        if finding.severity not in {Severity.CRITICAL, Severity.HIGH}:
+            continue
+        source = lines.get((finding.path, finding.line), "")
+        if not finding.path.endswith(".py") or not source.strip():
+            continue
+        started = time.monotonic()
+        try:
+            tree = ast.parse(textwrap.dedent(source))
+            structures = [
+                type(node).__name__ for node in ast.walk(tree)
+                if isinstance(node, (ast.Call, ast.Assign, ast.AnnAssign, ast.keyword))
+            ]
+            supported = bool(structures)
+            payload = {
+                "path": finding.path, "line": finding.line,
+                "valid_python_ast": True, "structures": structures,
+                "rule_id": finding.rule_id,
+            }
+        except SyntaxError as exc:
+            supported = False
+            payload = {
+                "path": finding.path, "line": finding.line,
+                "valid_python_ast": False, "error": str(exc),
+            }
+        ledger.record_tool(
+            "agentic-scanner", "diff-ast-analyze",
+            {"path": finding.path, "line": finding.line}, supported,
+            int((time.monotonic() - started) * 1000), payload,
+            "" if supported else payload.get("error", "no relevant AST structure"),
+        )
+        scans += 1
+        if supported:
+            rendered = json.dumps(payload, sort_keys=True)
+            finding.evidence_refs.append({
+                "evidence_id": "diff-ast:%s" % hashlib.sha256(
+                    rendered.encode("utf-8")
+                ).hexdigest()[:16],
+                "tool": "diff-ast-analyze", **payload,
+            })
+    return scans

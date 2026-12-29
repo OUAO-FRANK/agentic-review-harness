@@ -135,6 +135,9 @@ class Settings:
     evaluation_min_public_prs: int = 300
     evaluation_min_f1_improvement: float = 0.03
     evaluation_min_high_risk_improvement: float = 0.05
+    contract_review: bool = False
+    contract_repository: str = ""
+    contract_checkout: str = ""
 
     def resolved_llm(self) -> Dict[str, object]:
         """Resolve a named provider to the existing OpenAI-compatible transport."""
@@ -243,6 +246,9 @@ class Settings:
             github_webhook_secret=os.getenv("EVOAGENT_GITHUB_WEBHOOK_SECRET", ""),
             github_token=os.getenv("EVOAGENT_GITHUB_TOKEN", ""),
             auto_post_review=_bool("EVOAGENT_AUTO_POST_REVIEW"),
+            contract_review=_bool("EVOAGENT_CONTRACT_REVIEW"),
+            contract_repository=os.getenv("EVOAGENT_CONTRACT_REPOSITORY", ""),
+            contract_checkout=os.getenv("EVOAGENT_CONTRACT_CHECKOUT", ""),
             database_url=os.getenv("EVOAGENT_DATABASE_URL", ""),
             redis_url=os.getenv("EVOAGENT_REDIS_URL", ""),
             async_workers=_int("EVOAGENT_ASYNC_WORKERS", 2),

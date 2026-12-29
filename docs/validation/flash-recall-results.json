@@ -1,0 +1,2000 @@
+[
+  {
+    "version": 1,
+    "model": "xopdeepseekv4flash0731",
+    "manifest": "reviewbench_flash_recall.json",
+    "sha256": "71a211ca4ac692a5c593687a29af230643d6a1f5b428b7d15e101fbb40e72055",
+    "pr_count": 11,
+    "issues": 71,
+    "single": {
+      "input_tokens": 119387,
+      "output_tokens": 13233,
+      "calls": 11,
+      "ms": 182653,
+      "mean_ms": 16604.81818181818,
+      "median_ms": 15412,
+      "p95_ms": 22603,
+      "estimated_cny": 0.477258,
+      "positions": 5,
+      "comments": 29,
+      "audit": {
+        "excluded": 2,
+        "unresolved": 17,
+        "false": 6,
+        "reference": 1,
+        "duplicate": 3
+      }
+    },
+    "contracts": {
+      "input_tokens": 183564,
+      "output_tokens": 6467,
+      "calls": 29,
+      "ms": 127626,
+      "mean_ms": 11602.363636363636,
+      "median_ms": 6180,
+      "p95_ms": 34861,
+      "estimated_cny": 0.608895,
+      "positions": 3,
+      "comments": 6,
+      "audit": {
+        "false": 3,
+        "unresolved": 3
+      }
+    },
+    "cases": [
+      {
+        "id": "haoling_diary-notebook-blog-transformer_24-876934a6",
+        "url": "https://github.com/haoling/diary-notebook-blog-transformer/pull/24",
+        "labels": [
+          2,
+          3,
+          5,
+          6,
+          9,
+          21,
+          23
+        ],
+        "single": {
+          "ms": 14287,
+          "calls": 1,
+          "input_tokens": 5678,
+          "output_tokens": 991,
+          "positions": [
+            {
+              "candidate": 2,
+              "reference": 5
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/lib/drive-client.ts:30",
+              "classification": "excluded",
+              "reference": null,
+              "note": "excluded"
+            },
+            {
+              "index": 1,
+              "anchor": "src/lib/drive-client.ts:111",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "200 空正文的接口约定未给出"
+            },
+            {
+              "index": 2,
+              "anchor": "src/lib/drive-client.ts:170",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "全量收集可增大内存，但与参考的混入其他数据不同"
+            },
+            {
+              "index": 3,
+              "anchor": "src/lib/drive-client.ts:37",
+              "classification": "excluded",
+              "reference": null,
+              "note": "excluded"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 10757,
+          "calls": 2,
+          "input_tokens": 12120,
+          "output_tokens": 651,
+          "positions": [],
+          "comments": [],
+          "drafts": 3,
+          "invalid": 0,
+          "votes": {
+            "unproven": 3
+          },
+          "rejected": 0
+        }
+      },
+      {
+        "id": "brexhq_CrabTrap_15-5ef0884c",
+        "url": "https://github.com/brexhq/CrabTrap/pull/15",
+        "labels": [
+          0,
+          1,
+          2,
+          3,
+          19,
+          20,
+          21
+        ],
+        "single": {
+          "ms": 9609,
+          "calls": 1,
+          "input_tokens": 6915,
+          "output_tokens": 739,
+          "positions": [
+            {
+              "candidate": 0,
+              "reference": 1
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "internal/admin/api.go:325",
+              "classification": "false",
+              "reference": null,
+              "note": "原解释明确承认错误已处理"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 17240,
+          "calls": 3,
+          "input_tokens": 14397,
+          "output_tokens": 879,
+          "positions": [
+            {
+              "candidate": 1,
+              "reference": 2
+            },
+            {
+              "candidate": 0,
+              "reference": 19
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "internal/admin/api.go:325",
+              "classification": "false",
+              "reference": null,
+              "note": "第 340 行计算包含偏移量，示例遗漏了这一项"
+            },
+            {
+              "index": 1,
+              "anchor": "internal/admin/api.go:331",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "识别出吞错，但错误地断言独立统计一定返回零"
+            },
+            {
+              "index": 2,
+              "anchor": "web/src/components/AuditTrail.tsx:426",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "第 416 行有原始记录兜底，尚需核实列表包含的字段"
+            }
+          ],
+          "drafts": 4,
+          "invalid": 0,
+          "votes": {
+            "supported": 3,
+            "unproven": 1
+          },
+          "rejected": 0
+        }
+      },
+      {
+        "id": "LittleAndi_FileHorizon_19-958f48b3",
+        "url": "https://github.com/LittleAndi/FileHorizon/pull/19",
+        "labels": [
+          0,
+          5,
+          13
+        ],
+        "single": {
+          "ms": 12657,
+          "calls": 1,
+          "input_tokens": 12152,
+          "output_tokens": 976,
+          "positions": [],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/FileHorizon.Application/Common/CompressionHelper.cs:60",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "缺少大载荷上界和进程资源限制"
+            },
+            {
+              "index": 1,
+              "anchor": "src/FileHorizon.Application/Common/CompressionHelper.cs:60",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "与上一条重复，未证明实际触发条件"
+            },
+            {
+              "index": 2,
+              "anchor": "src/FileHorizon.Application/Common/CompressionHelper.cs:25",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "输出占用随数据增长，未见实际超限"
+            },
+            {
+              "index": 3,
+              "anchor": "src/FileHorizon.Application/Common/CompressionHelper.cs:18",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "取消时先分配对象，未证实可观察回归"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 24411,
+          "calls": 4,
+          "input_tokens": 25978,
+          "output_tokens": 1443,
+          "positions": [],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/FileHorizon.Application/Infrastructure/Messaging/ServiceBus/AzureServiceBusFileContentPublisher.cs:138",
+              "classification": "false",
+              "reference": null,
+              "note": "第 159 行传入压缩标志，且重试不重新压缩"
+            }
+          ],
+          "drafts": 6,
+          "invalid": 0,
+          "votes": {
+            "supported": 4,
+            "contradicted": 2
+          },
+          "rejected": 3
+        }
+      },
+      {
+        "id": "fentas_b_136-6423e610",
+        "url": "https://github.com/fentas/b/pull/136",
+        "labels": [
+          0,
+          1,
+          2,
+          4,
+          5,
+          19,
+          20,
+          21,
+          24,
+          25,
+          26
+        ],
+        "single": {
+          "ms": 21190,
+          "calls": 1,
+          "input_tokens": 9999,
+          "output_tokens": 1558,
+          "positions": [],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "pkg/env/pin.go:96",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "解析失败保留 pending，实际覆盖还取决于外层"
+            },
+            {
+              "index": 1,
+              "anchor": "pkg/env/pin.go:139",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "冲突时写回与后续恢复条件未核实"
+            },
+            {
+              "index": 2,
+              "anchor": "pkg/env/pin.go:151",
+              "classification": "false",
+              "reference": null,
+              "note": "第 131 行已处理空文档并合成映射"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 3496,
+          "calls": 2,
+          "input_tokens": 10580,
+          "output_tokens": 14,
+          "positions": [],
+          "comments": [],
+          "drafts": 0,
+          "invalid": 0,
+          "votes": {},
+          "rejected": 0
+        }
+      },
+      {
+        "id": "Mirkiux_featkit_17-de0187b0",
+        "url": "https://github.com/Mirkiux/featkit/pull/17",
+        "labels": [
+          0,
+          1,
+          2,
+          3,
+          5,
+          6,
+          8,
+          12,
+          14,
+          22,
+          23,
+          26,
+          27,
+          28,
+          29
+        ],
+        "single": {
+          "ms": 15412,
+          "calls": 1,
+          "input_tokens": 9392,
+          "output_tokens": 1261,
+          "positions": [
+            {
+              "candidate": 3,
+              "reference": 3
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/featkit/generators/pyspark/databricks.py:330",
+              "classification": "reference",
+              "reference": 1,
+              "note": "未提供窗口时使用未赋值的局部变量，直接调用路径，常规构造有保护"
+            },
+            {
+              "index": 1,
+              "anchor": "src/featkit/generators/pyspark/databricks.py:345",
+              "classification": "duplicate",
+              "reference": null,
+              "note": "与同组第 0 条同因"
+            },
+            {
+              "index": 2,
+              "anchor": "src/featkit/generators/pyspark/databricks.py:350",
+              "classification": "duplicate",
+              "reference": null,
+              "note": "与同组第 0 条同因"
+            },
+            {
+              "index": 3,
+              "anchor": "src/featkit/generators/pyspark/databricks.py:333",
+              "classification": "duplicate",
+              "reference": null,
+              "note": "与同组第 0 条同因"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 3757,
+          "calls": 2,
+          "input_tokens": 10154,
+          "output_tokens": 14,
+          "positions": [],
+          "comments": [],
+          "drafts": 0,
+          "invalid": 0,
+          "votes": {},
+          "rejected": 0
+        }
+      },
+      {
+        "id": "edercnj_ia-dev-environment_202-7e51d062",
+        "url": "https://github.com/edercnj/ia-dev-environment/pull/202",
+        "labels": [
+          0,
+          2,
+          3,
+          6,
+          23
+        ],
+        "single": {
+          "ms": 17123,
+          "calls": 1,
+          "input_tokens": 10209,
+          "output_tokens": 1137,
+          "positions": [],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "java/src/main/resources/targets/claude/skills/core/x-story-plan/SKILL.md:296",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "未证实另一套层级定义"
+            },
+            {
+              "index": 1,
+              "anchor": "java/src/main/resources/targets/claude/skills/core/x-dev-lifecycle/SKILL.md:670",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "未证明并行写同一份状态"
+            },
+            {
+              "index": 2,
+              "anchor": "java/src/main/resources/targets/claude/skills/core/x-story-plan/SKILL.md:76",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "没有展示一组实际冲突目录"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 6180,
+          "calls": 3,
+          "input_tokens": 10761,
+          "output_tokens": 21,
+          "positions": [],
+          "comments": [],
+          "drafts": 0,
+          "invalid": 0,
+          "votes": {},
+          "rejected": 0
+        }
+      },
+      {
+        "id": "Tzeusy_butlers_1021-403e15fe",
+        "url": "https://github.com/Tzeusy/butlers/pull/1021",
+        "labels": [],
+        "single": {
+          "ms": 13174,
+          "calls": 1,
+          "input_tokens": 5769,
+          "output_tokens": 1048,
+          "positions": [],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "tests/daemon/test_daemon.py:270",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "未指明新增代码里真实混淆的查询"
+            },
+            {
+              "index": 1,
+              "anchor": "tests/daemon/test_daemon.py:256",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "缺少执行其他操作的路径"
+            },
+            {
+              "index": 2,
+              "anchor": "tests/daemon/test_daemon.py:260",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "未见退出上下文未释放连接的证据"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 1680,
+          "calls": 1,
+          "input_tokens": 5624,
+          "output_tokens": 7,
+          "positions": [],
+          "comments": [],
+          "drafts": 0,
+          "invalid": 0,
+          "votes": {},
+          "rejected": 0
+        }
+      },
+      {
+        "id": "wirechat_wirechat_183-6e3156e7",
+        "url": "https://github.com/wirechat/wirechat/pull/183",
+        "labels": [
+          0,
+          1,
+          14,
+          16,
+          17
+        ],
+        "single": {
+          "ms": 21893,
+          "calls": 1,
+          "input_tokens": 16061,
+          "output_tokens": 1461,
+          "positions": [
+            {
+              "candidate": 0,
+              "reference": 0
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "resources/views/livewire/chat/partials/body.blade.php:100",
+              "classification": "false",
+              "reference": null,
+              "note": "第二次设为 false 无法推出丢失恢复"
+            },
+            {
+              "index": 1,
+              "anchor": "resources/views/livewire/chat/partials/body.blade.php:120",
+              "classification": "false",
+              "reference": null,
+              "note": "109 行阻止并发进入，112 行先设置标志"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 18142,
+          "calls": 4,
+          "input_tokens": 32503,
+          "output_tokens": 912,
+          "positions": [],
+          "comments": [],
+          "drafts": 4,
+          "invalid": 0,
+          "votes": {
+            "unproven": 4
+          },
+          "rejected": 0
+        }
+      },
+      {
+        "id": "s205109_AHKFlowApp_35-9ec13217",
+        "url": "https://github.com/s205109/AHKFlowApp/pull/35",
+        "labels": [
+          0,
+          1,
+          2,
+          4
+        ],
+        "single": {
+          "ms": 13663,
+          "calls": 1,
+          "input_tokens": 12850,
+          "output_tokens": 860,
+          "positions": [
+            {
+              "candidate": 0,
+              "reference": 2
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/Backend/AHKFlowApp.Infrastructure/Migrations/20260407204315_Initial.cs:31",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "是否自动处理标识列取决于迁移提供方"
+            },
+            {
+              "index": 1,
+              "anchor": "tests/AHKFlowApp.Infrastructure.Tests/Persistence/TestMessageTests.cs:25",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "未证明数据库名会追加足够长的后缀"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 4914,
+          "calls": 3,
+          "input_tokens": 13476,
+          "output_tokens": 21,
+          "positions": [],
+          "comments": [],
+          "drafts": 0,
+          "invalid": 0,
+          "votes": {},
+          "rejected": 0
+        }
+      },
+      {
+        "id": "Nixbug_entebus-web-executive_120-630b29d5",
+        "url": "https://github.com/Nixbug/entebus-web-executive/pull/120",
+        "labels": [
+          1,
+          4,
+          7,
+          22,
+          26,
+          30,
+          31,
+          33,
+          34
+        ],
+        "single": {
+          "ms": 22603,
+          "calls": 1,
+          "input_tokens": 18162,
+          "output_tokens": 1551,
+          "positions": [],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/lib/components/DynamicDetailSidebar.svelte:529",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "未证实存在传入空数据的调用"
+            },
+            {
+              "index": 1,
+              "anchor": "src/lib/components/company-components/LocationMapModal.svelte:37",
+              "classification": "false",
+              "reference": null,
+              "note": "回调已用可选链"
+            },
+            {
+              "index": 2,
+              "anchor": "src/routes/company/+page.svelte:100",
+              "classification": "false",
+              "reference": null,
+              "note": "解释自行确认数组与空值分支有保护"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 34861,
+          "calls": 4,
+          "input_tokens": 36114,
+          "output_tokens": 2498,
+          "positions": [
+            {
+              "candidate": 0,
+              "reference": 1
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/routes/company/+page.svelte:83",
+              "classification": "false",
+              "reference": null,
+              "note": "非末页仍有数据，不能推出多出一页"
+            },
+            {
+              "index": 1,
+              "anchor": "src/routes/company/+page.svelte:89",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "未核实未知枚举值是否在接口范围内"
+            }
+          ],
+          "drafts": 10,
+          "invalid": 0,
+          "votes": {
+            "contradicted": 4,
+            "supported": 4,
+            "unproven": 2
+          },
+          "rejected": 2
+        }
+      },
+      {
+        "id": "Waferguard_waferguard-ml_17-62d4f66f",
+        "url": "https://github.com/Waferguard/waferguard-ml/pull/17",
+        "labels": [
+          6,
+          23,
+          26,
+          27,
+          31
+        ],
+        "single": {
+          "ms": 21042,
+          "calls": 1,
+          "input_tokens": 12200,
+          "output_tokens": 1651,
+          "positions": [],
+          "comments": []
+        },
+        "contracts": {
+          "ms": 2188,
+          "calls": 1,
+          "input_tokens": 11857,
+          "output_tokens": 7,
+          "positions": [],
+          "comments": [],
+          "drafts": 0,
+          "invalid": 0,
+          "votes": {},
+          "rejected": 0
+        }
+      }
+    ]
+  },
+  {
+    "version": 2,
+    "model": "xopdeepseekv4flash0731",
+    "manifest": "reviewbench_flash_confirm.json",
+    "sha256": "003201296108e9d9f4de70648a7a95a39fa81d3aa8b4584e030091817be6f217",
+    "pr_count": 10,
+    "issues": 40,
+    "single": {
+      "input_tokens": 84337,
+      "output_tokens": 10473,
+      "calls": 10,
+      "ms": 191281,
+      "mean_ms": 19128.1,
+      "median_ms": 15630.0,
+      "p95_ms": 57149,
+      "estimated_cny": 0.347268,
+      "positions": 4,
+      "comments": 27,
+      "audit": {
+        "unresolved": 14,
+        "false": 12,
+        "reference": 1
+      }
+    },
+    "contracts": {
+      "input_tokens": 183003,
+      "output_tokens": 15178,
+      "calls": 20,
+      "ms": 235564,
+      "mean_ms": 23556.4,
+      "median_ms": 23274.5,
+      "p95_ms": 33663,
+      "estimated_cny": 0.685611,
+      "positions": 2,
+      "comments": 8,
+      "audit": {
+        "unresolved": 8
+      }
+    },
+    "cases": [
+      {
+        "id": "Tzeusy_butlers_997-6890b2bc",
+        "url": "https://github.com/Tzeusy/butlers/pull/997",
+        "labels": [
+          0,
+          1,
+          2,
+          3,
+          5,
+          6,
+          15,
+          17,
+          19,
+          20
+        ],
+        "single": {
+          "ms": 57149,
+          "calls": 1,
+          "input_tokens": 15465,
+          "output_tokens": 1179,
+          "positions": [],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/butlers/api/routers/qa.py:1080",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "缺少数据库字段类型和时区设置"
+            },
+            {
+              "index": 1,
+              "anchor": "src/butlers/api/routers/qa.py:1100",
+              "classification": "false",
+              "reference": null,
+              "note": "模型自己说明分母已有大于零保护"
+            },
+            {
+              "index": 2,
+              "anchor": "src/butlers/api/routers/qa.py:1115",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "两次查询下界公式相同，列类型与隐式转换未证实"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 23592,
+          "calls": 2,
+          "input_tokens": 33417,
+          "output_tokens": 1805,
+          "positions": [],
+          "comments": [],
+          "drafts": 6,
+          "invalid": 0,
+          "votes": {
+            "contradicted": 6
+          },
+          "rejected": 0
+        }
+      },
+      {
+        "id": "konturio_disaster-ninja-fe_1081-d2c0c636",
+        "url": "https://github.com/konturio/disaster-ninja-fe/pull/1081",
+        "labels": [
+          0,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          23
+        ],
+        "single": {
+          "ms": 16783,
+          "calls": 1,
+          "input_tokens": 12310,
+          "output_tokens": 1054,
+          "positions": [],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/utils/bivariate/bivariateToMultivariate.ts:34",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "没有给出缺失 steps 的可达数据"
+            },
+            {
+              "index": 1,
+              "anchor": "src/core/logical_layers/renderers/MCDARenderer/MCDARenderer.tsx:17",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "父类是否处理 null 未证实"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 23070,
+          "calls": 2,
+          "input_tokens": 25392,
+          "output_tokens": 1591,
+          "positions": [],
+          "comments": [],
+          "drafts": 6,
+          "invalid": 0,
+          "votes": {
+            "unproven": 3,
+            "contradicted": 3
+          },
+          "rejected": 0
+        }
+      },
+      {
+        "id": "konturio_disaster-ninja-fe_1128-421e2dbe",
+        "url": "https://github.com/konturio/disaster-ninja-fe/pull/1128",
+        "labels": [
+          1
+        ],
+        "single": {
+          "ms": 9930,
+          "calls": 1,
+          "input_tokens": 3790,
+          "output_tokens": 746,
+          "positions": [
+            {
+              "candidate": 1,
+              "reference": 1
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/views/Map/Map.tsx:112",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "不能确认依赖加载失败是本次特有问题"
+            },
+            {
+              "index": 1,
+              "anchor": "src/features/zoom_to/index.tsx:20",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "辅助函数是否处理空值未知，与图标不一致"
+            },
+            {
+              "index": 2,
+              "anchor": "src/features/zoom_to/index.tsx:31",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "未证明再次分发会导致错误转换"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 20147,
+          "calls": 2,
+          "input_tokens": 7971,
+          "output_tokens": 1316,
+          "positions": [],
+          "comments": [],
+          "drafts": 6,
+          "invalid": 0,
+          "votes": {
+            "contradicted": 3,
+            "unproven": 3
+          },
+          "rejected": 0
+        }
+      },
+      {
+        "id": "konturio_disaster-ninja-fe_1203-65f8e8d6",
+        "url": "https://github.com/konturio/disaster-ninja-fe/pull/1203",
+        "labels": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          7,
+          12
+        ],
+        "single": {
+          "ms": 14477,
+          "calls": 1,
+          "input_tokens": 2837,
+          "output_tokens": 1051,
+          "positions": [],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/widgets/FocusedGeometryEditor/index.ts:55",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "声称控件状态未恢复，补丁无法确认异常处理全貌，也没指出几何数据丢失"
+            },
+            {
+              "index": 1,
+              "anchor": "src/widgets/FocusedGeometryEditor/index.ts:60",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "没有证据表明对话框会返回列举范围外的值"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 25869,
+          "calls": 2,
+          "input_tokens": 6807,
+          "output_tokens": 1512,
+          "positions": [],
+          "comments": [],
+          "drafts": 6,
+          "invalid": 0,
+          "votes": {
+            "contradicted": 4,
+            "unproven": 2
+          },
+          "rejected": 0
+        }
+      },
+      {
+        "id": "konturio_disaster-ninja-fe_1234-2271e590",
+        "url": "https://github.com/konturio/disaster-ninja-fe/pull/1234",
+        "labels": [
+          10
+        ],
+        "single": {
+          "ms": 8921,
+          "calls": 1,
+          "input_tokens": 2568,
+          "output_tokens": 690,
+          "positions": [],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/components/SimpleLegend/SimpleLegend.tsx:17",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "缺少样式缺失的有效输入"
+            },
+            {
+              "index": 1,
+              "anchor": "src/components/SimpleLegend/icons/CircleIcon.tsx:20",
+              "classification": "false",
+              "reference": null,
+              "note": "原实现已经访问同一对象，未指出新增可达失败"
+            },
+            {
+              "index": 2,
+              "anchor": "src/components/SimpleLegend/SimpleLegend.tsx:58",
+              "classification": "false",
+              "reference": null,
+              "note": "对象展开可忽略 undefined，不会因此抛出异常"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 21091,
+          "calls": 2,
+          "input_tokens": 6188,
+          "output_tokens": 1400,
+          "positions": [],
+          "comments": [],
+          "drafts": 5,
+          "invalid": 0,
+          "votes": {
+            "contradicted": 5
+          },
+          "rejected": 0
+        }
+      },
+      {
+        "id": "konturio_disaster-ninja-fe_1237-09807d0d",
+        "url": "https://github.com/konturio/disaster-ninja-fe/pull/1237",
+        "labels": [
+          0,
+          1
+        ],
+        "single": {
+          "ms": 11327,
+          "calls": 1,
+          "input_tokens": 1585,
+          "output_tokens": 801,
+          "positions": [],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/features/event_episodes/components/EpisodesTimeline/EpisodesTimeline.tsx:84",
+              "classification": "reference",
+              "reference": 0,
+              "note": "引用晚于 effect 就绪，依赖项没变时选择和定位不会重放，与标注 0 的重新挂载属于同一原因"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 13284,
+          "calls": 2,
+          "input_tokens": 3887,
+          "output_tokens": 710,
+          "positions": [
+            {
+              "candidate": 0,
+              "reference": 0
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/features/event_episodes/components/EpisodesTimeline/EpisodesTimeline.tsx:89",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "初始按已有选择定位不等于覆盖不同选择"
+            }
+          ],
+          "drafts": 3,
+          "invalid": 0,
+          "votes": {
+            "supported": 1,
+            "unproven": 1,
+            "contradicted": 1
+          },
+          "rejected": 0
+        }
+      },
+      {
+        "id": "psalm_psalm-plugin-laravel_642-a867cca3",
+        "url": "https://github.com/psalm/psalm-plugin-laravel/pull/642",
+        "labels": [],
+        "single": {
+          "ms": 24565,
+          "calls": 1,
+          "input_tokens": 14031,
+          "output_tokens": 1349,
+          "positions": [],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/Handlers/Magic/MethodForwardingHandler.php:47",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "缺不同分析任务复用进程且初始化未覆盖的证据"
+            },
+            {
+              "index": 1,
+              "anchor": "src/Handlers/Magic/MethodForwardingHandler.php:111",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "推断依赖未展示的插件调用顺序"
+            },
+            {
+              "index": 2,
+              "anchor": "src/Handlers/Magic/ReturnTypeResolver.php:76",
+              "classification": "false",
+              "reference": null,
+              "note": "解析器在泛型参数为空时提前返回"
+            },
+            {
+              "index": 3,
+              "anchor": "src/Handlers/Magic/MethodForwardingHandler.php:211",
+              "classification": "false",
+              "reference": null,
+              "note": "源类型声明的方法存在前置跳过逻辑"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 22980,
+          "calls": 2,
+          "input_tokens": 30611,
+          "output_tokens": 1638,
+          "positions": [],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/Handlers/Magic/ReturnTypeResolver.php:72",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "泛型为空时返回 null 符合本地文档，未核实框架最终推断"
+            },
+            {
+              "index": 1,
+              "anchor": "src/Handlers/Magic/MethodForwardingHandler.php:114",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "源码声明方法优先，未证明其自身返回类型有误"
+            }
+          ],
+          "drafts": 6,
+          "invalid": 0,
+          "votes": {
+            "supported": 3,
+            "contradicted": 3
+          },
+          "rejected": 1
+        }
+      },
+      {
+        "id": "scorbo2_ext-sn-statistics_15-05bd0901",
+        "url": "https://github.com/scorbo2/ext-sn-statistics/pull/15",
+        "labels": [
+          0,
+          1,
+          4,
+          8
+        ],
+        "single": {
+          "ms": 18467,
+          "calls": 1,
+          "input_tokens": 6152,
+          "output_tokens": 1434,
+          "positions": [
+            {
+              "candidate": 1,
+              "reference": 0
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/main/java/ca/corbett/snotes/extensions/statistics/charts/MonthChart.java:78",
+              "classification": "false",
+              "reference": null,
+              "note": "71–79 行空数据与初始化分支互斥"
+            },
+            {
+              "index": 1,
+              "anchor": "src/main/java/ca/corbett/snotes/extensions/statistics/charts/MonthChart.java:130",
+              "classification": "false",
+              "reference": null,
+              "note": "循环变量每天递增，最多 31 次"
+            },
+            {
+              "index": 2,
+              "anchor": "src/main/java/ca/corbett/snotes/extensions/statistics/charts/MonthChart.java:130",
+              "classification": "false",
+              "reference": null,
+              "note": "每周换行，31 天落在六行范围内"
+            },
+            {
+              "index": 3,
+              "anchor": "src/main/java/ca/corbett/snotes/extensions/statistics/charts/MonthChart.java:78",
+              "classification": "false",
+              "reference": null,
+              "note": "解释承认空布局未调用过滤操作"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 33663,
+          "calls": 2,
+          "input_tokens": 14627,
+          "output_tokens": 1984,
+          "positions": [],
+          "comments": [],
+          "drafts": 6,
+          "invalid": 0,
+          "votes": {
+            "contradicted": 6
+          },
+          "rejected": 0
+        }
+      },
+      {
+        "id": "shaypal5_pr-agent-context_75-7c51cc54",
+        "url": "https://github.com/shaypal5/pr-agent-context/pull/75",
+        "labels": [
+          3,
+          5,
+          6
+        ],
+        "single": {
+          "ms": 17258,
+          "calls": 1,
+          "input_tokens": 12411,
+          "output_tokens": 1358,
+          "positions": [
+            {
+              "candidate": 2,
+              "reference": 5
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/pr_agent_context/github/failing_checks.py:814",
+              "classification": "false",
+              "reference": null,
+              "note": "原逻辑也在裁剪前 splitlines，未证明本次新增该开销"
+            },
+            {
+              "index": 1,
+              "anchor": "src/pr_agent_context/config.py:469",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "转换会报错，外层处理及是否要求容错不明"
+            },
+            {
+              "index": 2,
+              "anchor": "src/pr_agent_context/github/workflow_jobs.py:190",
+              "classification": "false",
+              "reference": null,
+              "note": "固定子串逐行搜索按总字符数累加，不能推出平方复杂度"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 23479,
+          "calls": 2,
+          "input_tokens": 26649,
+          "output_tokens": 1713,
+          "positions": [],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/pr_agent_context/config.py:473",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "非法数字的处理策略和上层捕获待查，与单轮相同"
+            }
+          ],
+          "drafts": 6,
+          "invalid": 0,
+          "votes": {
+            "supported": 1,
+            "contradicted": 4,
+            "unproven": 1
+          },
+          "rejected": 0
+        }
+      },
+      {
+        "id": "tile-ai_TileOPs_864-574d04dc",
+        "url": "https://github.com/tile-ai/TileOPs/pull/864",
+        "labels": [
+          0,
+          1,
+          2
+        ],
+        "single": {
+          "ms": 12404,
+          "calls": 1,
+          "input_tokens": 13188,
+          "output_tokens": 811,
+          "positions": [
+            {
+              "candidate": 0,
+              "reference": 2
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "scripts/validate_manifest.py:666",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "缺少绑定方必须出现在每组组合中的约束，与传递链误报不同"
+            },
+            {
+              "index": 1,
+              "anchor": "scripts/validate_manifest.py:646",
+              "classification": "false",
+              "reference": null,
+              "note": "仅绑定方出现才检查，绑定方缺失不会按此路径报错"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 28389,
+          "calls": 2,
+          "input_tokens": 27454,
+          "output_tokens": 1509,
+          "positions": [
+            {
+              "candidate": 1,
+              "reference": 2
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "scripts/validate_manifest.py:646",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "明确跳过混合类型，未证明这种表达式应无条件相等"
+            },
+            {
+              "index": 1,
+              "anchor": "scripts/validate_manifest.py:678",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "补丁未说明组合必须列出绑定方"
+            },
+            {
+              "index": 2,
+              "anchor": ".claude/domain-rules/manifest-spec.md:21",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "部分提及隐式跳过检查，但以文档矛盾为题，说明又承认两者一致，严格口径未计入"
+            },
+            {
+              "index": 3,
+              "anchor": ".claude/domain-rules/manifest-spec.md:14",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "缺少完整校验器，无法证明其他阶段不检查形状"
+            }
+          ],
+          "drafts": 5,
+          "invalid": 0,
+          "votes": {
+            "supported": 5
+          },
+          "rejected": 1
+        }
+      }
+    ]
+  },
+  {
+    "version": 3,
+    "model": "xopdeepseekv4flash0731",
+    "manifest": "reviewbench_flash_holdback.json",
+    "sha256": "0372e68343eee458944585ede5146624b5525653879a30882d08e8b8b065720f",
+    "pr_count": 8,
+    "issues": 52,
+    "single": {
+      "input_tokens": 161474,
+      "output_tokens": 8558,
+      "calls": 8,
+      "ms": 132146,
+      "mean_ms": 16518.25,
+      "median_ms": 16240.5,
+      "p95_ms": 21974,
+      "estimated_cny": 0.561444,
+      "positions": 6,
+      "comments": 20,
+      "audit": {
+        "excluded": 6,
+        "reference": 5,
+        "duplicate": 1,
+        "false": 5,
+        "unresolved": 3
+      }
+    },
+    "contracts": {
+      "input_tokens": 504786,
+      "output_tokens": 25546,
+      "calls": 24,
+      "ms": 392488,
+      "mean_ms": 49061,
+      "median_ms": 50868.5,
+      "p95_ms": 55829,
+      "estimated_cny": 1.744272,
+      "positions": 6,
+      "comments": 13,
+      "audit": {
+        "unresolved": 2,
+        "reference": 5,
+        "duplicate": 5,
+        "false": 1
+      }
+    },
+    "cases": [
+      {
+        "id": "LegionIO_legion-interlink_16-c3dafce0",
+        "url": "https://github.com/LegionIO/legion-interlink/pull/16",
+        "labels": [
+          0,
+          2,
+          3,
+          7,
+          15,
+          16,
+          17,
+          18,
+          19
+        ],
+        "single": {
+          "ms": 14370,
+          "calls": 1,
+          "input_tokens": 38975,
+          "output_tokens": 974,
+          "positions": [
+            {
+              "candidate": 2,
+              "reference": 15
+            },
+            {
+              "candidate": 3,
+              "reference": 16
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "electron/tools/cli-tools.ts:62",
+              "classification": "excluded",
+              "reference": null,
+              "note": "excluded"
+            },
+            {
+              "index": 1,
+              "anchor": "electron/tools/superpowers-bootstrap.ts:111",
+              "classification": "excluded",
+              "reference": null,
+              "note": "excluded"
+            },
+            {
+              "index": 2,
+              "anchor": "electron/main.ts:74",
+              "classification": "reference",
+              "reference": 15,
+              "note": "正文准确描述启动时同步等待导致主线程阻塞，标题错称递归，按正文计分"
+            },
+            {
+              "index": 3,
+              "anchor": "electron/tools/superpowers-bootstrap.ts:50",
+              "classification": "excluded",
+              "reference": null,
+              "note": "excluded"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 49984,
+          "calls": 3,
+          "input_tokens": 118346,
+          "output_tokens": 2947,
+          "positions": [],
+          "comments": [],
+          "drafts": 12,
+          "invalid": 0,
+          "votes": {
+            "contradicted": 4,
+            "unproven": 8
+          },
+          "rejected": 0
+        }
+      },
+      {
+        "id": "NCATSTranslator_translator-ingests_336-efb31e9c",
+        "url": "https://github.com/NCATSTranslator/translator-ingests/pull/336",
+        "labels": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          8,
+          9
+        ],
+        "single": {
+          "ms": 11892,
+          "calls": 1,
+          "input_tokens": 19298,
+          "output_tokens": 1004,
+          "positions": [],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/translator_ingest/ingests/gtopdb/gtopdb.py:512",
+              "classification": "reference",
+              "reference": 0,
+              "note": "说明第 530 行提前终止整批，锚点偏到第 512 行"
+            },
+            {
+              "index": 1,
+              "anchor": "src/translator_ingest/ingests/gtopdb/gtopdb.py:944",
+              "classification": "duplicate",
+              "reference": null,
+              "note": "同一参考 0 的另一个分支，925 行再次退出循环"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 53036,
+          "calls": 3,
+          "input_tokens": 61373,
+          "output_tokens": 3771,
+          "positions": [
+            {
+              "candidate": 0,
+              "reference": 1
+            },
+            {
+              "candidate": 1,
+              "reference": 2
+            },
+            {
+              "candidate": 2,
+              "reference": 3
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/translator_ingest/ingests/gtopdb/gtopdb.py:167",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "对应参考 1 的位置、输入和拼写错误，次级后果与参考的字段缺失描述不完全一致，严格口径待定"
+            },
+            {
+              "index": 1,
+              "anchor": "src/translator_ingest/ingests/gtopdb/gtopdb.py:257",
+              "classification": "reference",
+              "reference": 2,
+              "note": "第二处分支拼写与真实取值不一致，导致合法记录没有输出"
+            },
+            {
+              "index": 2,
+              "anchor": "src/translator_ingest/ingests/gtopdb/gtopdb.py:331",
+              "classification": "reference",
+              "reference": 3,
+              "note": "第三处分支同类拼写错误，合法值进不了对应分支"
+            },
+            {
+              "index": 3,
+              "anchor": "src/translator_ingest/ingests/gtopdb/gtopdb.py:529",
+              "classification": "reference",
+              "reference": 0,
+              "note": "第 529 行后直接退出循环，导致后续记录全部漏处理"
+            },
+            {
+              "index": 4,
+              "anchor": "src/translator_ingest/ingests/gtopdb/gtopdb.py:167",
+              "classification": "duplicate",
+              "reference": null,
+              "note": "与第 0 条同位置且对回退分支的描述有误"
+            },
+            {
+              "index": 5,
+              "anchor": "src/translator_ingest/ingests/gtopdb/gtopdb.py:257",
+              "classification": "duplicate",
+              "reference": null,
+              "note": "与第 1 条同因同位置"
+            }
+          ],
+          "drafts": 12,
+          "invalid": 0,
+          "votes": {
+            "unproven": 2,
+            "supported": 10
+          },
+          "rejected": 4
+        }
+      },
+      {
+        "id": "basecamp_basecamp-cli_415-f78f6fb8",
+        "url": "https://github.com/basecamp/basecamp-cli/pull/415",
+        "labels": [
+          0,
+          3,
+          4,
+          6,
+          17
+        ],
+        "single": {
+          "ms": 21974,
+          "calls": 1,
+          "input_tokens": 24618,
+          "output_tokens": 1179,
+          "positions": [],
+          "comments": []
+        },
+        "contracts": {
+          "ms": 51753,
+          "calls": 3,
+          "input_tokens": 75192,
+          "output_tokens": 3689,
+          "positions": [],
+          "comments": [],
+          "drafts": 12,
+          "invalid": 0,
+          "votes": {
+            "contradicted": 11,
+            "unproven": 1
+          },
+          "rejected": 0
+        }
+      },
+      {
+        "id": "evdboom_Bindery_63-3dd03d66",
+        "url": "https://github.com/evdboom/Bindery/pull/63",
+        "labels": [
+          1,
+          2,
+          3,
+          6,
+          20,
+          21
+        ],
+        "single": {
+          "ms": 16126,
+          "calls": 1,
+          "input_tokens": 20753,
+          "output_tokens": 992,
+          "positions": [],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "mcp-ts/src/tools.ts:311",
+              "classification": "excluded",
+              "reference": null,
+              "note": "excluded"
+            },
+            {
+              "index": 1,
+              "anchor": "mcp-ts/src/tools.ts:318",
+              "classification": "false",
+              "reference": null,
+              "note": "遇到首个不存在的章节即返回，不会按任意大的结束序号遍历"
+            },
+            {
+              "index": 2,
+              "anchor": "mcp-ts/src/tools.ts:320",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "确有拼接，未证明可达数据会超内存"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 55829,
+          "calls": 3,
+          "input_tokens": 65018,
+          "output_tokens": 3460,
+          "positions": [],
+          "comments": [],
+          "drafts": 12,
+          "invalid": 0,
+          "votes": {
+            "unproven": 10,
+            "contradicted": 2
+          },
+          "rejected": 0
+        }
+      },
+      {
+        "id": "fredericboyer_dev-team_797-3bc9ea25",
+        "url": "https://github.com/fredericboyer/dev-team/pull/797",
+        "labels": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          9,
+          10,
+          11
+        ],
+        "single": {
+          "ms": 16355,
+          "calls": 1,
+          "input_tokens": 3886,
+          "output_tokens": 1142,
+          "positions": [
+            {
+              "candidate": 2,
+              "reference": 9
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "templates/hooks/dev-team-implementer-guard.js:78",
+              "classification": "reference",
+              "reference": 9,
+              "note": "正文指出使用当前工作目录而非目标工作目录，标题将行为说反"
+            },
+            {
+              "index": 1,
+              "anchor": "templates/hooks/dev-team-implementer-guard.js:66",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "配置是否允许字符串形式的布尔值未知"
+            },
+            {
+              "index": 2,
+              "anchor": "templates/hooks/dev-team-implementer-guard.js:96",
+              "classification": "reference",
+              "reference": 0,
+              "note": "文件名作子串匹配导致相似分支互相误认"
+            },
+            {
+              "index": 3,
+              "anchor": "templates/hooks/dev-team-implementer-guard.js:94",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "与写入重叠会暂时缺文件，是否要求同步等待未知"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 46159,
+          "calls": 3,
+          "input_tokens": 14381,
+          "output_tokens": 3039,
+          "positions": [
+            {
+              "candidate": 1,
+              "reference": 0
+            },
+            {
+              "candidate": 0,
+              "reference": 3
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "templates/hooks/dev-team-implementer-guard.js:103",
+              "classification": "reference",
+              "reference": 0,
+              "note": "文件名子串匹配误认相似分支"
+            },
+            {
+              "index": 1,
+              "anchor": "templates/hooks/dev-team-implementer-guard.js:103",
+              "classification": "duplicate",
+              "reference": null,
+              "note": "仍然是子串匹配，与普通文件检查无关"
+            }
+          ],
+          "drafts": 12,
+          "invalid": 0,
+          "votes": {
+            "contradicted": 10,
+            "supported": 2
+          },
+          "rejected": 0
+        }
+      },
+      {
+        "id": "joshjohanning_bulk-github-repo-settings-sync-action_120-7d62e090",
+        "url": "https://github.com/joshjohanning/bulk-github-repo-settings-sync-action/pull/120",
+        "labels": [
+          0,
+          1,
+          3
+        ],
+        "single": {
+          "ms": 17696,
+          "calls": 1,
+          "input_tokens": 17943,
+          "output_tokens": 1278,
+          "positions": [],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/index.js:650",
+              "classification": "excluded",
+              "reference": null,
+              "note": "excluded"
+            },
+            {
+              "index": 1,
+              "anchor": "src/index.js:650",
+              "classification": "reference",
+              "reference": 3,
+              "note": "缺少编号时模板出现双空格，触发与结果一致，标注也指出调用方通常有编号"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 55316,
+          "calls": 3,
+          "input_tokens": 55253,
+          "output_tokens": 3470,
+          "positions": [
+            {
+              "candidate": 0,
+              "reference": 0
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/index.js:689",
+              "classification": "reference",
+              "reference": 0,
+              "note": "只保留 HTTPS 链接导致旧 HTTP 地址失去可点击性"
+            },
+            {
+              "index": 1,
+              "anchor": "src/index.js:4015",
+              "classification": "false",
+              "reference": null,
+              "note": "第 4015 行按子项非空进入，显式包含警告"
+            },
+            {
+              "index": 2,
+              "anchor": "src/index.js:651",
+              "classification": "unresolved",
+              "reference": null,
+              "note": "去掉专用提示文案属实，是否仍能产生该状态有待确认"
+            },
+            {
+              "index": 3,
+              "anchor": "src/index.js:689",
+              "classification": "duplicate",
+              "reference": null,
+              "note": "与第 0 条同因同位置"
+            },
+            {
+              "index": 4,
+              "anchor": "src/index.js:4015",
+              "classification": "duplicate",
+              "reference": null,
+              "note": "重复第 1 条错误推论，解释又承认会展示警告"
+            }
+          ],
+          "drafts": 12,
+          "invalid": 0,
+          "votes": {
+            "supported": 7,
+            "contradicted": 3,
+            "unproven": 2
+          },
+          "rejected": 2
+        }
+      },
+      {
+        "id": "scorbo2_ext-sn-statistics_20-12fad831",
+        "url": "https://github.com/scorbo2/ext-sn-statistics/pull/20",
+        "labels": [
+          2,
+          3,
+          5,
+          10,
+          12,
+          22,
+          23,
+          24
+        ],
+        "single": {
+          "ms": 16001,
+          "calls": 1,
+          "input_tokens": 16070,
+          "output_tokens": 895,
+          "positions": [
+            {
+              "candidate": 1,
+              "reference": 2
+            },
+            {
+              "candidate": 0,
+              "reference": 5
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "src/main/java/ca/corbett/snotes/extensions/statistics/StatisticsUtil.java:151",
+              "classification": "false",
+              "reference": null,
+              "note": "循环显式处理空元素并跳过"
+            },
+            {
+              "index": 1,
+              "anchor": "src/main/java/ca/corbett/snotes/extensions/statistics/WordSearchThread.java:47",
+              "classification": "false",
+              "reference": null,
+              "note": "所举空元素有保护，异常示例不成立"
+            },
+            {
+              "index": 2,
+              "anchor": "src/main/java/ca/corbett/snotes/extensions/statistics/StatisticsUtil.java:128",
+              "classification": "false",
+              "reference": null,
+              "note": "测试明确规定零上限返回无统计，未提出相反约定"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 45841,
+          "calls": 3,
+          "input_tokens": 52098,
+          "output_tokens": 2883,
+          "positions": [],
+          "comments": [],
+          "drafts": 12,
+          "invalid": 0,
+          "votes": {
+            "unproven": 6,
+            "contradicted": 6
+          },
+          "rejected": 0
+        }
+      },
+      {
+        "id": "taskless_skills_16-d7b6f3f5",
+        "url": "https://github.com/taskless/skills/pull/16",
+        "labels": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "single": {
+          "ms": 17732,
+          "calls": 1,
+          "input_tokens": 19931,
+          "output_tokens": 1094,
+          "positions": [
+            {
+              "candidate": 1,
+              "reference": 0
+            }
+          ],
+          "comments": [
+            {
+              "index": 0,
+              "anchor": "packages/cli/src/install/install.ts:101",
+              "classification": "excluded",
+              "reference": null,
+              "note": "excluded"
+            },
+            {
+              "index": 1,
+              "anchor": "packages/cli/src/install/install.ts:302",
+              "classification": "false",
+              "reference": null,
+              "note": "解释自行承认仅在未来修改工具列表后才可能触发"
+            }
+          ]
+        },
+        "contracts": {
+          "ms": 34570,
+          "calls": 3,
+          "input_tokens": 63125,
+          "output_tokens": 2287,
+          "positions": [],
+          "comments": [],
+          "drafts": 9,
+          "invalid": 0,
+          "votes": {
+            "contradicted": 2,
+            "unproven": 7
+          },
+          "rejected": 0
+        }
+      }
+    ]
+  }
+]

@@ -2,9 +2,10 @@
 import threading
 from typing import Any, Dict, Optional, TypedDict
 
-from .diff_parser import ParsedDiff, parse_unified_diff
+from .diff_parser import ParsedDiff, iter_diff_lines, parse_unified_diff
 from .models import ChangedLine, Finding, ReviewReport, Severity, TaskState, TraceEvent
 from .reviewer import Reviewer
+from .review_profile import fingerprint
 from .runtime import (
     AgentRuntime, RuntimeBudgetExceeded, RuntimeCancelled, RuntimeNode,
 )
@@ -39,7 +40,7 @@ class ReviewHarness:
 
     def __init__(
         self, store: TaskStore, reviewer: Reviewer, max_steps: int = 8,
-        timeout_seconds: int = 120, node_retries: int = 2, observability=None,
+        timeout_seconds: int = 120, node_retries: int = 2, observability=None, profile_provider=None,
     ):
         self.store = store
         self.reviewer = reviewer
@@ -47,6 +48,7 @@ class ReviewHarness:
         self.timeout_seconds = timeout_seconds
         self.node_retries = node_retries
         self.observability = observability
+        self.profile_provider = profile_provider
         self.name = "evoagent-runtime"
         self._ctx = threading.local()
         self.runtime = AgentRuntime(max_steps, timeout_seconds, node_retries)
@@ -66,25 +68,41 @@ class ReviewHarness:
         self._ctx.step = max([item["step"] for item in (task or {}).get("trace", [])] or [0])
         self._ctx.task_id = task_id
         checkpoints = self.store.load_checkpoints(task_id)
+        executed = checkpoints.get("executing", {})
+        self._ctx.profile = (
+            self.profile_provider(tenant_id, repository, (task or {}).get("input") or {},
+                                  diff if executed.get("status") == "completed" else None)
+            if self.profile_provider else {}
+        )
+        key = self._review_key(diff)
+        restore_execution = (
+            executed.get("status") == "completed" and executed["state"].get("review_key") == key
+        )
+        reviewed = checkpoints.get("reviewing", {})
+        restore_review = (
+            restore_execution and reviewed.get("status") == "completed"
+            and reviewed["state"].get("review_key") == key
+        )
         self._ctx.state = TaskState.PENDING
         if checkpoints.get("planning", {}).get("status") == "completed":
             self._ctx.state = TaskState.PLANNING
-        if checkpoints.get("executing", {}).get("status") == "completed":
+        if restore_execution:
             self._ctx.state = TaskState.EXECUTING
-        if checkpoints.get("reviewing", {}).get("status") == "completed":
+        if restore_review:
             self._ctx.state = TaskState.REVIEWING
         try:
-            if scope and not parse_unified_diff(diff).added_lines:
+            if scope and not parse_unified_diff(diff).added_lines and not self._review_removals(diff):
                 if self.store.is_cancelled(task_id):
                     raise TaskCancelled("Review cancelled")
-                report = ReviewReport(repository, pull_request, "No added lines in the review range.", "low")
+                report = ReviewReport(repository, pull_request, "No added lines in the review range.", "unknown",
+                                      reviewer=self.reviewer.name, collaboration={"quality": "incomplete"})
             else:
                 result = self.runtime.execute(
                     state,
                     [
                         RuntimeNode("planning", self._planning),
-                        RuntimeNode("executing", self._executing),
-                        RuntimeNode("reviewing", self._reviewing),
+                        RuntimeNode("executing", self._executing, restore=restore_execution),
+                        RuntimeNode("reviewing", self._reviewing, restore=restore_review),
                     ],
                     task_id=task_id, checkpoint_store=self.store,
                     cancel_check=lambda: self.store.is_cancelled(task_id),
@@ -126,12 +144,21 @@ class ReviewHarness:
     ) -> ReviewReport:
         return self.run(task_id, repository, pull_request, diff, tenant_id)
 
+    def _review_removals(self, diff):
+        return self.reviewer.name == "contract-reviewer" and any(
+            kind == "new-file" for kind, _ in iter_diff_lines(diff)
+        )
+
     def _planning(self, state: RuntimeState) -> Dict[str, Any]:
         parsed = parse_unified_diff(state["diff"])
-        if not parsed.files and not parsed.added_lines:
+        if not parsed.files and not parsed.added_lines and not self._review_removals(state["diff"]):
             raise ValueError("diff does not contain a valid unified diff with added lines")
         self._transition(TaskState.PLANNING, "Input accepted; preparing review plan")
         return {"parsed": self._serialize_parsed(parsed)}
+
+    def _review_key(self, diff):
+        client = getattr(self.reviewer, "client", None)
+        return fingerprint(self.reviewer.name, getattr(client, "model", ""), self._ctx.profile, diff)
 
     def _executing(self, state: RuntimeState) -> Dict[str, Any]:
         parsed = self._deserialize_parsed(state["parsed"])
@@ -146,7 +173,10 @@ class ReviewHarness:
             )
             if contextual else self.reviewer.review(state["diff"], parsed)
         )
-        return {"findings": [item.to_dict() for item in findings]}
+        if self.reviewer.name == "contract-reviewer":
+            summary = self.reviewer.collaboration_summary(state["task_id"])
+            self._ctx.profile = summary.get("execution", {}).get("runtime", {})
+        return {"findings": [item.to_dict() for item in findings], "review_key": self._review_key(state["diff"])}
 
     def _reviewing(self, state: RuntimeState) -> Dict[str, Any]:
         parsed = self._deserialize_parsed(state["parsed"])
@@ -168,19 +198,38 @@ class ReviewHarness:
         else:
             collaboration = reviewer_summary or self._persisted_collaboration_summary(state["task_id"])
             run_mode, components, execution = {}, [], {}
+        if self._ctx.profile:
+            execution["runtime"] = self._ctx.profile
         groups = collaboration.get("review_groups")
         reviewed_files = (
             [path for group in groups for path in group["paths"]]
-            if groups is not None else parsed.files
+            if groups is not None else collaboration.get("reviewed_paths", parsed.files)
         )
+        summary = self._summary(findings, len(reviewed_files), risk)
+        if collaboration.get("quality") in {"pending", "incomplete"}:
+            if risk == "low":
+                risk = "unknown"
+            pending = collaboration.get("manual_review", 0)
+            coverage = collaboration.get("coverage", {})
+            summary = (
+                f"Reviewed {len(reviewed_files)} file(s). {len(findings)} confirmed finding(s), "
+                f"{pending} pending verification."
+            )
+            if collaboration["quality"] == "incomplete":
+                summary += (f" Incomplete review. Assigned {coverage.get('assigned', 0)}/"
+                            f"{coverage.get('total', 0)} added lines, "
+                            f"{coverage.get('excluded', 0)} excluded, "
+                            f"{coverage.get('truncated', 0)} truncated, "
+                            f"{coverage.get('removed_only', 0)} removal-only block(s), "
+                            f"{collaboration.get('invalid', 0)} invalid draft(s).")
         report = ReviewReport(
             repository=state["repository"], pull_request=state.get("pull_request"),
-            summary=self._summary(findings, len(reviewed_files), risk), risk=risk,
+            summary=summary, risk=risk,
             findings=findings, files_reviewed=reviewed_files, reviewer=self.reviewer.name,
             collaboration=collaboration,
             run_mode=run_mode, components=components, execution=execution,
         )
-        return {"report": report.to_dict()}
+        return {"report": report.to_dict(), "review_key": self._review_key(state["diff"])}
 
     def _transition(self, target: TaskState, message: str) -> None:
         if target == self._ctx.state:

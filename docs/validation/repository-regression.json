@@ -1,0 +1,1799 @@
+{
+  "model": "xopdeepseekv4flash0731",
+  "public_cases": [
+    {
+      "id": "dotnet_android_11084-ac02d09a",
+      "source": "https://github.com/dotnet/android/pull/11084",
+      "head": "ac02d09a29b6492b0e1a01b48f5fcb3efa561a6c",
+      "drafts": 11,
+      "comments": 0,
+      "pending": 7,
+      "context_count": 24,
+      "unchanged_files": 24,
+      "votes": {
+        "supported": 4,
+        "unproven": 3,
+        "contradicted": 4
+      },
+      "elapsed_ms": 64170,
+      "usage": {
+        "input_tokens": 41305,
+        "output_tokens": 4505
+      }
+    },
+    {
+      "id": "Nixbug_entebus-android-operator_67-21b50bbb",
+      "source": "https://github.com/Nixbug/entebus-android-operator/pull/67",
+      "head": "21b50bbbb0d95c95b0f0f69f3f713cbff06d1fde",
+      "drafts": 10,
+      "comments": 0,
+      "pending": 4,
+      "context_count": 24,
+      "unchanged_files": 24,
+      "votes": {
+        "supported": 2,
+        "contradicted": 6,
+        "unproven": 2
+      },
+      "elapsed_ms": 50515,
+      "usage": {
+        "input_tokens": 42970,
+        "output_tokens": 3824
+      }
+    },
+    {
+      "id": "wspulse_client-kt_24-bc2ac1a4",
+      "source": "https://github.com/wspulse/client-kt/pull/24",
+      "head": "bc2ac1a4be2e0583597f65d48321802736e3d1a6",
+      "drafts": 12,
+      "comments": 0,
+      "pending": 6,
+      "context_count": 12,
+      "unchanged_files": 12,
+      "votes": {
+        "contradicted": 6,
+        "unproven": 6
+      },
+      "elapsed_ms": 47548,
+      "usage": {
+        "input_tokens": 36391,
+        "output_tokens": 3615
+      }
+    },
+    {
+      "id": "EtienneLescot_n8n-as-code_295-c85d30b5",
+      "source": "https://github.com/EtienneLescot/n8n-as-code/pull/295",
+      "head": "c85d30b5427310cdd0365ff1c77d2b7c6b9d88c9",
+      "drafts": 12,
+      "comments": 0,
+      "pending": 0,
+      "context_count": 24,
+      "unchanged_files": 21,
+      "votes": {
+        "contradicted": 12
+      },
+      "elapsed_ms": 45198,
+      "usage": {
+        "input_tokens": 38982,
+        "output_tokens": 3715
+      }
+    },
+    {
+      "id": "demaconsulting_TemplateDotNetLibrary_84-917f008d",
+      "source": "https://github.com/demaconsulting/TemplateDotNetLibrary/pull/84",
+      "head": "917f008daf391e82581ca0405850c71a16ff3a0e",
+      "drafts": 12,
+      "comments": 2,
+      "pending": 2,
+      "context_count": 14,
+      "unchanged_files": 14,
+      "votes": {
+        "contradicted": 6,
+        "supported": 4,
+        "unproven": 2
+      },
+      "elapsed_ms": 33787,
+      "usage": {
+        "input_tokens": 27743,
+        "output_tokens": 2756
+      }
+    },
+    {
+      "id": "EdV4H_usketch_534-719aa834",
+      "source": "https://github.com/EdV4H/usketch/pull/534",
+      "head": "719aa8340584e714552d132a9ec6971582673a8b",
+      "drafts": 12,
+      "comments": 0,
+      "pending": 4,
+      "context_count": 24,
+      "unchanged_files": 14,
+      "votes": {
+        "contradicted": 8,
+        "unproven": 4
+      },
+      "elapsed_ms": 39805,
+      "usage": {
+        "input_tokens": 47901,
+        "output_tokens": 2951
+      }
+    },
+    {
+      "id": "thomHayner_bicycle-repair-stations_6-567f44d4",
+      "source": "https://github.com/thomHayner/bicycle-repair-stations/pull/6",
+      "head": "567f44d48ff8667629a470fa0bf808257a24cce2",
+      "drafts": 12,
+      "comments": 5,
+      "pending": 2,
+      "context_count": 24,
+      "unchanged_files": 16,
+      "votes": {
+        "supported": 5,
+        "unproven": 2,
+        "contradicted": 5
+      },
+      "elapsed_ms": 44934,
+      "usage": {
+        "input_tokens": 41474,
+        "output_tokens": 3503
+      }
+    },
+    {
+      "id": "cybershoe_PingBar_4-e40744b3",
+      "source": "https://github.com/cybershoe/PingBar/pull/4",
+      "head": "e40744b3e202baec480f06c308d3ef071918bc1f",
+      "drafts": 12,
+      "comments": 0,
+      "pending": 8,
+      "context_count": 3,
+      "unchanged_files": 0,
+      "votes": {
+        "unproven": 8,
+        "contradicted": 4
+      },
+      "elapsed_ms": 38739,
+      "usage": {
+        "input_tokens": 36600,
+        "output_tokens": 2921
+      }
+    },
+    {
+      "id": "PaulStSmith_figlet-comment-generator_32-1d0b6642",
+      "source": "https://github.com/PaulStSmith/figlet-comment-generator/pull/32",
+      "head": "1d0b6642fcf5ca31fc308c3d603b19ab02ea249e",
+      "drafts": 12,
+      "comments": 1,
+      "pending": 3,
+      "context_count": 24,
+      "unchanged_files": 20,
+      "votes": {
+        "supported": 3,
+        "unproven": 1,
+        "contradicted": 8
+      },
+      "elapsed_ms": 45495,
+      "usage": {
+        "input_tokens": 48913,
+        "output_tokens": 3115
+      }
+    },
+    {
+      "id": "AY2526S2-CS2103T-W14-3_tp_152-e0a9ce03",
+      "source": "https://github.com/AY2526S2-CS2103T-W14-3/tp/pull/152",
+      "head": "e0a9ce03c8c1cc839eaf409e2677b9abf2017b1f",
+      "drafts": 12,
+      "comments": 0,
+      "pending": 8,
+      "context_count": 24,
+      "unchanged_files": 24,
+      "votes": {
+        "unproven": 8,
+        "contradicted": 4
+      },
+      "elapsed_ms": 37353,
+      "usage": {
+        "input_tokens": 41794,
+        "output_tokens": 3010
+      }
+    },
+    {
+      "id": "muir_libschema_353-0cc504c4",
+      "source": "https://github.com/muir/libschema/pull/353",
+      "head": "0cc504c4ac335d0db754ce9682ea8b77d6b0ae90",
+      "drafts": 12,
+      "comments": 2,
+      "pending": 1,
+      "context_count": 24,
+      "unchanged_files": 12,
+      "votes": {
+        "contradicted": 8,
+        "supported": 4
+      },
+      "elapsed_ms": 38967,
+      "usage": {
+        "input_tokens": 38593,
+        "output_tokens": 3111
+      }
+    },
+    {
+      "id": "concord-consortium_collaborative-learning_2816-16329ddc",
+      "source": "https://github.com/concord-consortium/collaborative-learning/pull/2816",
+      "head": "16329ddcee590f752cbdb600e9ff88d141d3d3e2",
+      "drafts": 12,
+      "comments": 1,
+      "pending": 8,
+      "context_count": 24,
+      "unchanged_files": 17,
+      "votes": {
+        "unproven": 8,
+        "contradicted": 3,
+        "supported": 1
+      },
+      "elapsed_ms": 45957,
+      "usage": {
+        "input_tokens": 43287,
+        "output_tokens": 3325
+      }
+    },
+    {
+      "id": "ls1intum_Artemis_12479-237b3656",
+      "source": "https://github.com/ls1intum/Artemis/pull/12479",
+      "head": "237b36560d91b57ec1b8948b4425cdba7ff25bb3",
+      "drafts": 12,
+      "comments": 0,
+      "pending": 1,
+      "context_count": 24,
+      "unchanged_files": 22,
+      "votes": {
+        "contradicted": 11,
+        "unproven": 1
+      },
+      "elapsed_ms": 47071,
+      "usage": {
+        "input_tokens": 49698,
+        "output_tokens": 3165
+      }
+    },
+    {
+      "id": "openai_openai-dotnet_1104-1f8fb4c6",
+      "source": "https://github.com/openai/openai-dotnet/pull/1104",
+      "head": "1f8fb4c6455a2553565cee371e57c276a9110a53",
+      "drafts": 11,
+      "comments": 0,
+      "pending": 0,
+      "context_count": 24,
+      "unchanged_files": 24,
+      "votes": {
+        "contradicted": 11
+      },
+      "elapsed_ms": 55714,
+      "usage": {
+        "input_tokens": 36699,
+        "output_tokens": 3042
+      }
+    },
+    {
+      "id": "bndF1_wavely_198-38986612",
+      "source": "https://github.com/bndF1/wavely/pull/198",
+      "head": "389866126801ae4ffb733275783657282804432a",
+      "drafts": 12,
+      "comments": 0,
+      "pending": 3,
+      "context_count": 24,
+      "unchanged_files": 13,
+      "votes": {
+        "contradicted": 9,
+        "unproven": 3
+      },
+      "elapsed_ms": 41498,
+      "usage": {
+        "input_tokens": 40898,
+        "output_tokens": 2947
+      }
+    },
+    {
+      "id": "ComposioHQ_agent-orchestrator_1277-76652c7c",
+      "source": "https://github.com/ComposioHQ/agent-orchestrator/pull/1277",
+      "head": "76652c7ccefa3a371be74e8648c5204adc7f09a5",
+      "drafts": 12,
+      "comments": 0,
+      "pending": 2,
+      "context_count": 24,
+      "unchanged_files": 15,
+      "votes": {
+        "contradicted": 10,
+        "unproven": 2
+      },
+      "elapsed_ms": 40304,
+      "usage": {
+        "input_tokens": 34501,
+        "output_tokens": 3348
+      }
+    },
+    {
+      "id": "Martian-Engineering_lossless-claw_307-9b9a04b6",
+      "source": "https://github.com/Martian-Engineering/lossless-claw/pull/307",
+      "head": "9b9a04b6a5af7b0f8e7437ca6a2eb58aaf91e428",
+      "drafts": 12,
+      "comments": 0,
+      "pending": 9,
+      "context_count": 24,
+      "unchanged_files": 19,
+      "votes": {
+        "contradicted": 3,
+        "unproven": 9
+      },
+      "elapsed_ms": 56186,
+      "usage": {
+        "input_tokens": 50817,
+        "output_tokens": 4168
+      }
+    },
+    {
+      "id": "github_copilot-sdk_1049-4f18d31b",
+      "source": "https://github.com/github/copilot-sdk/pull/1049",
+      "head": "4f18d31b70f5c23aa4a23701ca4cfd85c7eeae25",
+      "drafts": 12,
+      "comments": 0,
+      "pending": 10,
+      "context_count": 24,
+      "unchanged_files": 9,
+      "votes": {
+        "unproven": 10,
+        "contradicted": 2
+      },
+      "elapsed_ms": 45183,
+      "usage": {
+        "input_tokens": 53050,
+        "output_tokens": 2927
+      }
+    },
+    {
+      "id": "jongalloway_DiagramForge_101-8be727e4",
+      "source": "https://github.com/jongalloway/DiagramForge/pull/101",
+      "head": "8be727e43f0bfd1dd285794ce5c557b5ea44336e",
+      "drafts": 12,
+      "comments": 3,
+      "pending": 4,
+      "context_count": 24,
+      "unchanged_files": 24,
+      "votes": {
+        "contradicted": 5,
+        "unproven": 2,
+        "supported": 5
+      },
+      "elapsed_ms": 52769,
+      "usage": {
+        "input_tokens": 33602,
+        "output_tokens": 3816
+      }
+    },
+    {
+      "id": "stuckj_mkvdup_180-4177c9e4",
+      "source": "https://github.com/stuckj/mkvdup/pull/180",
+      "head": "4177c9e48dd263a9f2f82299348a77b1aef4abd1",
+      "drafts": 12,
+      "comments": 0,
+      "pending": 7,
+      "context_count": 24,
+      "unchanged_files": 14,
+      "votes": {
+        "unproven": 7,
+        "contradicted": 5
+      },
+      "elapsed_ms": 71496,
+      "usage": {
+        "input_tokens": 66666,
+        "output_tokens": 4002
+      }
+    }
+  ],
+  "previously_missed": [
+    {
+      "id": "dotnet_android_11084-ac02d09a",
+      "reference": 0,
+      "in_file": [
+        10
+      ],
+      "in_range": [
+        10
+      ],
+      "supported": [
+        10
+      ],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "dotnet_android_11084-ac02d09a",
+      "reference": 1,
+      "in_file": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "in_range": [
+        0,
+        4,
+        6
+      ],
+      "supported": [
+        0,
+        6
+      ],
+      "published_position": false,
+      "context": "broader-project-context",
+      "semantic_match": null
+    },
+    {
+      "id": "dotnet_android_11084-ac02d09a",
+      "reference": 4,
+      "in_file": [
+        10
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "dotnet_android_11084-ac02d09a",
+      "reference": 5,
+      "in_file": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "in_range": [
+        2,
+        3,
+        9
+      ],
+      "supported": [
+        2
+      ],
+      "published_position": false,
+      "context": "broader-project-context",
+      "semantic_match": null
+    },
+    {
+      "id": "Nixbug_entebus-android-operator_67-21b50bbb",
+      "reference": 0,
+      "in_file": [
+        3,
+        8,
+        9
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "Nixbug_entebus-android-operator_67-21b50bbb",
+      "reference": 1,
+      "in_file": [
+        3,
+        8,
+        9
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "Nixbug_entebus-android-operator_67-21b50bbb",
+      "reference": 2,
+      "in_file": [
+        1,
+        2,
+        7
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "Nixbug_entebus-android-operator_67-21b50bbb",
+      "reference": 3,
+      "in_file": [
+        1,
+        2,
+        7
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "Nixbug_entebus-android-operator_67-21b50bbb",
+      "reference": 4,
+      "in_file": [
+        3,
+        8,
+        9
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "Nixbug_entebus-android-operator_67-21b50bbb",
+      "reference": 10,
+      "in_file": [
+        3,
+        8,
+        9
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-only",
+      "semantic_match": null
+    },
+    {
+      "id": "wspulse_client-kt_24-bc2ac1a4",
+      "reference": 13,
+      "in_file": [
+        0,
+        2,
+        6,
+        11
+      ],
+      "in_range": [
+        0,
+        6
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-only",
+      "semantic_match": null
+    },
+    {
+      "id": "EtienneLescot_n8n-as-code_295-c85d30b5",
+      "reference": 2,
+      "in_file": [
+        0,
+        1,
+        2,
+        3,
+        6,
+        7,
+        8,
+        9
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "EtienneLescot_n8n-as-code_295-c85d30b5",
+      "reference": 3,
+      "in_file": [
+        4,
+        5,
+        10,
+        11
+      ],
+      "in_range": [
+        4,
+        10
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "EtienneLescot_n8n-as-code_295-c85d30b5",
+      "reference": 4,
+      "in_file": [
+        0,
+        1,
+        2,
+        3,
+        6,
+        7,
+        8,
+        9
+      ],
+      "in_range": [
+        9
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-only",
+      "semantic_match": null
+    },
+    {
+      "id": "EtienneLescot_n8n-as-code_295-c85d30b5",
+      "reference": 5,
+      "in_file": [
+        0,
+        1,
+        2,
+        3,
+        6,
+        7,
+        8,
+        9
+      ],
+      "in_range": [
+        0,
+        6
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-only",
+      "semantic_match": null
+    },
+    {
+      "id": "EtienneLescot_n8n-as-code_295-c85d30b5",
+      "reference": 9,
+      "in_file": [
+        4,
+        5,
+        10,
+        11
+      ],
+      "in_range": [
+        4,
+        10
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "demaconsulting_TemplateDotNetLibrary_84-917f008d",
+      "reference": 0,
+      "in_file": [
+        0,
+        1,
+        3,
+        6,
+        7,
+        8,
+        9
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "demaconsulting_TemplateDotNetLibrary_84-917f008d",
+      "reference": 1,
+      "in_file": [
+        2,
+        10,
+        11
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "demaconsulting_TemplateDotNetLibrary_84-917f008d",
+      "reference": 5,
+      "in_file": [
+        2,
+        10,
+        11
+      ],
+      "in_range": [
+        2,
+        10
+      ],
+      "supported": [
+        2,
+        10
+      ],
+      "published_position": true,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "demaconsulting_TemplateDotNetLibrary_84-917f008d",
+      "reference": 6,
+      "in_file": [
+        0,
+        1,
+        3,
+        6,
+        7,
+        8,
+        9
+      ],
+      "in_range": [
+        1,
+        7
+      ],
+      "supported": [
+        1,
+        7
+      ],
+      "published_position": true,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "EdV4H_usketch_534-719aa834",
+      "reference": 2,
+      "in_file": [
+        2
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "EdV4H_usketch_534-719aa834",
+      "reference": 3,
+      "in_file": [
+        2
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-only",
+      "semantic_match": null
+    },
+    {
+      "id": "EdV4H_usketch_534-719aa834",
+      "reference": 4,
+      "in_file": [
+        0,
+        1,
+        7,
+        8
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-only",
+      "semantic_match": null
+    },
+    {
+      "id": "EdV4H_usketch_534-719aa834",
+      "reference": 6,
+      "in_file": [],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "EdV4H_usketch_534-719aa834",
+      "reference": 11,
+      "in_file": [
+        3,
+        4,
+        9
+      ],
+      "in_range": [
+        3,
+        9
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "EdV4H_usketch_534-719aa834",
+      "reference": 12,
+      "in_file": [
+        2
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-only",
+      "semantic_match": null
+    },
+    {
+      "id": "EdV4H_usketch_534-719aa834",
+      "reference": 13,
+      "in_file": [
+        0,
+        1,
+        7,
+        8
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-only",
+      "semantic_match": null
+    },
+    {
+      "id": "EdV4H_usketch_534-719aa834",
+      "reference": 14,
+      "in_file": [
+        11
+      ],
+      "in_range": [
+        11
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "thomHayner_bicycle-repair-stations_6-567f44d4",
+      "reference": 3,
+      "in_file": [
+        0,
+        6,
+        7
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-only",
+      "semantic_match": 0
+    },
+    {
+      "id": "thomHayner_bicycle-repair-stations_6-567f44d4",
+      "reference": 8,
+      "in_file": [
+        1,
+        11
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "cybershoe_PingBar_4-e40744b3",
+      "reference": 0,
+      "in_file": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "in_range": [
+        4
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "cybershoe_PingBar_4-e40744b3",
+      "reference": 1,
+      "in_file": [
+        0,
+        1,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "cybershoe_PingBar_4-e40744b3",
+      "reference": 3,
+      "in_file": [
+        0,
+        1,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "broader-project-context",
+      "semantic_match": null
+    },
+    {
+      "id": "cybershoe_PingBar_4-e40744b3",
+      "reference": 10,
+      "in_file": [
+        0,
+        1,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "cybershoe_PingBar_4-e40744b3",
+      "reference": 12,
+      "in_file": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "in_range": [
+        2
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "PaulStSmith_figlet-comment-generator_32-1d0b6642",
+      "reference": 0,
+      "in_file": [
+        0,
+        6
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-only",
+      "semantic_match": null
+    },
+    {
+      "id": "PaulStSmith_figlet-comment-generator_32-1d0b6642",
+      "reference": 2,
+      "in_file": [],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "PaulStSmith_figlet-comment-generator_32-1d0b6642",
+      "reference": 3,
+      "in_file": [],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "PaulStSmith_figlet-comment-generator_32-1d0b6642",
+      "reference": 5,
+      "in_file": [
+        5,
+        9,
+        10,
+        11
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "PaulStSmith_figlet-comment-generator_32-1d0b6642",
+      "reference": 6,
+      "in_file": [],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "PaulStSmith_figlet-comment-generator_32-1d0b6642",
+      "reference": 8,
+      "in_file": [],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "PaulStSmith_figlet-comment-generator_32-1d0b6642",
+      "reference": 9,
+      "in_file": [],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "AY2526S2-CS2103T-W14-3_tp_152-e0a9ce03",
+      "reference": 32,
+      "in_file": [],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "muir_libschema_353-0cc504c4",
+      "reference": 0,
+      "in_file": [
+        0,
+        1,
+        2,
+        3,
+        6,
+        7,
+        8,
+        9
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "muir_libschema_353-0cc504c4",
+      "reference": 1,
+      "in_file": [
+        0,
+        1,
+        2,
+        3,
+        6,
+        7,
+        8,
+        9
+      ],
+      "in_range": [
+        3,
+        7
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "muir_libschema_353-0cc504c4",
+      "reference": 2,
+      "in_file": [
+        0,
+        1,
+        2,
+        3,
+        6,
+        7,
+        8,
+        9
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "muir_libschema_353-0cc504c4",
+      "reference": 5,
+      "in_file": [
+        4,
+        10
+      ],
+      "in_range": [
+        10
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "muir_libschema_353-0cc504c4",
+      "reference": 7,
+      "in_file": [
+        4,
+        10
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-only",
+      "semantic_match": null
+    },
+    {
+      "id": "muir_libschema_353-0cc504c4",
+      "reference": 28,
+      "in_file": [
+        0,
+        1,
+        2,
+        3,
+        6,
+        7,
+        8,
+        9
+      ],
+      "in_range": [
+        9
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "broader-project-context",
+      "semantic_match": null
+    },
+    {
+      "id": "muir_libschema_353-0cc504c4",
+      "reference": 31,
+      "in_file": [
+        0,
+        1,
+        2,
+        3,
+        6,
+        7,
+        8,
+        9
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "concord-consortium_collaborative-learning_2816-16329ddc",
+      "reference": 0,
+      "in_file": [
+        5,
+        11
+      ],
+      "in_range": [
+        5
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "concord-consortium_collaborative-learning_2816-16329ddc",
+      "reference": 3,
+      "in_file": [],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "concord-consortium_collaborative-learning_2816-16329ddc",
+      "reference": 4,
+      "in_file": [
+        2,
+        3,
+        4,
+        8,
+        9,
+        10
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "concord-consortium_collaborative-learning_2816-16329ddc",
+      "reference": 6,
+      "in_file": [
+        5,
+        11
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "broader-project-context",
+      "semantic_match": null
+    },
+    {
+      "id": "concord-consortium_collaborative-learning_2816-16329ddc",
+      "reference": 10,
+      "in_file": [
+        5,
+        11
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-only",
+      "semantic_match": null
+    },
+    {
+      "id": "concord-consortium_collaborative-learning_2816-16329ddc",
+      "reference": 24,
+      "in_file": [
+        2,
+        3,
+        4,
+        8,
+        9,
+        10
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "ls1intum_Artemis_12479-237b3656",
+      "reference": 0,
+      "in_file": [
+        2,
+        3,
+        4,
+        11
+      ],
+      "in_range": [
+        2,
+        3,
+        11
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-only",
+      "semantic_match": null
+    },
+    {
+      "id": "ls1intum_Artemis_12479-237b3656",
+      "reference": 1,
+      "in_file": [
+        2,
+        3,
+        4,
+        11
+      ],
+      "in_range": [
+        4
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-only",
+      "semantic_match": null
+    },
+    {
+      "id": "ls1intum_Artemis_12479-237b3656",
+      "reference": 5,
+      "in_file": [
+        1,
+        7,
+        8
+      ],
+      "in_range": [
+        1,
+        7,
+        8
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "ls1intum_Artemis_12479-237b3656",
+      "reference": 6,
+      "in_file": [
+        5
+      ],
+      "in_range": [
+        5
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-only",
+      "semantic_match": null
+    },
+    {
+      "id": "ls1intum_Artemis_12479-237b3656",
+      "reference": 19,
+      "in_file": [
+        2,
+        3,
+        4,
+        11
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "openai_openai-dotnet_1104-1f8fb4c6",
+      "reference": 4,
+      "in_file": [],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "bndF1_wavely_198-38986612",
+      "reference": 3,
+      "in_file": [],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-only",
+      "semantic_match": null
+    },
+    {
+      "id": "bndF1_wavely_198-38986612",
+      "reference": 4,
+      "in_file": [
+        9
+      ],
+      "in_range": [
+        9
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "bndF1_wavely_198-38986612",
+      "reference": 6,
+      "in_file": [
+        11
+      ],
+      "in_range": [
+        11
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "bndF1_wavely_198-38986612",
+      "reference": 13,
+      "in_file": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "in_range": [
+        1,
+        5,
+        7
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "ComposioHQ_agent-orchestrator_1277-76652c7c",
+      "reference": 1,
+      "in_file": [
+        5,
+        9,
+        10
+      ],
+      "in_range": [
+        5,
+        9
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "ComposioHQ_agent-orchestrator_1277-76652c7c",
+      "reference": 2,
+      "in_file": [
+        0,
+        4,
+        6,
+        11
+      ],
+      "in_range": [
+        0,
+        4,
+        6,
+        11
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "ComposioHQ_agent-orchestrator_1277-76652c7c",
+      "reference": 11,
+      "in_file": [
+        2,
+        8
+      ],
+      "in_range": [
+        2,
+        8
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "ComposioHQ_agent-orchestrator_1277-76652c7c",
+      "reference": 13,
+      "in_file": [
+        1,
+        3,
+        7
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "ComposioHQ_agent-orchestrator_1277-76652c7c",
+      "reference": 14,
+      "in_file": [
+        0,
+        4,
+        6,
+        11
+      ],
+      "in_range": [
+        0,
+        6
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "Martian-Engineering_lossless-claw_307-9b9a04b6",
+      "reference": 4,
+      "in_file": [],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "github_copilot-sdk_1049-4f18d31b",
+      "reference": 0,
+      "in_file": [
+        2,
+        9
+      ],
+      "in_range": [
+        2
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "github_copilot-sdk_1049-4f18d31b",
+      "reference": 1,
+      "in_file": [
+        4,
+        11
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "github_copilot-sdk_1049-4f18d31b",
+      "reference": 2,
+      "in_file": [
+        2,
+        9
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "github_copilot-sdk_1049-4f18d31b",
+      "reference": 3,
+      "in_file": [
+        5,
+        10
+      ],
+      "in_range": [
+        5,
+        10
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "github_copilot-sdk_1049-4f18d31b",
+      "reference": 7,
+      "in_file": [
+        4,
+        11
+      ],
+      "in_range": [
+        4
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "broader-project-context",
+      "semantic_match": null
+    },
+    {
+      "id": "github_copilot-sdk_1049-4f18d31b",
+      "reference": 9,
+      "in_file": [
+        0,
+        1,
+        8
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "github_copilot-sdk_1049-4f18d31b",
+      "reference": 15,
+      "in_file": [
+        3
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-only",
+      "semantic_match": null
+    },
+    {
+      "id": "github_copilot-sdk_1049-4f18d31b",
+      "reference": 21,
+      "in_file": [
+        0,
+        1,
+        8
+      ],
+      "in_range": [
+        0,
+        8
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "github_copilot-sdk_1049-4f18d31b",
+      "reference": 23,
+      "in_file": [
+        2,
+        9
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "jongalloway_DiagramForge_101-8be727e4",
+      "reference": 2,
+      "in_file": [
+        0,
+        1,
+        7,
+        8,
+        9,
+        11
+      ],
+      "in_range": [
+        11
+      ],
+      "supported": [
+        11
+      ],
+      "published_position": true,
+      "context": "diff-plus-related-files",
+      "semantic_match": 0
+    },
+    {
+      "id": "jongalloway_DiagramForge_101-8be727e4",
+      "reference": 3,
+      "in_file": [
+        0,
+        1,
+        7,
+        8,
+        9,
+        11
+      ],
+      "in_range": [
+        11
+      ],
+      "supported": [
+        11
+      ],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "jongalloway_DiagramForge_101-8be727e4",
+      "reference": 18,
+      "in_file": [
+        0,
+        1,
+        7,
+        8,
+        9,
+        11
+      ],
+      "in_range": [
+        8
+      ],
+      "supported": [
+        8
+      ],
+      "published_position": true,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "jongalloway_DiagramForge_101-8be727e4",
+      "reference": 20,
+      "in_file": [
+        0,
+        1,
+        7,
+        8,
+        9,
+        11
+      ],
+      "in_range": [
+        0
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": 1
+    },
+    {
+      "id": "stuckj_mkvdup_180-4177c9e4",
+      "reference": 2,
+      "in_file": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "stuckj_mkvdup_180-4177c9e4",
+      "reference": 5,
+      "in_file": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "in_range": [
+        8
+      ],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    },
+    {
+      "id": "stuckj_mkvdup_180-4177c9e4",
+      "reference": 13,
+      "in_file": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "broader-project-context",
+      "semantic_match": null
+    },
+    {
+      "id": "stuckj_mkvdup_180-4177c9e4",
+      "reference": 14,
+      "in_file": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "in_range": [],
+      "supported": [],
+      "published_position": false,
+      "context": "diff-plus-related-files",
+      "semantic_match": null
+    }
+  ]
+}

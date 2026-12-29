@@ -43,7 +43,7 @@ def _head_statements(diff):
     return statements
 
 
-def _unique_decisions(votes, size):
+def unique_decisions(votes, size):
     """Repeated decisions for an index invalidate all votes on that candidate."""
     by_index = {}
     if not isinstance(votes, list):
@@ -72,7 +72,7 @@ def verify_comments(client, diff, comments, ledger):
         # Failure to provide an opinion is not a refutation. The execution ledger
         # carries request failures; never expose an upstream response in a comment.
         response = {}
-    votes = _unique_decisions(response.get("decisions") if isinstance(response, dict) else None, len(comments))
+    votes = unique_decisions(response.get("decisions") if isinstance(response, dict) else None, len(comments))
     by_index = {vote["index"]: vote for vote in votes}
     statements = _head_statements(diff)
     decisions = []

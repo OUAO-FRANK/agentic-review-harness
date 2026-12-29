@@ -22,6 +22,10 @@ def _finding_identity(finding):
     )))
 
 
+def _summary_marker(commit, body):
+    return "summary:" + _fingerprint(commit + "\0" + body)
+
+
 def build_review_payload(report, commit_id, changed_lines=None):
     comments = []
     summary_findings = []
@@ -39,7 +43,7 @@ def build_review_payload(report, commit_id, changed_lines=None):
             fix = (finding.get("fix") or "").strip()
             if fix:
                 fix_id = _fingerprint("\0".join((
-                    path, finding.get("rule_id") or "", finding.get("evidence") or "", fix,
+                    path, str(line), finding.get("rule_id") or "", finding.get("evidence") or "", fix,
                 )))
                 body += "<!-- agentic-review:fix:%s -->\n" % fix_id
             body += details
@@ -56,6 +60,9 @@ def build_review_payload(report, commit_id, changed_lines=None):
                 item["path"], item["line"], item["body"],
             ) for item in summary_findings
         )
+    for comment in comments:
+        marker = _summary_marker(commit_id, summary)
+        comment["body"] = f"<!-- diffledger-{marker} -->\n" + comment["body"]
     return {
         "commit_id": commit_id, "event": "COMMENT", "body": summary,
         "comments": comments, "summary_findings": summary_findings,
@@ -64,7 +71,10 @@ def build_review_payload(report, commit_id, changed_lines=None):
 
 def _markers(body):
     # Generated markers precede the review text. Ignore matching lines in quoted evidence.
-    return {match[1] for line in body.splitlines()[:2] if (match := _MARKER.fullmatch(line))}
+    lines = body.splitlines()
+    if lines and lines[0].startswith("<!-- diffledger-summary:"):
+        lines = lines[1:]
+    return {match[1] for line in lines[:2] if (match := _MARKER.fullmatch(line))}
 
 
 def filter_unpublished(comments, existing_comments, confirmed_markers=()):
@@ -105,18 +115,24 @@ def prepare_review(client, repository, number, report, reviewed_diff, confirmed_
         (item.path, item.line) for item in parse_unified_diff(full_diff).added_lines
         if (item.path, item.line, item.content) in reviewed_lines
     }
-    payload = build_review_payload(report, revision[1], changed_lines)
     if incremental:
-        payload["body"] = "Incremental review from `%s` to `%s`.\n\n%s" % (
-            scope["anchor_sha"][:12], scope["head_sha"][:12], payload["body"],
-        )
+        report = dict(report, summary="Incremental review from `%s` to `%s`.\n\n%s" % (
+            scope["anchor_sha"][:12], scope["head_sha"][:12], report.get("summary") or "Automated review",
+        ))
+    payload = build_review_payload(report, revision[1], changed_lines)
+    inline_summary = _summary_marker(revision[1], payload["body"])
     payload.pop("summary_findings")
     if payload["comments"]:
-        payload["comments"] = filter_unpublished(
-            payload["comments"], client.list_review_comments(repository, number), confirmed_markers,
-        )
-        if not payload["comments"]:
+        existing = client.list_review_comments(repository, number)
+        payload["comments"] = filter_unpublished(payload["comments"], existing, confirmed_markers)
+        if not payload["comments"] and any(
+            ((item.get("body") if isinstance(item, dict) else item) or "").startswith(
+                f"<!-- diffledger-{inline_summary} -->\n"
+            ) for item in existing
+        ):
             return
+    if not payload["comments"] and _summary_marker(revision[1], payload["body"]) in confirmed_markers:
+        return
     current = client.get_pull_request(repository, number)
     if current.get("state") == "closed" or _revision(current) != revision:
         return
@@ -124,6 +140,6 @@ def prepare_review(client, repository, number, report, reviewed_diff, confirmed_
 
 
 def publication_markers(payload):
-    if payload["comments"]:
-        return sorted({marker for comment in payload["comments"] for marker in _markers(comment["body"])})
-    return ["summary:" + _fingerprint(payload["commit_id"] + "\0" + payload["body"])]
+    markers = {marker for comment in payload["comments"] for marker in _markers(comment["body"])}
+    markers.add(_summary_marker(payload["commit_id"], payload["body"]))
+    return sorted(markers)

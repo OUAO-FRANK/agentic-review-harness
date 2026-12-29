@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -121,12 +122,16 @@ def _diff_error(
 
 def _review(
     diff: str,
-    output_format: str,
+    args: argparse.Namespace,
+    environ: Optional[Mapping[str, str]],
     stdout: TextIO,
     stderr: TextIO,
 ) -> int:
+    output_format = args.format
     parsed = parse_unified_diff(diff)
-    if not parsed.added_lines:
+    if not parsed.added_lines and not (
+        args.contracts and any(kind == "new-file" for kind, _ in iter_diff_lines(diff))
+    ):
         return _diff_error(
             "review",
             "invalid-diff",
@@ -136,28 +141,57 @@ def _review(
             stderr,
         )
 
-    findings = LocalRuleReviewer().review(diff, parsed)
+    details = {}
+    if args.contracts:
+        from evoagent.contract_runtime import ContractReviewer
+        from evoagent.llm import JsonChatClient
+
+        try:
+            with _environment(environ):
+                settings = Settings.from_env()
+            client = JsonChatClient.from_config(settings.resolved_llm(), settings.timeout_seconds)
+            reviewer = ContractReviewer(settings, client)
+            findings, details = reviewer.run(
+                diff, root=args.repository_root, base_sha=args.base_sha, head_sha=args.head_sha,
+            )
+        except subprocess.SubprocessError:
+            return _diff_error("review", "contract-review-failed",
+                               "Git checkout verification failed", output_format, stdout, stderr)
+        except (ValueError, RuntimeError, OSError) as exc:
+            return _diff_error("review", "contract-review-failed", str(exc), output_format, stdout, stderr)
+    else:
+        reviewer = LocalRuleReviewer()
+        findings = reviewer.review(diff, parsed)
+    reviewed = details.get("collaboration", {}).get("reviewed_paths", parsed.files)
     if output_format == "json":
         _json_output(
             {
                 "schema_version": 1,
                 "status": "ok",
-                "reviewer": LocalRuleReviewer.name,
+                "reviewer": reviewer.name,
+                **details,
                 "summary": {
-                    "file_count": len(parsed.files),
+                    "file_count": len(reviewed),
                     "finding_count": len(findings),
                 },
-                "files": parsed.files,
+                "files": reviewed,
                 "findings": [finding.to_dict() for finding in findings],
             },
             stdout,
         )
         return 0
 
+    if args.contracts:
+        context = details["repository_context"]
+        print("Review quality: %s" % details["collaboration"]["quality"], file=stdout)
+        if not context["available"]:
+            print("Patch-only review (%s)." % context["reason"], file=stdout)
+        if details["collaboration"]["manual_review"]:
+            print("Pending verification: %d" % details["collaboration"]["manual_review"], file=stdout)
     noun = "finding" if len(findings) == 1 else "findings"
     print(
         "Review completed: %d %s across %d file(s)."
-        % (len(findings), noun, len(parsed.files)),
+        % (len(findings), noun, len(reviewed)),
         file=stdout,
     )
     for finding in findings:
@@ -236,7 +270,12 @@ def main(
     commands = parser.add_subparsers(dest="command", required=True)
     doctor = commands.add_parser("doctor", help="validate the local runtime configuration")
     doctor.add_argument("--github", action="store_true", help="check GitHub App or PAT setup")
-    review = commands.add_parser("review", help="review a unified diff with local rules")
+    review = commands.add_parser("review", help="review a unified diff with local rules or a model")
+    review.add_argument("--contracts", action="store_true",
+                        help="send the patch and eligible source context to the configured model")
+    review.add_argument("--repository-root", default="", help="trusted local checkout for --contracts")
+    review.add_argument("--base-sha", type=_commit_sha, help="base commit of the diff")
+    review.add_argument("--head-sha", type=_commit_sha, help="head commit of the diff")
     plan = commands.add_parser("plan", help="print the review groups for a unified diff as JSON")
     for command in (review, plan):
         command.add_argument("source", nargs="?", default="-",
@@ -270,7 +309,10 @@ def main(
                            getattr(args, "format", "json"), output, error)
     if args.command == "plan":
         return _plan(diff, args, output, error)
-    return _review(diff, args.format, output, error)
+    if not args.contracts and (args.repository_root or args.base_sha or args.head_sha):
+        return _diff_error("review", "invalid-options", "checkout options require --contracts",
+                           args.format, output, error)
+    return _review(diff, args, environ, output, error)
 
 
 def entrypoint() -> None:

@@ -1,0 +1,29 @@
+{
+  "revision": "64281f31df0863f584544d481463d9efe14d8dfb",
+  "samples": {
+    "Pushedskydiver_chief-clancy_216-6baec2ab": {
+      "diff_sha256": "20bd9adf0c2b0b746b349cfe052aa7b1527bdc6decbb62a15d347f06b235cdfd",
+      "labels_sha256": "a63fbd9fdd6baade8f4da09aea14c987160683de0dcddc9994450a9925c4549f"
+    },
+    "agent-sh_agentsys_298-a5224fae": {
+      "diff_sha256": "46bbf2ce23ca5a8da49530756d78c393a95567352ed07493ce3a0fd3c865224c",
+      "labels_sha256": "1c5e5d68c26d5320dec8d21a152ff9d24cb8de6b05c12ac6bb69b31cc4ded54a"
+    },
+    "joshjohanning_npm-version-check-action_92-a9fce756": {
+      "diff_sha256": "f4aac6c78d0b32eea1ea8bc2f4021b2c6566c157f6193296e962da771bbab342",
+      "labels_sha256": "116841a5ab3e6c092e0502b1cb6ead9c9727869c212cf28b80a569188290514a"
+    },
+    "kutanti_litmusai_67-48e73983": {
+      "diff_sha256": "f08e019ead8b5371a0bf97bc4d3a368f6409f3d3e25d11505e792fc16771c9ab",
+      "labels_sha256": "1986ef8c07caef092647eae7980239d751ee8cbcf2a1fe7c81241df1e07610db"
+    },
+    "psalm_psalm-plugin-laravel_674-f3566085": {
+      "diff_sha256": "0c440bd65869f6de3b3cfc615b025609b60289619d8c517775d4a6f45d88bb54",
+      "labels_sha256": "1731aa249782f325f860cf63646ae0a6885ecf12c3b0f62b1821b1c300e3c7e8"
+    },
+    "superyyrrzz_ForgeMap_106-2f3977ed": {
+      "diff_sha256": "4c0c3a2cbbc85269c5ebae366267a5f0980726178d0a74289c9b77318f847d96",
+      "labels_sha256": "5e7b4a441713f40d850b075e008de90f7a5575a285f9cb0494b9a4f23dd9087e"
+    }
+  }
+}

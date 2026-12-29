@@ -26,13 +26,15 @@ class ChangePlanner:
         self.max_tokens = max_tokens
 
     @staticmethod
-    def is_reviewable(path: str) -> bool:
+    def is_reviewable(path: str, *, include_dependency_pins=False) -> bool:
         parts = path.replace("\\", "/").split("/")
         if not path or any(part in {"", ".", ".."} for part in parts):
             return False
         if any(part.lower() in _EXCLUDED_DIRS for part in parts[:-1]):
             return False
         filename = parts[-1].lower()
+        if include_dependency_pins and filename in _LOCKFILES:
+            return True
         if filename in _LOCKFILES or filename == "generated.py" or filename.endswith(".lock"):
             return False
         return not any(filename.endswith(ext) for ext in _BINARY_EXTENSIONS)

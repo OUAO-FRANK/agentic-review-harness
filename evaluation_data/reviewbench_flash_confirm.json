@@ -1,0 +1,45 @@
+{
+  "revision": "64281f31df0863f584544d481463d9efe14d8dfb",
+  "samples": {
+    "Tzeusy_butlers_997-6890b2bc": {
+      "diff_sha256": "9a669bfa077f08c20cabcf8918f620990c09eda1b754fcd56ff4dc1107bfcc3b",
+      "labels_sha256": "bf2649c0155a32e7cccd43955db1a4ef102e7c0d739df306c91b5ee7a7e0dbe9"
+    },
+    "konturio_disaster-ninja-fe_1081-d2c0c636": {
+      "diff_sha256": "56bed2b47b184051b2bc7d162970e29abccc8081159f4a7f70c9bea8433696da",
+      "labels_sha256": "42b53c8fa9bccb1514c316ac34ff2ff581e7f11bb409b4cbeb56448db24e1aed"
+    },
+    "konturio_disaster-ninja-fe_1128-421e2dbe": {
+      "diff_sha256": "28d4fd34fe7b29e9aa93ce5991e76f460dfc7200306b94ac056e4a63fa035c73",
+      "labels_sha256": "58169388f65abefb61b4ee8c8ed5ae1a025eddb33a6307ff0214dc5d4ef1bea8"
+    },
+    "konturio_disaster-ninja-fe_1203-65f8e8d6": {
+      "diff_sha256": "10eb217a029d0feaf8994001fe69e0ab5f4a2eea12073918c7ccaf5d6b6490de",
+      "labels_sha256": "a6ef49ecea502a63fee05c23e9e39c88d04d51ce5a2aa037694710434f442c5b"
+    },
+    "konturio_disaster-ninja-fe_1234-2271e590": {
+      "diff_sha256": "182ad37a177446d47f3a58735ca4c4897879cd5e4da107c4821a9550604ef243",
+      "labels_sha256": "d4b2653b985a07abbfe295d0b0312e67e376956496b4aeda2948888189e11984"
+    },
+    "konturio_disaster-ninja-fe_1237-09807d0d": {
+      "diff_sha256": "4e7886557da8fbb1f12b5c0edb10e545fb020be10e4e8c0e6990f1720206c705",
+      "labels_sha256": "b3aed42c57e71c0c7ced8b7bb23b957cd3eb6eb122fa435d4c25430d062fc4fe"
+    },
+    "psalm_psalm-plugin-laravel_642-a867cca3": {
+      "diff_sha256": "e652ccb0f033e10e9885331ae7df2f74ec73d29adb18d133682b5ada3c274ae8",
+      "labels_sha256": "77ba76f7e4dd26b5dd2c615199ae7d66ae765df38ddd12d4499a0938ccb54f06"
+    },
+    "scorbo2_ext-sn-statistics_15-05bd0901": {
+      "diff_sha256": "0fa3c30b9be2a009d611ec93907b30646730d7ed52712ca39db58bd9a6a4522d",
+      "labels_sha256": "5af783d358bc8a76111cd843a0a90be1ae70c1af02c748765386e8cfb28b24cc"
+    },
+    "shaypal5_pr-agent-context_75-7c51cc54": {
+      "diff_sha256": "a2938c16609c13b528d223329dc7c7d2117f57d536e93e560bd03a30b181dde1",
+      "labels_sha256": "0a95ca38107e3e33cfb0539aed2f8a015e029fabdf703d8cd793abd88311d3f3"
+    },
+    "tile-ai_TileOPs_864-574d04dc": {
+      "diff_sha256": "7bd81b989a203662ce256145548cb5d992d1b967546098470602af8549cbadda",
+      "labels_sha256": "1229e603161db2c4928a9dad449c8e08f9b984e3b57912db2e16c690c31bdadb"
+    }
+  }
+}

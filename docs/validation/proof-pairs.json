@@ -1,0 +1,1138 @@
+{
+  "dataset_revision": "64281f31df0863f584544d481463d9efe14d8dfb",
+  "registration_sha256": "a7705d58f4635f800ad791743173d6a804478d449f200dc11a531bfecf6260a9",
+  "ocr_sha": "55cf505ded0af01f1e142ab34b47b81d121e92f5",
+  "paired": {
+    "single": {
+      "prs": 5,
+      "references": 36,
+      "comments": 13,
+      "exact_location_hits": 1,
+      "counts": {
+        "hit": 2,
+        "U": 1,
+        "F": 6,
+        "X": 1,
+        "D": 3
+      },
+      "mean_seconds": 20.91,
+      "estimated_cny": 0.59304,
+      "tokens": 181533
+    },
+    "repository": {
+      "prs": 5,
+      "references": 36,
+      "comments": 3,
+      "exact_location_hits": 1,
+      "counts": {
+        "hit": 2,
+        "F": 1
+      },
+      "mean_seconds": 188.21,
+      "estimated_cny": 7.21058,
+      "tokens": 2292003
+    },
+    "ocr3": {
+      "prs": 5,
+      "references": 36,
+      "comments": 13,
+      "exact_location_hits": 1,
+      "counts": {
+        "F": 1,
+        "U": 8,
+        "X": 2,
+        "hit": 2
+      },
+      "mean_seconds": 346.36,
+      "estimated_cny": 10.25593,
+      "tokens": 3210653
+    }
+  },
+  "all_local": {
+    "single": {
+      "prs": 6,
+      "references": 37,
+      "comments": 17,
+      "exact_location_hits": 1,
+      "counts": {
+        "hit": 2,
+        "U": 2,
+        "F": 6,
+        "X": 1,
+        "D": 6
+      },
+      "mean_seconds": 19.62,
+      "estimated_cny": 0.61428,
+      "tokens": 186680
+    },
+    "repository": {
+      "prs": 6,
+      "references": 37,
+      "comments": 3,
+      "exact_location_hits": 1,
+      "counts": {
+        "hit": 2,
+        "F": 1
+      },
+      "mean_seconds": 164.13,
+      "estimated_cny": 7.32565,
+      "tokens": 2325037
+    }
+  },
+  "history": [
+    {
+      "id": "CommunityToolkit_Maui_3181-1e8d2e2f",
+      "ms": 230408,
+      "input_tokens": 439175,
+      "output_tokens": 14753,
+      "drafts": 39,
+      "published": 0,
+      "manual": 34,
+      "coverage": {
+        "eligible": 1126,
+        "drafts": 0
+      },
+      "outcomes": [
+        {
+          "line": 58,
+          "file": "samples/CommunityToolkit.Maui.Sample/Pages/Views/MediaElement/MediaElementFromStreamPage.xaml.cs",
+          "title": "Network stream not disposed on failure",
+          "verdict": "contradicted",
+          "reason": "The stream is disposed by the await using when UpdateSourceStream throws. The claim of a leak is incorrect."
+        }
+      ]
+    },
+    {
+      "id": "superhighfives_pika_200-b227aff0",
+      "ms": 133318,
+      "input_tokens": 159215,
+      "output_tokens": 7909,
+      "drafts": 20,
+      "published": 0,
+      "manual": 14,
+      "coverage": {
+        "eligible": 492,
+        "drafts": 0
+      },
+      "outcomes": [
+        {
+          "line": 132,
+          "file": "Pika/AppDelegate.swift",
+          "title": "Migration overwrites existing palettes and runs on every launch",
+          "verdict": "unproven",
+          "reason": "Independent check lacks a distinct source statement"
+        },
+        {
+          "line": 186,
+          "file": "Pika/AppDelegate.swift",
+          "title": "triggerToggleCompliance posts notification but no observer handles it",
+          "verdict": "contradicted",
+          "reason": "The diff includes ContentView's onReceive for .toggleCompliance (A553-A557), which toggles showCompliance. The claim that no observer handles it is contradicted by the patch content."
+        },
+        {
+          "line": 154,
+          "file": "Pika/Services/Eyedroppers.swift",
+          "title": "deleteCurrentEntry on palette index 0 deletes history entry but doesn't update activeHistoryID",
+          "verdict": "contradicted",
+          "reason": "deleteCurrentHistoryEntry() updates autoHistory and applies a new entry, which updates activeHistoryID. The claim that activeHistoryID becomes stale is not demonstrated; the code handles the single-entry case by clearing history and resetting state."
+        },
+        {
+          "line": 239,
+          "file": "Pika/Services/Eyedroppers.swift",
+          "title": "applyEntry records history on every palette selection, causing duplicate entries",
+          "verdict": "unproven",
+          "reason": "The code records the current colors to history when applying a palette entry, which is a design choice. The claim that it causes duplicates is not demonstrated; the behavior is intentional and does not introduce a concrete failure."
+        },
+        {
+          "line": 308,
+          "file": "Pika/Services/Eyedroppers.swift",
+          "title": "deleteChipFromPalette doesn't update activeHistoryID when deleting the active chip",
+          "verdict": "unproven",
+          "reason": "Independent check lacks a distinct source statement"
+        }
+      ]
+    }
+  ],
+  "per_case": [
+    {
+      "id": "Asjas_course-platform_946-ef3adc91",
+      "url": "https://github.com/Asjas/course-platform/pull/946",
+      "base": "2fcdc8b36f1759f9a19ad71d3d5d9e5f5f642a28",
+      "head": "ef3adc91ad629487ca4b48db902c729c622fd95e",
+      "reviewed_sha256": "a6616a738d0f138758dbfcd33c365300f2de20cd701869792dbca1d8ff9fe016",
+      "references": [
+        0,
+        4,
+        5,
+        6,
+        10,
+        11
+      ],
+      "single": {
+        "model": "xopdeepseekv4flash0731",
+        "ms": 18030,
+        "calls": 1,
+        "input_tokens": 28683,
+        "output_tokens": 1454,
+        "estimated_cny": 0.099135,
+        "status": "complete",
+        "comments": [
+          {
+            "file": "apps/web/src/components/transcript-panel.tsx",
+            "line": 80,
+            "claim": "TranscriptPanel crashes when transcription is an empty object",
+            "reason": "最终明确报告非视频课的畸形字幕被标成无字幕，并给出触发断言。标题声称崩溃有误，正文撤回崩溃。",
+            "reference": 5,
+            "judgment": "hit",
+            "in_range": false
+          }
+        ]
+      },
+      "repository": {
+        "model": "xopdeepseekv4flash0731",
+        "ms": 127995,
+        "calls": 13,
+        "input_tokens": 344219,
+        "output_tokens": 6821,
+        "estimated_cny": 1.094046,
+        "status": "complete",
+        "comments": []
+      },
+      "ocr3": {
+        "model": "xopdeepseekv4flash0731",
+        "ms": 385672,
+        "calls": null,
+        "input_tokens": 611585,
+        "output_tokens": 22497,
+        "estimated_cny": 2.037228,
+        "status": "complete",
+        "comments": [
+          {
+            "file": "apps/web/src/lib/transcript.ts",
+            "line": 121,
+            "claim": "The `parseVttTimestamp` regex requires a fractional-seconds component (`.\\d{1,3}`) in both alternative",
+            "reason": "WebVTT 正规时间戳有小数点和三位毫秒，省略毫秒不是有效反例。",
+            "judgment": "F"
+          },
+          {
+            "file": "apps/web/src/lib/transcript.ts",
+            "line": 262,
+            "claim": "Any line that is neither blank nor a NOTE/STYLE/REGION block nor a timing line is treated as a cue ID,",
+            "reason": "所举前置行可以被解释为 cue ID，未确认实际受影响的有效输入。",
+            "judgment": "U"
+          },
+          {
+            "file": "apps/web/src/routes/_authenticated/chat.tsx",
+            "line": 74,
+            "claim": "The `as unknown as` double-cast bypasses TypeScript's type checking entirely, so these manual interfac",
+            "reason": "假设未来类型漂移，没有当前调用错误。",
+            "judgment": "X"
+          },
+          {
+            "file": "apps/web/src/routes/_authenticated/courses.$courseId.tsx",
+            "line": 120,
+            "claim": "Same `as unknown as` concern: the manual `UserReview` interface is asserted to match the server `cours",
+            "reason": "同为未来接口漂移维护建议。",
+            "judgment": "X"
+          }
+        ]
+      },
+      "funnel": {
+        "drafts": 22,
+        "invalid": 0,
+        "coverage": {
+          "eligible": 1926,
+          "drafts": 0
+        },
+        "checks": 1,
+        "visits": 14,
+        "manual": 6,
+        "votes": {
+          "contradicted": 16,
+          "unproven": 6
+        },
+        "second_source_missing": 2,
+        "crosschecked": []
+      },
+      "alignments": [
+        {
+          "ref": 0,
+          "file": "apps/web/src/lib/transcript.ts",
+          "lo": 155,
+          "hi": 157,
+          "in_range": []
+        },
+        {
+          "ref": 4,
+          "file": "apps/web/src/components/transcript-panel.tsx",
+          "lo": 208,
+          "hi": 212,
+          "in_range": [
+            3
+          ]
+        },
+        {
+          "ref": 5,
+          "file": "apps/web/src/lib/transcript.ts",
+          "lo": 613,
+          "hi": 628,
+          "in_range": []
+        },
+        {
+          "ref": 6,
+          "file": "apps/web/src/lib/transcript.ts",
+          "lo": 399,
+          "hi": 447,
+          "in_range": [
+            11,
+            12
+          ]
+        },
+        {
+          "ref": 10,
+          "file": "apps/web/src/lib/transcript.ts",
+          "lo": 286,
+          "hi": 286,
+          "in_range": []
+        },
+        {
+          "ref": 11,
+          "file": "apps/web/src/lib/transcript.ts",
+          "lo": 560,
+          "hi": 566,
+          "in_range": []
+        }
+      ]
+    },
+    {
+      "id": "calkit_calkit_757-872db6c9",
+      "url": "https://github.com/calkit/calkit/pull/757",
+      "base": "86f34f29bb2f49dc46e39bc281c9565cd1935802",
+      "head": "872db6c9f0ed141364b329b7865c6966a61d9770",
+      "reviewed_sha256": "edb609318fc7d236dc1a9e543cd0a0875a300ea772e2894eebc757cb013981b9",
+      "references": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        23,
+        24,
+        25
+      ],
+      "single": {
+        "model": "xopdeepseekv4flash0731",
+        "ms": 27887,
+        "calls": 1,
+        "input_tokens": 36701,
+        "output_tokens": 2278,
+        "estimated_cny": 0.130605,
+        "status": "complete",
+        "comments": []
+      },
+      "repository": {
+        "model": "xopdeepseekv4flash0731",
+        "ms": 251837,
+        "calls": 19,
+        "input_tokens": 632657,
+        "output_tokens": 15334,
+        "estimated_cny": 2.035977,
+        "status": "complete",
+        "comments": [
+          {
+            "file": "calkit/docker.py",
+            "line": 100,
+            "claim": "Image name parsing breaks registry with port",
+            "reason": "带端口的镜像地址被从第一个冒号截断，导致镜像匹配出错。",
+            "reference": 24,
+            "judgment": "hit",
+            "in_range": true
+          },
+          {
+            "file": "calkit/docker.py",
+            "line": 138,
+            "claim": "Volume spec parsing mishandles Windows paths with mode",
+            "reason": "给定 Windows 路径从右切两次，三段是含盘符的目录、挂载点、模式，正文把它算成了从左切。",
+            "judgment": "F"
+          },
+          {
+            "file": "calkit/detect.py",
+            "line": 470,
+            "claim": "cp/mv detection ignores `--` terminator semantics",
+            "reason": "从 -- 后仍按选项处理带横杠的路径，漏掉源文件。报告锚在分支入口，比标注早两行。",
+            "reference": 5,
+            "judgment": "hit",
+            "in_range": false
+          }
+        ]
+      },
+      "ocr3": {
+        "model": "xopdeepseekv4flash0731",
+        "ms": 453453,
+        "calls": null,
+        "input_tokens": 744140,
+        "output_tokens": 28888,
+        "estimated_cny": 2.492412,
+        "status": "complete",
+        "comments": [
+          {
+            "file": "calkit/cli/main/xr.py",
+            "line": 639,
+            "claim": "In `--json` mode, `run()` is invoked under `contextlib.redirect_stdout`, but `run` emits CLI status me",
+            "reason": "输出混入状态消息，与 #2 的子进程绕过 Python 重定向原因相反。",
+            "judgment": "U"
+          },
+          {
+            "file": "calkit/detect.py",
+            "line": 470,
+            "claim": "The new `cp`/`mv` operand detection only skips tokens that *start* with `-` but ignores their argument",
+            "reason": "把带值选项的值当作输入，与 #5 的结束标志触发不同。",
+            "judgment": "U"
+          }
+        ]
+      },
+      "funnel": {
+        "drafts": 36,
+        "invalid": 6,
+        "coverage": {
+          "eligible": 1631,
+          "drafts": 0
+        },
+        "checks": 3,
+        "visits": 46,
+        "manual": 19,
+        "votes": {
+          "unproven": 19,
+          "contradicted": 13,
+          "supported": 4
+        },
+        "second_source_missing": 6,
+        "crosschecked": [
+          {
+            "draft": 12,
+            "verdict": "supported",
+            "path": "calkit/detect.py",
+            "line": 473,
+            "reason": "The loop at S1628-S1633 skips '--' and any word starting with '-', so 'cp -- -file.txt dest/' yields operands ['dest/'] only. The intended input '-file.txt' is lost, exactly as claimed. The test demonstrates the missing input."
+          },
+          {
+            "draft": 13,
+            "verdict": "supported",
+            "path": "calkit/detect.py",
+            "line": 475,
+            "reason": "For 'cp -t dest/ src.txt', the loop skips '-t' but treats 'dest/' as an operand, producing inputs ['dest/', 'src.txt'] and output 'dest/'. The actual output is 'dest/src.txt'. The test shows the incorrect detection."
+          },
+          {
+            "draft": 14,
+            "verdict": "supported",
+            "path": "calkit/docker.py",
+            "line": 102,
+            "reason": "_image_name_without_tag_or_digest splits on first colon, so 'localhost:5000/mermaid-cli' becomes 'localhost', failing to match the allowlist. The test confirms entrypoint mode is not detected and normalization returns None."
+          },
+          {
+            "draft": 15,
+            "verdict": "supported",
+            "path": "calkit/docker.py",
+            "line": 142,
+            "reason": "For 'C:\\data:/out:ro', rsplit(':', 2) yields ['C', '\\data', '/out:ro']. The code checks first.isalpha() and second.startswith('\\'), but second is '\\data' which starts with '\\', so it reconstructs source as 'C:\\data' and dest as '/out:ro', including the mode. The test expects dest '/out' without ':ro'."
+          },
+          {
+            "draft": 20,
+            "verdict": "contradicted",
+            "path": "docs/pipeline/index.md",
+            "line": 275,
+            "reason": "The docs (A1890-A1892) explicitly state non-Docker shell commands default to `_system` unless explicitly set, which is exactly what the new early return implements. The claim that pipelines relied on a default environment like 'main' is contradicted by this documented behavior. The change is intentional and documented, not a silent regression."
+          }
+        ]
+      },
+      "alignments": [
+        {
+          "ref": 0,
+          "file": "calkit/docker.py",
+          "lo": 229,
+          "hi": 234,
+          "in_range": []
+        },
+        {
+          "ref": 1,
+          "file": "calkit/cli/main/xr.py",
+          "lo": 463,
+          "hi": 552,
+          "in_range": []
+        },
+        {
+          "ref": 2,
+          "file": "calkit/cli/main/xr.py",
+          "lo": 639,
+          "hi": 648,
+          "in_range": []
+        },
+        {
+          "ref": 3,
+          "file": "calkit/cli/main/xr.py",
+          "lo": 473,
+          "hi": 475,
+          "in_range": []
+        },
+        {
+          "ref": 4,
+          "file": "calkit/docker.py",
+          "lo": 198,
+          "hi": 222,
+          "in_range": []
+        },
+        {
+          "ref": 5,
+          "file": "calkit/detect.py",
+          "lo": 472,
+          "hi": 476,
+          "in_range": []
+        },
+        {
+          "ref": 6,
+          "file": "calkit/docker.py",
+          "lo": 310,
+          "hi": 313,
+          "in_range": []
+        },
+        {
+          "ref": 23,
+          "file": "calkit/cli/main/core.py",
+          "lo": 1911,
+          "hi": 1911,
+          "in_range": [
+            1
+          ]
+        },
+        {
+          "ref": 24,
+          "file": "calkit/docker.py",
+          "lo": 100,
+          "hi": 102,
+          "in_range": [
+            14
+          ]
+        },
+        {
+          "ref": 25,
+          "file": "calkit/cli/main/xr.py",
+          "lo": 235,
+          "hi": 250,
+          "in_range": [
+            6
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cardstack_boxel_4369-e9a6ef34",
+      "url": "https://github.com/cardstack/boxel/pull/4369",
+      "base": "7848a41383a06db0ec0ebaabb603636306c0acaa",
+      "head": "e9a6ef340c9a6bee7b5872588c2b4af6d16d64cb",
+      "reviewed_sha256": "cb096b47035941d980decc7cb5923b82225f8765883ade5fed4ae8f507b72d29",
+      "references": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        18,
+        19
+      ],
+      "single": {
+        "model": "xopdeepseekv4flash0731",
+        "ms": 17689,
+        "calls": 1,
+        "input_tokens": 28484,
+        "output_tokens": 1293,
+        "estimated_cny": 0.097089,
+        "status": "complete",
+        "comments": [
+          {
+            "file": "packages/software-factory/src/issue-loop.ts",
+            "line": 244,
+            "claim": "Infinite loop when issue status is 'review'",
+            "reason": "review 状态没有结束分支，达到迭代上限后被耗尽。标题的无限循环表述有误，正文给出有限次数。",
+            "reference": 5,
+            "judgment": "hit",
+            "in_range": true
+          },
+          {
+            "file": "packages/software-factory/src/issue-loop.ts",
+            "line": 270,
+            "claim": "Potential infinite loop when new issues are created with same ID as exhausted",
+            "reason": "没有证明创建同 ID 的新实体可达。",
+            "judgment": "U"
+          },
+          {
+            "file": "packages/software-factory/src/issue-loop.ts",
+            "line": 286,
+            "claim": "Outcome misclassification when all issues are blocked",
+            "reason": "初始无可调度项和循环退出后的分支不同，描述的全完成且无阻塞路径已有 allDone 判断。",
+            "judgment": "F"
+          },
+          {
+            "file": "packages/software-factory/src/issue-loop.ts",
+            "line": 210,
+            "claim": "Validation results not passed to context on first iteration after refresh",
+            "reason": "反馈自己说明没有构成缺陷。",
+            "judgment": "X"
+          }
+        ]
+      },
+      "repository": {
+        "model": "xopdeepseekv4flash0731",
+        "ms": 142613,
+        "calls": 14,
+        "input_tokens": 328827,
+        "output_tokens": 7881,
+        "estimated_cny": 1.05741,
+        "status": "complete",
+        "comments": []
+      },
+      "ocr3": {
+        "model": "xopdeepseekv4flash0731",
+        "ms": 219266,
+        "calls": null,
+        "input_tokens": 566874,
+        "output_tokens": 12437,
+        "estimated_cny": 1.812555,
+        "status": "complete",
+        "comments": [
+          {
+            "file": "packages/software-factory/src/issue-scheduler.ts",
+            "line": 197,
+            "claim": "Silently returning `[]` when `searchRealm` fails means a transient realm error during `loadIssues()` i",
+            "reason": "列表加载失败变空，调用方当作项目为空。",
+            "reference": 3,
+            "judgment": "hit",
+            "in_range": true
+          },
+          {
+            "file": "packages/software-factory/src/issue-scheduler.ts",
+            "line": 283,
+            "claim": "When `card.id` is missing, `mapCardToSchedulableIssue` falls back to an empty string id. Multiple such",
+            "reason": "缺少 id 的卡片是否进入系统待核。",
+            "judgment": "U"
+          },
+          {
+            "file": "packages/software-factory/src/issue-scheduler.ts",
+            "line": 261,
+            "claim": "`extractLinksToManyIds` intentionally keeps two path segments (e.g. `Issues/abc`), but these values ar",
+            "reason": "依赖链接 ID 与查询返回的完整 ID 不匹配。",
+            "reference": 0,
+            "judgment": "hit",
+            "in_range": false
+          },
+          {
+            "file": "packages/software-factory/src/issue-loop.ts",
+            "line": 242,
+            "claim": "The inner loop calls `contextBuilder.buildForIssue`, `agent.run`, `validator.validate`, and `scheduler",
+            "reason": "上游策略是否允许任务失败后继续未确定。",
+            "judgment": "U"
+          }
+        ]
+      },
+      "funnel": {
+        "drafts": 25,
+        "invalid": 0,
+        "coverage": {
+          "eligible": 1928,
+          "drafts": 0
+        },
+        "checks": 0,
+        "visits": 0,
+        "manual": 15,
+        "votes": {
+          "unproven": 15,
+          "contradicted": 10
+        },
+        "second_source_missing": 0,
+        "crosschecked": []
+      },
+      "alignments": [
+        {
+          "ref": 0,
+          "file": "packages/software-factory/src/issue-scheduler.ts",
+          "lo": 234,
+          "hi": 260,
+          "in_range": []
+        },
+        {
+          "ref": 1,
+          "file": "packages/software-factory/src/issue-loop.ts",
+          "lo": 155,
+          "hi": 173,
+          "in_range": []
+        },
+        {
+          "ref": 2,
+          "file": "packages/software-factory/src/issue-scheduler.ts",
+          "lo": 278,
+          "hi": 303,
+          "in_range": [
+            12,
+            13,
+            14,
+            15,
+            16,
+            17
+          ]
+        },
+        {
+          "ref": 3,
+          "file": "packages/software-factory/src/issue-scheduler.ts",
+          "lo": 187,
+          "hi": 205,
+          "in_range": []
+        },
+        {
+          "ref": 4,
+          "file": "packages/software-factory/src/issue-scheduler.ts",
+          "lo": 142,
+          "hi": 155,
+          "in_range": []
+        },
+        {
+          "ref": 5,
+          "file": "packages/software-factory/src/issue-loop.ts",
+          "lo": 243,
+          "hi": 260,
+          "in_range": [
+            7,
+            11
+          ]
+        },
+        {
+          "ref": 18,
+          "file": "packages/software-factory/src/issue-loop.ts",
+          "lo": 292,
+          "hi": 306,
+          "in_range": [
+            9
+          ]
+        },
+        {
+          "ref": 19,
+          "file": "packages/software-factory/src/issue-loop.ts",
+          "lo": 247,
+          "hi": 252,
+          "in_range": []
+        }
+      ]
+    },
+    {
+      "id": "jeduden_mdsmith_112-ac0127ef",
+      "url": "https://github.com/jeduden/mdsmith/pull/112",
+      "base": "0b239cd5e14de6817e953c230c7fa5eca94b1654",
+      "head": "ac0127ef6fa437a99d486ae5f31586cc9267e533",
+      "reviewed_sha256": "1dc138e46d968c4cea6262610ff3b1c6523580059f068b6b4dafaeb96937d2ae",
+      "references": [
+        7
+      ],
+      "single": {
+        "model": "xopdeepseekv4flash0731",
+        "ms": 13184,
+        "calls": 1,
+        "input_tokens": 4180,
+        "output_tokens": 967,
+        "estimated_cny": 0.021243,
+        "status": "complete",
+        "comments": [
+          {
+            "file": "PLAN.md",
+            "line": 22,
+            "claim": "Inconsistent status symbol in PLAN.md",
+            "reason": "没有证实计划校验器限制该状态。",
+            "judgment": "U"
+          },
+          {
+            "file": "plan/53_conciseness-scoring.md",
+            "line": 4,
+            "claim": "Invalid status in plan files",
+            "reason": "与上一条状态约定相同。",
+            "judgment": "D"
+          },
+          {
+            "file": "plan/54_metrics-guide-tradeoffs.md",
+            "line": 4,
+            "claim": "Invalid status in plan files",
+            "reason": "同一个状态约定。",
+            "judgment": "D"
+          },
+          {
+            "file": "plan/56_spike-ollama-weasel-detection.md",
+            "line": 4,
+            "claim": "Invalid status in plan files",
+            "reason": "同一个状态约定。",
+            "judgment": "D"
+          }
+        ]
+      },
+      "repository": {
+        "model": "xopdeepseekv4flash0731",
+        "ms": 43723,
+        "calls": 4,
+        "input_tokens": 30372,
+        "output_tokens": 2662,
+        "estimated_cny": 0.115074,
+        "status": "complete",
+        "comments": []
+      },
+      "ocr3": {
+        "model": "xopdeepseekv4flash0731",
+        "ms": 734,
+        "calls": null,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "estimated_cny": 0.0,
+        "status": "skipped",
+        "comments": []
+      },
+      "funnel": {
+        "drafts": 8,
+        "invalid": 0,
+        "coverage": {
+          "eligible": 183,
+          "drafts": 0
+        },
+        "checks": 0,
+        "visits": 0,
+        "manual": 8,
+        "votes": {
+          "unproven": 8
+        },
+        "second_source_missing": 0,
+        "crosschecked": []
+      },
+      "alignments": [
+        {
+          "ref": 7,
+          "file": "plan/66_unified-conciseness-score.md",
+          "lo": 28,
+          "hi": 31,
+          "in_range": []
+        }
+      ]
+    },
+    {
+      "id": "navikt_k9-brukerdialog-prosessering_480-f828e2d8",
+      "url": "https://github.com/navikt/k9-brukerdialog-prosessering/pull/480",
+      "base": "f396016e3e4517af046049e08b2433f9149423b0",
+      "head": "f828e2d8d4c5ace8c7aa70389e52c7e61761c14d",
+      "reviewed_sha256": "a77a550e82b8e1fd1cf27a3925220f7bb3fe42e07a30ee60c27c0715f77873bf",
+      "references": [
+        0,
+        1,
+        2,
+        4,
+        8,
+        26
+      ],
+      "single": {
+        "model": "xopdeepseekv4flash0731",
+        "ms": 19743,
+        "calls": 1,
+        "input_tokens": 30438,
+        "output_tokens": 1395,
+        "estimated_cny": 0.103869,
+        "status": "complete",
+        "comments": [
+          {
+            "file": "src/main/kotlin/no/nav/brukerdialog/ytelse/aktivitetspenger/api/AktivitetspengerService.kt",
+            "line": 111,
+            "claim": "Unhandled null in BigDecimal conversion for reported income",
+            "reason": "可空值经过 ?.let 保护，提交校验存在，未证实可触发所称的空指针。",
+            "judgment": "F"
+          },
+          {
+            "file": "src/main/kotlin/no/nav/brukerdialog/ytelse/aktivitetspenger/api/domene/inntektsrapportering/OppgittInntektForPeriode.kt",
+            "line": 24,
+            "claim": "Unhandled null in BigDecimal conversion for reported income",
+            "reason": "同一转换空值假设。",
+            "judgment": "D"
+          },
+          {
+            "file": "src/main/kotlin/no/nav/brukerdialog/ytelse/aktivitetspenger/api/domene/inntektsrapportering/AktivitetspengerInntektsrapporteringInnsending.kt",
+            "line": 60,
+            "claim": "Unhandled null in BigDecimal conversion for reported income",
+            "reason": "同一转换空值假设。",
+            "judgment": "D"
+          },
+          {
+            "file": "src/main/kotlin/no/nav/brukerdialog/ytelse/aktivitetspenger/pdf/AktivitetspengerInntektsrapporteringPdfData.kt",
+            "line": 44,
+            "claim": "Unhandled null in BigDecimal conversion for reported income",
+            "reason": "同一空值假设在展示侧重复。",
+            "judgment": "D"
+          }
+        ]
+      },
+      "repository": {
+        "model": "xopdeepseekv4flash0731",
+        "ms": 187374,
+        "calls": 14,
+        "input_tokens": 346934,
+        "output_tokens": 11333,
+        "estimated_cny": 1.142799,
+        "status": "complete",
+        "comments": []
+      },
+      "ocr3": {
+        "model": "xopdeepseekv4flash0731",
+        "ms": 405813,
+        "calls": null,
+        "input_tokens": 730160,
+        "output_tokens": 22734,
+        "estimated_cny": 2.395086,
+        "status": "complete",
+        "comments": [
+          {
+            "file": "src/main/kotlin/no/nav/brukerdialog/ytelse/aktivitetspenger/api/AktivitetspengerService.kt",
+            "line": 90,
+            "claim": "The duplicate-check cache key is `personIdent_ytelse()`, and `ytelse()` always resolves to the constan",
+            "reason": "实际缓存键缺少任务维度，能否在缓存期限内提交两个周期仍待确认。",
+            "judgment": "U"
+          }
+        ]
+      },
+      "funnel": {
+        "drafts": 30,
+        "invalid": 7,
+        "coverage": {
+          "eligible": 1034,
+          "drafts": 0
+        },
+        "checks": 1,
+        "visits": 14,
+        "manual": 9,
+        "votes": {
+          "unproven": 8,
+          "contradicted": 21,
+          "supported": 1
+        },
+        "second_source_missing": 1,
+        "crosschecked": [
+          {
+            "draft": 12,
+            "verdict": "supported",
+            "path": "src/main/kotlin/no/nav/brukerdialog/ytelse/aktivitetspenger/kafka/inntektsrapportering/AktivitetspengerInntektsrapporteringCleanup.kt",
+            "line": 55,
+            "reason": "The mapValues lambda at line 50-55 computes `cleanup.melding.tilK9DittnavVarsel(value.metadata)` but discards the result; the lambda's last expression is the `process` call returning the original `TopicEntry<Cleanup<...>>`. The subsequent `.to(k9DittnavVarselTopic.name, ...)` at line 58 therefore sends the original cleanup entry, not the K9Beskjed. The test at A1029-A1041 expects a K9Beskjed on the dittnav topic, which will fail because the value type is wrong. This is a newly broken reachable behavior: the K9Beskjed is never forwarded."
+          }
+        ]
+      },
+      "alignments": [
+        {
+          "ref": 0,
+          "file": "src/main/kotlin/no/nav/brukerdialog/integrasjon/dokarkiv/dto/YtelseType.kt",
+          "lo": 192,
+          "hi": 197,
+          "in_range": []
+        },
+        {
+          "ref": 1,
+          "file": "src/main/kotlin/no/nav/brukerdialog/ytelse/aktivitetspenger/api/AktivitetspengerService.kt",
+          "lo": 95,
+          "hi": 107,
+          "in_range": [
+            1
+          ]
+        },
+        {
+          "ref": 2,
+          "file": "src/main/kotlin/no/nav/brukerdialog/ytelse/aktivitetspenger/api/AktivitetspengerService.kt",
+          "lo": 110,
+          "hi": 115,
+          "in_range": [
+            3
+          ]
+        },
+        {
+          "ref": 4,
+          "file": "src/main/kotlin/no/nav/brukerdialog/ytelse/aktivitetspenger/api/domene/inntektsrapportering/OppgittInntekt.kt",
+          "lo": 7,
+          "hi": 12,
+          "in_range": []
+        },
+        {
+          "ref": 8,
+          "file": "src/main/kotlin/no/nav/brukerdialog/ytelse/aktivitetspenger/api/AktivitetspengerService.kt",
+          "lo": 95,
+          "hi": 105,
+          "in_range": [
+            1
+          ]
+        },
+        {
+          "ref": 26,
+          "file": "src/main/kotlin/no/nav/brukerdialog/kafka/Topics.kt",
+          "lo": 61,
+          "hi": 62,
+          "in_range": []
+        }
+      ]
+    },
+    {
+      "id": "swt-labs_vibe-better-with-claude-code-vbw_358-c6082353",
+      "url": "https://github.com/swt-labs/vibe-better-with-claude-code-vbw/pull/358",
+      "base": "d27d102b5687ecbc29f5db3d6f287cdaf6e5369a",
+      "head": "c60823535d6086eb09f11a009f289e908ebf4758",
+      "reviewed_sha256": "222dbb5d9d59a14bb29c11570f86efdf5b7de43c9be93036c7feb97a3a213362",
+      "references": [
+        0,
+        1,
+        3,
+        5,
+        24,
+        25
+      ],
+      "single": {
+        "model": "xopdeepseekv4flash0731",
+        "ms": 21184,
+        "calls": 1,
+        "input_tokens": 49154,
+        "output_tokens": 1653,
+        "estimated_cny": 0.162339,
+        "status": "complete",
+        "comments": [
+          {
+            "file": "scripts/qa-result-gate.sh",
+            "line": 560,
+            "claim": "Unquoted variable expansion in `resolve_corroborated_recorded_paths` can cause word splitting and glob",
+            "reason": "报告自己举出的 printf 和 grep 参数都加了双引号。",
+            "judgment": "F"
+          },
+          {
+            "file": "scripts/qa-result-gate.sh",
+            "line": 1110,
+            "claim": "Unquoted variable in `json_object_array_covers_full_issue_objects` can cause word splitting",
+            "reason": "jq --arg 传入时使用双引号。",
+            "judgment": "F"
+          },
+          {
+            "file": "scripts/qa-remediation-state.sh",
+            "line": 160,
+            "claim": "Unquoted variable in `extract_pre_existing_issues_json_from_verification` can cause word splitting",
+            "reason": "new_issue_object 的实参都有双引号。",
+            "judgment": "F"
+          },
+          {
+            "file": "scripts/qa-result-gate.sh",
+            "line": 1130,
+            "claim": "Unquoted variable in `json_object_array_dispositions_match` can cause word splitting",
+            "reason": "该处 jq 变量同样在双引号内。",
+            "judgment": "F"
+          }
+        ]
+      },
+      "repository": {
+        "model": "xopdeepseekv4flash0731",
+        "ms": 231218,
+        "calls": 15,
+        "input_tokens": 583605,
+        "output_tokens": 14392,
+        "estimated_cny": 1.880343,
+        "status": "complete",
+        "comments": []
+      },
+      "ocr3": {
+        "model": "xopdeepseekv4flash0731",
+        "ms": 267579,
+        "calls": null,
+        "input_tokens": 453899,
+        "output_tokens": 17439,
+        "estimated_cny": 1.518648,
+        "status": "complete",
+        "comments": [
+          {
+            "file": "scripts/qa-result-gate.sh",
+            "line": 1098,
+            "claim": "This function (and `json_object_array_dispositions_match`) round-trips issue field values through `jq ",
+            "reason": "TSV 转义可能影响比较，未确认实际输入范围。",
+            "judgment": "U"
+          },
+          {
+            "file": "scripts/qa-result-gate.sh",
+            "line": 558,
+            "claim": "There's a count mismatch between the two sides of the comparison. `resolve_corroborated_recorded_paths",
+            "reason": "路径去重与计数不一致，仍需核实上游是否保证唯一。",
+            "judgment": "U"
+          }
+        ]
+      },
+      "funnel": {
+        "drafts": 36,
+        "invalid": 6,
+        "coverage": {
+          "eligible": 1733,
+          "drafts": 0
+        },
+        "checks": 2,
+        "visits": 11,
+        "manual": 21,
+        "votes": {
+          "unproven": 21,
+          "contradicted": 15
+        },
+        "second_source_missing": 10,
+        "crosschecked": [
+          {
+            "draft": 30,
+            "verdict": "unproven",
+            "path": "tests/track-known-issues.bats",
+            "line": 152,
+            "reason": "The proposal claims the test previously used different error text for the same test+file. The provided sources only show the current test (S1602-S1603) with identical error text, and no prior version is available to compare. The claim about what the test 'previously' did cannot be verified from the given data, so the assertion that de-duplication by error is no longer tested is unproven."
+          }
+        ]
+      },
+      "alignments": [
+        {
+          "ref": 0,
+          "file": "scripts/qa-remediation-state.sh",
+          "lo": 201,
+          "hi": 240,
+          "in_range": []
+        },
+        {
+          "ref": 1,
+          "file": "scripts/qa-result-gate.sh",
+          "lo": 1562,
+          "hi": 1563,
+          "in_range": []
+        },
+        {
+          "ref": 3,
+          "file": "scripts/qa-remediation-state.sh",
+          "lo": 406,
+          "hi": 407,
+          "in_range": []
+        },
+        {
+          "ref": 5,
+          "file": "scripts/track-known-issues.sh",
+          "lo": 749,
+          "hi": 751,
+          "in_range": []
+        },
+        {
+          "ref": 24,
+          "file": "scripts/qa-result-gate.sh",
+          "lo": 1674,
+          "hi": 1678,
+          "in_range": []
+        },
+        {
+          "ref": 25,
+          "file": "scripts/qa-result-gate.sh",
+          "lo": 1701,
+          "hi": 1705,
+          "in_range": []
+        }
+      ]
+    }
+  ]
+}

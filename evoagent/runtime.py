@@ -109,6 +109,7 @@ class RuntimeNode:
     handler: Callable[[Dict[str, Any]], Dict[str, Any]]
     retries: Optional[int] = None
     checkpoint: bool = True
+    restore: bool = True
 
 
 @dataclass(frozen=True)
@@ -167,7 +168,7 @@ class AgentRuntime:
 
         for node in nodes:
             cached = checkpoints.get(node.name) if node.checkpoint else None
-            if cached and cached.get("status") == "completed":
+            if node.restore and cached and cached.get("status") == "completed":
                 output = dict(cached.get("state") or {})
                 state.update(output)
                 emit("checkpoint_restored", node.name, int(cached.get("attempt", 0)))
