@@ -73,15 +73,18 @@ def _symbol_span(node: Node) -> tuple[int, int]:
     return start, end
 
 
+def source_root(source: str, suffix: str) -> Node:
+    from tree_sitter import Parser
+
+    return Parser(_language(*_GRAMMARS[suffix])).parse(source.encode("utf-8")).root_node
+
+
 def tree_sitter_spans(source: str, suffix: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
-    grammar = _GRAMMARS.get(suffix)
-    if grammar is None:
+    if suffix not in _GRAMMARS:
         return [], []
 
     try:
-        from tree_sitter import Parser
-
-        root = Parser(_language(*grammar)).parse(source.encode("utf-8")).root_node
+        root = source_root(source, suffix)
     except (ImportError, OSError, RuntimeError, ValueError):
         return [], []
     if root.has_error:

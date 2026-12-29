@@ -16,7 +16,7 @@ _MAX_TOTAL = 8 * 1024 * 1024
 _MAX_FILES = 1000
 _REMOTE_FILES = 32
 _REMOTE_SECONDS = 30
-_SOURCE = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".go", ".java", ".rb", ".rs",
+_SOURCE = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".mts", ".cts", ".cjs", ".go", ".java", ".rb", ".rs",
            ".c", ".h", ".cpp", ".cs", ".php", ".kt", ".sql"}
 _EMPTY = MappingProxyType({})
 

@@ -14,6 +14,7 @@ class Unknown(ValueError):
 _COMPARISONS = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt,
                 ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge}
 _MATH = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul}
+_JS_MATH = {b"+": operator.add, b"-": operator.sub, b"*": operator.mul}
 
 
 def integer(value):
@@ -107,28 +108,64 @@ def js_integer(node):
     raise Unknown
 
 
-def js_result(function, args):
-    """The JS adapter handles only exact, safe-integer arithmetic and simple returns."""
-    params = function.child_by_field_name("parameters").named_children
-    body = function.child_by_field_name("body").named_children
-    if (len(args) != len(params) or any(p.type != "identifier" for p in params)
-            or len(body) != 1 or body[0].type != "return_statement" or len(body[0].named_children) != 1):
+def _number_annotation(annotation):
+    if annotation is not None:
+        if annotation.named_child_count != 1 or annotation.named_children[0].text != b"number":
+            raise Unknown
+
+
+def _parameter_name(node):
+    if node is None:
         raise Unknown
-    env = dict(zip((p.text for p in params), args, strict=True))
+    if node.type == "required_parameter":
+        if node.child_by_field_name("value") is not None:
+            raise Unknown
+        _number_annotation(node.child_by_field_name("type"))
+        node = node.child_by_field_name("pattern")
+    if node is None or node.type != "identifier":
+        raise Unknown
+    return node.text
+
+
+def js_result(function, args):
+    """Evaluate a synchronous JS or TS function over the exact safe-integer subset."""
+    if function.child_by_field_name("type_parameters") or any(c.type == "async" for c in function.children):
+        raise Unknown
+    _number_annotation(function.child_by_field_name("return_type"))
+    params = function.child_by_field_name("parameters")
+    parameters = params.named_children if params else [function.child_by_field_name("parameter")]
+    names = [_parameter_name(p) for p in parameters]
+    if len(args) != len(names) or len(set(names)) != len(names):
+        raise Unknown
+    env = dict(zip(names, args, strict=True))
+    body = function.child_by_field_name("body")
+    line = body.start_point.row + 1
+    if body.type == "statement_block":
+        if body.named_child_count != 1:
+            raise Unknown
+        statement = body.named_children[0]
+        if statement.type != "return_statement" or statement.named_child_count != 1:
+            raise Unknown
+        line = statement.start_point.row + 1
+        body = statement.named_children[0]
 
     def expression(node, depth=0):
         if depth > 12:
             raise Unknown
+        if node.type == "parenthesized_expression" and node.named_child_count == 1:
+            return expression(node.named_children[0], depth+1)
         if node.type == "identifier" and node.text in env:
             return env[node.text]
         if node.type == "binary_expression":
             op = node.child_by_field_name("operator").text
-            math = {b"+": operator.add, b"-": operator.sub, b"*": operator.mul}
-            if op in math:
-                return integer(math[op](
-                    expression(node.child_by_field_name("left"), depth+1),
-                    expression(node.child_by_field_name("right"), depth+1)))
+            if op in _JS_MATH:
+                left = expression(node.child_by_field_name("left"), depth+1)
+                right = expression(node.child_by_field_name("right"), depth+1)
+                value = integer(_JS_MATH[op](left, right))
+                # Strict JS assertions distinguish -0 from +0. Python int cannot.
+                if op == b"*" and value == 0 and (left < 0 or right < 0):
+                    raise Unknown
+                return value
         return js_integer(node)
 
-    return {"value": expression(body[0].named_children[0]),
-            "line": body[0].start_point.row+1, "branches": []}
+    return {"value": expression(body), "line": line, "branches": []}

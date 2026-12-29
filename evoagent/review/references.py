@@ -7,8 +7,8 @@ import ast
 from collections import defaultdict
 import posixpath
 
-from .expressions import Unknown, js_integer, literal, python_return
-from .tree_sitter_context import _language, _JAVASCRIPT
+from .expressions import Unknown, literal, python_return
+from .script_calls import SCRIPT_EXTENSIONS, script_calls
 
 
 def _resolve(importer, name, level, sources):
@@ -174,68 +174,6 @@ def _python(path, text, sources, definitions, forwarders):
                 forwarders[source, name].append(((path, fn.name), node.value, line))
 
 
-def _javascript(path, text, sources, definitions):
-    from tree_sitter import Parser
-
-    root = Parser(_language(*_JAVASCRIPT)).parse(text.encode()).root_node
-    if root.has_error:
-        raise SyntaxError
-    bindings = {}
-    assertion = None
-    for node in root.named_children:
-        if node.type == "comment":
-            continue
-        if node.type == "export_statement":
-            function = node.child_by_field_name("declaration")
-            if function and function.type == "function_declaration" and not node.text.startswith(b"export default"):
-                name = function.child_by_field_name("name").text.decode()
-                definitions[path, name].append((function.start_point.row+1, function.end_point.row+1, function))
-            continue
-        if node.type == "import_statement":
-            module = node.child_by_field_name("source").text[1:-1].decode()
-            clause = node.named_children[0]
-            if clause.type != "import_clause" or len(clause.named_children) != 1:
-                continue
-            names = clause.named_children[0]
-            if module == "node:assert/strict" and names.type == "identifier":
-                assertion = names.text
-            if names.type == "named_imports" and module.startswith(("./", "../")):
-                target = posixpath.normpath(posixpath.join(posixpath.dirname(path), module))
-                if target not in sources:
-                    continue
-                for item in names.named_children:
-                    if item.type != "import_specifier":
-                        continue
-                    name = item.child_by_field_name("name")
-                    local = (item.child_by_field_name("alias") or name).text
-                    if local in bindings:
-                        return
-                    bindings[local] = (target, name.text.decode(), node.start_point.row+1)
-            continue
-        if node.type != "expression_statement" or not assertion:
-            return
-        call = node.named_children[0]
-        if call.type != "call_expression" or call.child_by_field_name("function").text != assertion+b".equal":
-            return
-        args = call.child_by_field_name("arguments").named_children
-        if len(args) != 2 or args[0].type != "call_expression":
-            return
-        actual, expected = args
-        callee = actual.child_by_field_name("function").text
-        if callee not in bindings:
-            return
-        source, symbol, line = bindings[callee]
-        try:
-            yield source, symbol, {
-                "path": path, "line": actual.start_point.row+1, "test": True, "blocker": None,
-                "import_line": line, "expected": js_integer(expected),
-                "args": [js_integer(x) for x in actual.child_by_field_name("arguments").named_children],
-            }
-        except Unknown:
-            return
-        return
-
-
 class SourceQueries:
     """Per-snapshot index. Cache only resolved source facts, never a candidate's verdict."""
 
@@ -261,8 +199,8 @@ class SourceQueries:
             try:
                 if path.endswith(".py"):
                     calls = _python(path, source, sources, self.definitions, self.forwarders)
-                elif path.endswith((".js", ".mjs")):
-                    calls = _javascript(path, source, sources, self.definitions)
+                elif path.endswith(SCRIPT_EXTENSIONS):
+                    calls = script_calls(path, source, sources, self.definitions, self.gaps)
                 else:
                     continue
                 for target, name, call in calls:
