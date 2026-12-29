@@ -25,23 +25,25 @@ def to_markdown(report: Dict[str, Any]) -> str:
                 lines.append(f"- `{row.get('path', 'unknown')}` — {row['reason']}")
         lines.extend(f"- {reason}" for reason in scope["reasons"])
         lines.append("")
+    def quantity(key):
+        value = execution.get(key)
+        return str(value) if value is not None else "unknown"
+
+    def money(key):
+        if execution.get("llm_calls") == 0:
+            return "no model calls"
+        value = execution.get(key)
+        return f"${value:.8f}" if value is not None else "unknown"
+
     if run_mode:
         lines.extend([
             "## Execution facts",
             "",
-            "- Mode: requested `%s`, effective `%s`" % (
-                run_mode.get("requested", "unknown"), run_mode.get("effective", "unknown")
-            ),
-            "- Model calls: `%s`; tool calls: `%s`" % (
-                execution.get("llm_calls", 0), execution.get("tool_calls", 0)
-            ),
-            "- Tokens: input `%s`, output `%s`, total `%s`" % (
-                execution.get("input_tokens", 0), execution.get("output_tokens", 0),
-                execution.get("total_tokens", 0),
-            ),
-            "- Token cost: `$%.8f`; latency: `%s ms`" % (
-                float(execution.get("cost_usd", 0) or 0), execution.get("duration_ms", 0)
-            ),
+            f"- Requested mode {run_mode.get('requested', 'unknown')}, effective {run_mode.get('effective', 'unknown')}",
+            f"- {execution.get('llm_calls', 0)} model calls and {execution.get('tool_calls', 0)} tool calls",
+            f"- Total tokens {quantity('total_tokens')}",
+            f"- Estimated spend {money('estimated_cost_usd')}, provider reported {money('reported_cost_usd')}",
+            f"- Duration {quantity('duration_ms')} ms",
             "",
         ])
         if run_mode.get("fallback_reason"):
@@ -83,7 +85,10 @@ def to_markdown(report: Dict[str, Any]) -> str:
         ])
     findings = report.get("findings", [])
     if not findings:
-        lines.append("✅ No actionable issue detected in the added lines.")
+        if (execution.get("coverage") or {}).get("status") in ("partial", "excluded"):
+            lines.append("No confirmed findings. Review coverage is incomplete.")
+        else:
+            lines.append("✅ No actionable issue detected in the added lines.")
         return "\n".join(lines) + "\n"
     lines.extend(["## Findings", ""])
     icons = {"critical": "🚨", "high": "🔴", "medium": "🟠", "low": "🟡"}

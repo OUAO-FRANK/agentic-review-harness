@@ -13,6 +13,7 @@ from diffledger.resources import resource_directory
 from .config import Settings
 from .auth import Principal
 from .github import verify_signature
+from .github_updates import check_preview
 from .metrics import metrics
 from .modes import public_taxonomy
 from .report import to_markdown
@@ -147,6 +148,20 @@ class ApiHandler(BaseHTTPRequestHandler):
             return
         principal = self._authenticate_or_send("read")
         if principal is None:
+            return
+        if path in ("/v1/cases", "/v1/labels"):
+            permission = "review" if path == "/v1/cases" else "manage"
+            if not principal.can(permission):
+                self._send_json(403, {"error": "permission denied"})
+                return
+            task_id = query.get("task_id", [None])[0]
+            inbox = self.service.store.inbox
+            if path == "/v1/cases":
+                items = inbox.list_cases(principal.tenant_id, task_id, active=query.get("active") == ["true"])
+                self._send_json(200, {"cases": items})
+            else:
+                labels = inbox.labels(principal.tenant_id, task_id, pending=query.get("pending") == ["true"])
+                self._send_json(200, {"labels": labels})
             return
         if path == "/metrics":
             stats = self.service.operations(principal.tenant_id)
@@ -311,6 +326,8 @@ class ApiHandler(BaseHTTPRequestHandler):
             if not task:
                 self._send_json(404, {"error": "task not found"})
                 return
+            task["check_preview"] = check_preview(task)
+            task["updates"] = self.service.store.updates.for_task(task["id"], principal.tenant_id)
             publication = self.service.store.publications.get(task["id"])
             if publication is not None:
                 task["publication"] = publication
@@ -391,7 +408,8 @@ class ApiHandler(BaseHTTPRequestHandler):
                 )
                 return
             if path == "/webhooks/github":
-                if self.headers.get("X-GitHub-Event", "") != "pull_request":
+                event = self.headers.get("X-GitHub-Event", "")
+                if event not in ("pull_request", "pull_request_review_comment"):
                     self._send_json(202, {"ignored": True, "reason": "unsupported GitHub event"})
                     return
                 if not self.settings.github_webhook_secret:
@@ -402,7 +420,8 @@ class ApiHandler(BaseHTTPRequestHandler):
                     self._send_json(401, {"error": "invalid webhook signature"})
                     return
                 payload = self._read_json(body)
-                updated_at = (payload.get("pull_request") or {}).get("updated_at")
+                timestamp_source = "comment" if event == "pull_request_review_comment" else "pull_request"
+                updated_at = (payload.get(timestamp_source) or {}).get("updated_at")
                 if updated_at:
                     try:
                         event_time = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
@@ -414,9 +433,9 @@ class ApiHandler(BaseHTTPRequestHandler):
                         return
                 delivery_id = self.headers.get("X-GitHub-Delivery", "")
                 digest = hashlib.sha256(body).hexdigest()
-                self._send_json(202, self.service.handle_github_pull_request(
-                    payload, delivery_id, digest
-                ))
+                handler = (self.service.handle_github_comment if event == "pull_request_review_comment"
+                           else self.service.handle_github_pull_request)
+                self._send_json(202, handler(payload, delivery_id, digest))
                 return
             match = FIX.match(path)
             if match:
@@ -434,13 +453,38 @@ class ApiHandler(BaseHTTPRequestHandler):
                 )
                 self._send_json(201, result)
                 return
+            if match := re.fullmatch(r"/v1/cases/([a-f0-9]{32})/actions", path):
+                principal = self._principal("review")
+                payload = self._read_json(body)
+                action = str(payload.get("action", ""))
+                result = self.service.store.inbox.act(
+                    principal.tenant_id, match[1], principal.username, action, payload.get("reason", ""),
+                    payload.get("head_sha"), key=payload.get("event_key"),
+                )
+                self.service.store.audit(principal.tenant_id, principal.username, "case." + action,
+                                         match[1], {"state": result["state"]})
+                self._send_json(200, result)
+                return
+            if match := re.fullmatch(r"/v1/labels/([a-f0-9]{32})/decision", path):
+                principal = self._principal("manage")
+                payload = self._read_json(body)
+                result = self.service.store.inbox.adjudicate(
+                    principal.tenant_id, match[1], principal.username, payload.get("approve"),
+                    payload.get("reason"),
+                )
+                self.service.store.audit(principal.tenant_id, principal.username, "feedback.adjudicate",
+                                         match[1], {"state": result["state"]})
+                self._send_json(200, result)
+                return
             match = FEEDBACK.match(path)
             if match:
                 principal = self._principal("review")
                 payload = self._read_json(body)
                 result = self.service.record_feedback(
-                    match.group(1), str(payload.get("category", "")), payload.get("finding"),
+                    match.group(1), str(payload.get("category", "")),
+                    payload.get("finding") or {"finding_id": payload.get("finding_id")},
                     str(payload.get("note", "")), principal.tenant_id,
+                    actor=principal.username, event_key=payload.get("event_key"),
                 )
                 self.service.store.audit(
                     principal.tenant_id, principal.username, "feedback.record", match.group(1),

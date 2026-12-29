@@ -14,6 +14,7 @@ from .evolution import EvolutionEngine
 from .evolution_v2 import RootCauseEvolutionGenerator
 from .patching import SuggestionOnlyFixer, VerifiedPatchFixer
 from .github import GitHubAppAuthenticator, GitHubClient
+from .github_updates import UpdateDelivery, accept_comment
 from .harness import ReviewHarness
 from .metrics import metrics
 from .llm import JsonChatClient
@@ -153,6 +154,7 @@ class ReviewService:
             self.store, lambda installation: self.github_client_for_installation(installation),
             lease_seconds=settings.queue_lease_seconds, max_attempts=settings.queue_max_attempts,
         )
+        self.publisher.updates = UpdateDelivery(self)
         self.queue = TaskQueue(
             self._process_queued, settings.async_workers, settings.redis_url if self.role != 'publisher' else '',
             settings.queue_max_attempts, settings.queue_lease_seconds,
@@ -494,6 +496,8 @@ class ReviewService:
                 span_name, task_id, task_id=task_id, tenant_id=tenant_id, repository=repository,
             ), metrics.timer("review_duration"):
                 policy = self.policies.resolve(tenant_id, repository)
+                if publication and policy.rules.get("allow_checks") and options.get("head_sha"):
+                    publication["check_head"] = options["head_sha"]
                 github = None
                 if self.settings.github_context and options.get("github_revision") and not policy.checkout:
                     github = self.github_client_for_installation(options.get("installation_id"))
@@ -530,7 +534,8 @@ class ReviewService:
         updates = {"diff_pending": False}
         if revision:
             revision = tuple(revision)
-            anchor = self.store.review_revisions.previous_head(tenant_id, repository, number, revision)
+            anchor = (None if task["input"].get("recheck_of") else
+                      self.store.review_revisions.previous_head(tenant_id, repository, number, revision))
             try:
                 diff, scope = select_diff(
                     client, repository, number, revision, anchor, self.settings.max_diff_bytes,
@@ -573,6 +578,24 @@ class ReviewService:
             "Task %s entered the dead-letter queue: %s" % (task_id, error),
         )
         metrics.inc("dead_letters_total")
+
+    def handle_github_comment(self, payload, delivery_id, digest):
+        return accept_comment(self, payload, delivery_id, digest)
+
+    def request_recheck(self, task, revision, event_id):
+        tenant, repo, number = task["tenant_id"], task["repository"], task["pull_request"]
+        task_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "diffledger:recheck:" + event_id))
+        if self.store.get(task_id, tenant):
+            return task_id
+        self._require_agentic_model()
+        self._authorize_repository(tenant, repo)
+        self._persist_review_task(task_id, repo, number, tenant, "review-reply", {
+            "github_revision": list(revision), "recheck_of": task["id"], "diff_pending": True,
+            "diff_url": f"https://api.github.com/repos/{repo}/pulls/{number}",
+            "github_issue_url": f"https://api.github.com/repos/{repo}/issues/{number}",
+            "installation_id": task["input"].get("installation_id"),
+        }, queued=True)
+        return task_id
 
     def handle_github_pull_request(
         self, payload: Dict[str, Any], delivery_id: str,
@@ -654,20 +677,16 @@ class ReviewService:
 
     def record_feedback(
         self, task_id: str, category: str, finding: Optional[dict], note: str,
-        tenant_id: Optional[str] = None,
+        tenant_id: Optional[str] = None, *, actor="local", event_key=None,
     ) -> dict:
         task = self.store.get(task_id, tenant_id)
         if not task:
             raise ValueError("task not found")
         if task.get("state") != "SUCCESS" or not task.get("report"):
             raise ValueError("feedback requires a completed review task")
-        if category not in {"false_positive", "missed_issue", "bad_fix", "accepted"}:
+        if category not in {"false_positive", "missed_issue", "bad_fix", "accepted", "fixed"}:
             raise ValueError("unsupported feedback category")
-        self.store.record_failure_case(task_id, category, {"finding": finding, "note": note[:2000]})
-        self.memory.remember_feedback(
-            task.get("tenant_id") or tenant_id or "default", task["repository"],
-            task_id, category, finding, note[:2000],
-        )
+        self.store.inbox.submit(task, category, finding, note, actor, event_key=event_key)
         metrics.inc("feedback_total")
         return {"recorded": True, "category": category}
 

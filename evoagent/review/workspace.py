@@ -60,6 +60,7 @@ class Workspace:
             report.files_reviewed = execution["covered_paths"]
         execution["policy"] = {"version": self.policy.version, "paths": self.decisions}
         execution["snapshot"] = self.snapshot.describe()
+        execution["allow_inline"] = self.policy.rules.get("allow_inline", True)
         execution["excluded_files"] = {p: "policy" for p, d in self.decisions.items()
                                        if d["scope"] == "exclude"}
         gaps = execution.setdefault("coverage_gaps", [])

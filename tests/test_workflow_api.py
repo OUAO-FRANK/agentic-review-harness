@@ -1,0 +1,71 @@
+"""HTTP contract against a loopback service with a fresh database."""
+from http.server import ThreadingHTTPServer
+import json
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, build_opener, ProxyHandler
+
+from evoagent.api import ApiHandler
+from evoagent.service import ReviewService
+from test_operations import local_settings
+from test_inbox import undecided
+from test_diagnostics import DIFF, SHA, sarif
+
+
+class WorkflowHTTP(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        settings = local_settings(self.root, review_engine="local")
+        self.service = ReviewService(settings)
+        self.addCleanup(self.service.close)
+        handler = type("Fixture", (ApiHandler,), {"settings": settings, "service": self.service,
+                                                   "log_message": lambda *_: None})
+        server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), handler))
+        self.url = f"http://127.0.0.1:{server.server_port}"
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
+        thread.start()
+        self.addCleanup(thread.join, 3)
+        self.addCleanup(server.shutdown)
+
+    def request(self, path, data=None, status=200):
+        raw = json.dumps(data).encode() if data is not None else None
+        request = Request(self.url+path, raw, {"Content-Type": "application/json"})
+        try:
+            response = build_opener(ProxyHandler({})).open(request, timeout=5)
+        except HTTPError as exc:
+            response = exc
+        with response:
+            body = json.loads(response.read())
+            self.assertEqual(response.status, status, body)
+            return body
+
+    def test_case_decision_and_label_curation_are_audited(self):
+        undecided(self.service.store, "abc", "default")
+        case, = self.request("/v1/cases?active=true")["cases"]
+        url = f"/v1/cases/{case['id']}/actions"
+        self.request(url, {"action": "accept", "head_sha": SHA}, 400)
+        changed = self.request(url, {"action": "reject", "reason": "no valid consumer", "head_sha": SHA})
+        self.assertEqual(changed["state"], "rejected")
+        self.assertFalse(self.request("/v1/cases?active=true")["cases"])
+        review = self.request("/v1/reviews", {"repository": "team/app", "diff": DIFF, "pull_request": 3,
+                                              "base_sha": "b"*40, "head_sha": SHA, "sarif": sarif()}, 201)
+        finding_id = review["report"]["findings"][0]["gate"]["finding_id"]
+        path = "/v1/tasks/" + review["task_id"] + "/feedback"
+        for _ in range(2):
+            self.request(path, {"category": "fixed", "finding_id": finding_id, "event_key": "saved"}, 201)
+        feedback, = self.request("/v1/labels?pending=true")["labels"]
+        self.request(f"/v1/labels/{feedback['id']}/decision", {"approve": True, "reason": "verified"})
+        self.assertFalse(self.request("/v1/labels?pending=true")["labels"])
+        events = {e["action"] for e in self.service.store.list_audit("default")}
+        self.assertTrue({"case.reject", "feedback.record", "feedback.adjudicate"} <= events)
+
+    def test_unknown_spend_is_not_rendered_as_zero(self):
+        from evoagent.report import to_markdown
+        report = {"execution": {"cost_usd": None, "estimated_cost_usd": None, "reported_cost_usd": None,
+                                "total_tokens": None}, "run_mode": {"effective": "agentic"}}
+        text = to_markdown(report)
+        self.assertIn("unknown", text)
+        self.assertNotIn("$0.00000000", text)

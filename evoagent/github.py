@@ -8,7 +8,7 @@ import base64
 import random
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Dict
 
 
@@ -124,6 +124,24 @@ class GitHubClient:
             "POST", "https://api.github.com/repos/%s/pulls/%d/reviews" % (repository, number),
             payload, retry=False,
         )
+
+    def reply_to_comment(self, repository, number, comment_id, body):
+        url = f"https://api.github.com/repos/{repository}/pulls/{number}/comments/{comment_id}/replies"
+        return self._request("POST", url, {"body": body}, retry=False)
+
+    def create_check_run(self, repository, payload):
+        return self._request("POST", f"https://api.github.com/repos/{repository}/check-runs",
+                             payload, retry=False)
+
+    def list_check_runs(self, repository, sha):
+        url = f"https://api.github.com/repos/{repository}/commits/{sha}/check-runs"
+        page, items = 1, []
+        while True:
+            result = self._json("GET", f"{url}?filter=all&per_page=100&page={page}")
+            items.extend(result["check_runs"])
+            if len(result["check_runs"]) < 100:
+                return items
+            page += 1
 
     def list_review_comments(self, repository: str, number: int) -> list:
         return self._list_pull_request_items(repository, number, "comments")

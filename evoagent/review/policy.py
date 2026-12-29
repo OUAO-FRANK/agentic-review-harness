@@ -12,7 +12,7 @@ CAPACITY = {"tenant_concurrency", "repository_concurrency", "reviews_per_minute"
             "repository_reviews_per_minute"}
 _LIMITS = CAPACITY | {"retention_days", "max_tokens", "max_calls", "max_cost_usd",
            "tenant_cost_per_day", "repository_cost_per_day", "max_queries"}
-_FLAGS = {"allow_export", "allow_repair", "allow_inline", "allow_checks"}
+_FLAGS = {"allow_export", "allow_repair", "allow_inline", "allow_checks", "allow_comments"}
 
 
 def _check(data, keys):

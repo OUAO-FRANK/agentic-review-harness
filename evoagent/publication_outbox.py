@@ -23,6 +23,8 @@ class PublicationWorker:
         self.max_attempts = max_attempts
         self._stop = threading.Event()
         self._threads = []
+        self.updates = None
+        self._updates_turn = False
 
     def start(self, workers=1):
         for number in range(workers):
@@ -47,9 +49,14 @@ class PublicationWorker:
             self._stop.wait(1)
 
     def run_one(self):
+        if self.updates and self._updates_turn:
+            self._updates_turn = False
+            if self.updates.run_one(self.clock, self.lease_seconds, self.max_attempts):
+                return True
         job = self.outbox.claim(self.clock(), self.lease_seconds)
         if job is None:
-            return False
+            return self.updates.run_one(self.clock, self.lease_seconds, self.max_attempts) if self.updates else False
+        self._updates_turn = True
         if job["status"] == "SENDING":
             self._reconcile(job)
         else:
@@ -66,7 +73,7 @@ class PublicationWorker:
                 self.outbox.finish(job, "FAILED", error="Review report or diff is missing")
                 return
             client = self.client_for_installation(job["installation_id"])
-            confirmed = self.outbox.confirmed_markers(repository, number)
+            confirmed = self.outbox.confirmed_markers(repository, number, task["tenant_id"])
             payload = prepare_review(client, repository, number, task["report"], diff, confirmed)
         except Exception as exc:
             self._retry(job, "Preparing GitHub review: " + type(exc).__name__)
@@ -80,6 +87,8 @@ class PublicationWorker:
             return
         receipt = "<!-- diffledger-publication:%s -->" % job["owner"]
         payload["body"] = receipt + "\n" + payload["body"]
+        for comment in payload["comments"]:
+            comment["body"] += f"\n\n<!-- diffledger-run:{task_id} -->"
         if not self.outbox.begin_send(job, self.clock(), self.lease_seconds, receipt, markers):
             return
         try:

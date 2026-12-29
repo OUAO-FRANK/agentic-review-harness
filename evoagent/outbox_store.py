@@ -86,12 +86,12 @@ class PublicationOutbox:
                 WHERE task_id=? AND owner=?
             """, (status, available_at, error, job["task_id"], job["owner"]))
 
-    def confirmed_markers(self, repository, number):
+    def confirmed_markers(self, repository, number, tenant):
         with self.connect() as conn:
             rows = self.execute(conn, """
-                SELECT markers FROM publication_outbox
-                WHERE repository=? AND pull_request=? AND status='PUBLISHED'
-            """, (repository, number)).fetchall()
+                SELECT p.markers FROM publication_outbox p JOIN tasks t ON t.id=p.task_id
+                WHERE p.repository=? AND p.pull_request=? AND p.status='PUBLISHED' AND t.tenant_id=?
+            """, (repository, number, tenant)).fetchall()
         return {marker for row in rows for marker in json.loads(row["markers"])}
 
     def get(self, task_id):

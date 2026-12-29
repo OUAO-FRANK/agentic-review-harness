@@ -19,6 +19,37 @@ TENANT = "tenant-a"
 
 
 class ReviewStorageContract:
+    def test_github_check_outbox_is_transactional_and_visible_after_restart(self):
+        self.store.create("task", REPOSITORY, 1, {}, TENANT)
+        self.store.succeed("task", ReviewReport(REPOSITORY, 1, "Ready", "low"),
+                           TraceEvent(3, TaskState.SUCCESS, "Saved", utc_now()),
+                           publication={"installation_id": 5, "check_head": "a"*40})
+        queue = self.open_store().updates
+        self.assertFalse(queue.for_task("task", "another"))
+        first = queue.claim(10, 5)
+        self.assertIsNone(self.store.updates.claim(11, 5))
+        self.assertTrue(queue.sending(first, "task", "a"*40, 12))
+        second = queue.claim(18, 5)
+        self.assertEqual(second["status"], "sending")
+        self.store.updates.finish(first, "failed")
+        self.assertEqual(queue.for_task("task", TENANT)[0]["status"], "sending")
+        queue.finish(second, "published")
+        self.assertEqual(queue.for_task("task", TENANT)[0]["status"], "published")
+
+    def test_review_cases_and_curated_feedback_share_the_transactional_store(self):
+        from test_inbox import undecided
+        report = undecided(self.store, "review", TENANT)
+        case_id, = report.execution["case_ids"]
+        peer = self.open_store()
+        result = peer.inbox.act(TENANT, case_id, "operator", "accept", "verified", "a"*40)
+        self.assertEqual(result["state"], "accepted")
+        label = peer.inbox.submit(peer.get("review"), "missed_issue", {"path": "a.py", "line": 1},
+                                  "missed assertion", "user")
+        self.assertFalse(self.store.list_failure_cases(True, 10, TENANT))
+        self.assertEqual(self.store.inbox.labels(TENANT)[0]["detail"]["note"], "missed assertion")
+        self.assertEqual(self.store.inbox.adjudicate(TENANT, label["id"], "maintainer", True,
+                                                    "verified")["state"], "approved")
+
     def test_scoped_rate_and_capacity_are_checked_in_the_same_lease_transaction(self):
         for task, repo in (("a", "org/A"), ("b", "org/a"), ("c", "org/b")):
             self.store.create(task, repo, None, {"capacity": {"repository_reviews_per_minute": 1,

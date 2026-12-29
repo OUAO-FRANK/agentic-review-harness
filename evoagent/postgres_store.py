@@ -10,6 +10,8 @@ from typing import Any, Dict, Optional
 
 from .dispatch import DispatchStore
 from .usage import UsageStore
+from .inbox import ReviewInbox
+from .github_updates import UpdateQueue
 from .finding_state_store import FindingStateStore
 from .models import ReviewReport, TaskState, TraceEvent
 from .outbox_store import PublicationOutbox
@@ -33,6 +35,8 @@ class PostgresTaskStore:
         self.finding_states = FindingStateStore(self._connect, "%s")
         self.dispatch = DispatchStore(self._connect, "%s")
         self.usage = UsageStore(self._connect, "%s")
+        self.inbox = ReviewInbox(self._connect, "%s")
+        self.updates = UpdateQueue(self._connect, "%s")
         self.publications = PublicationOutbox(self._connect, "%s")
         self.review_revisions = ReviewRevisionStore(self._connect, "%s")
         try:
@@ -152,6 +156,8 @@ class PostgresTaskStore:
             self.publications.initialize(conn)
             self.dispatch.initialize(conn)
             self.usage.initialize(conn)
+            self.inbox.initialize(conn)
+            self.updates.initialize(conn)
             self.review_revisions.initialize(conn)
 
     def create(
@@ -190,6 +196,7 @@ class PostgresTaskStore:
     def succeed(self, task_id: str, report: ReviewReport, event: TraceEvent, *, publication=None, finding_head=None) -> None:
         with self._connect() as conn:
             self.dispatch.guard(conn, task_id, finish=True)
+            self.inbox.collect(conn, task_id, report)
             if finding_head is not None and report.pull_request is not None:
                 self.finding_states.record_report(conn, task_id, report, finding_head)
             conn.execute(
@@ -204,6 +211,8 @@ class PostgresTaskStore:
             self.usage.complete(conn, task_id, report)
             if publication is not None:
                 self.publications.enqueue(conn, task_id, publication["installation_id"], event.created_at)
+                if publication.get("check_head"):
+                    self.updates.check(conn, task_id, publication["installation_id"], publication["check_head"])
 
     def fail(self, task_id: str, error: str, event: TraceEvent, *, pending_only: bool = False) -> None:
         state_clause = " AND state = 'PENDING'" if pending_only else ""

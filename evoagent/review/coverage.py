@@ -109,6 +109,9 @@ def coverage(diff, visited, *, reasons=(), excluded=None, failed=None, removals=
 
 def describe(report, diff, options):
     """Same revision and coverage contract for the harness and the detailed CLI."""
+    from .reconciler import FindingReconciler
+    for finding in report.findings:
+        finding.gate["finding_id"] = FindingReconciler.identity(finding)
     execution = report.execution
     revision = {
         "base_sha": options.get("base_sha"),
