@@ -53,6 +53,40 @@ class GitHubUpdates(unittest.TestCase):
                 return
         self.fail("publication polling did not quiesce")
 
+    def test_review_queued_under_an_older_policy_is_not_disclosed_later(self):
+        from evoagent.review.policy import Policies
+
+        self.service.policies = Policies({"defaults": {"local_only": ["*"]}})
+        self.drain()
+        self.client.create_review.assert_not_called()
+        self.client.create_check_run.assert_not_called()
+        self.assertEqual(self.service.store.publications.get(self.task)["status"], "SKIPPED")
+        self.assertEqual(self.service.store.updates.for_task(self.task, "default")[0]["status"], "skipped")
+
+    def test_inflight_observability_distinguishes_leases_receipts_and_completed_writes(self):
+        store = self.service.store
+        task = store.publications.claim(self.now, 60)
+        check = store.updates.claim(self.now, 60)
+        stats = self.service.operations("default")
+        self.assertEqual(stats["pending_publications"], 1)
+        self.assertEqual(stats["pending_github_updates"], 1)
+        self.assertEqual(self.service.operations("other")["pending_github_updates"], 0)
+        self.assertTrue(store.publications.begin_send(task, self.now, 10, "receipt", ["finding"]))
+        self.assertTrue(store.updates.sending(check, self.task, SHA, self.now))
+        self.assertEqual(self.service.operations("default")["awaiting_receipts"], 2)
+        store.updates.finish(check, "uncertain")
+        store.publications.finish(task, "PUBLISHED")
+        stats = self.service.operations("default")
+        self.assertEqual((stats["pending_publications"], stats["pending_github_updates"]), (0, 0))
+        self.assertEqual(stats["published_window"], 1)
+        self.assertEqual(stats["uncertain_window"], 1)
+        self.assertIn("publication-uncertain", stats["active_alerts"])
+        self.assertEqual(self.service.operations("other")["uncertain_window"], 0)
+        with patch("time.time", return_value=2**34):
+            later = self.service.operations("default")
+        self.assertEqual(later["uncertain_window"], 0)
+        self.assertNotIn("publication-uncertain", later["active_alerts"])
+
     def test_check_is_revision_bound_and_does_not_approve_open_findings(self):
         self.drain()
         self.client.create_check_run.assert_called_once()

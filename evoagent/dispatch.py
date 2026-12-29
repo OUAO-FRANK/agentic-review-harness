@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 import logging
 import threading
 import time
@@ -59,7 +59,9 @@ class DispatchStore(Records):
             conn.execute("SELECT task_id FROM review_dispatch LIMIT 1").fetchone()
 
     def stats(self, tenant, window_seconds):
-        cutoff = (datetime.now(timezone.utc) - timedelta(seconds=window_seconds)).isoformat()
+        now = time.time()
+        since = now - window_seconds
+        cutoff = datetime.fromtimestamp(since, timezone.utc).isoformat()
         with self.connect() as conn:
             tasks = self._sql(conn, """SELECT state,COUNT(*) AS n FROM tasks WHERE tenant_id=?
                 AND state IN ('SUCCESS','FAILED') AND updated_at>=? GROUP BY state""",
@@ -67,18 +69,37 @@ class DispatchStore(Records):
             jobs = self._sql(conn, """SELECT status,COUNT(*) AS n,MIN(created) AS oldest
                 FROM review_dispatch WHERE tenant_id=? AND status NOT IN ('done','dead')
                 GROUP BY status""", (tenant,)).fetchall()
-            outbox = self._sql(conn, """SELECT COUNT(*) AS n FROM publication_outbox p JOIN tasks t
-                ON p.task_id=t.id WHERE t.tenant_id=? AND p.status IN ('PENDING','SENDING')""",
-                (tenant,)).fetchone()
+            delivery = self._sql(conn, """WITH items AS (
+                SELECT 'review' AS kind,p.status,p.created_at,p.finished
+                FROM publication_outbox p JOIN tasks t ON t.id=p.task_id
+                WHERE t.tenant_id=? AND (p.status IN ('PENDING','LEASED','SENDING') OR p.finished>=?)
+                UNION ALL
+                SELECT 'update',UPPER(status),created_at,finished FROM github_updates
+                WHERE tenant_id=? AND (status IN ('queued','leased','sending') OR finished>=?)
+            ) SELECT
+                COUNT(CASE WHEN finished IS NULL AND kind='review' THEN 1 END) AS reviews,
+                COUNT(CASE WHEN finished IS NULL AND kind='update' THEN 1 END) AS updates,
+                COUNT(CASE WHEN status='SENDING' THEN 1 END) AS sending,
+                MIN(CASE WHEN finished IS NULL THEN created_at END) AS oldest,
+                COUNT(CASE WHEN status='PUBLISHED' THEN 1 END) AS published,
+                COUNT(CASE WHEN status='FAILED' THEN 1 END) AS failed,
+                COUNT(CASE WHEN status='UNCERTAIN' THEN 1 END) AS uncertain
+                FROM items""", (tenant, since, tenant, since)).fetchone()
         pending = [j for j in jobs if j["status"] != "running"]
-        now = time.time()
+        oldest = datetime.fromisoformat(delivery["oldest"]).timestamp() if delivery["oldest"] else now
         return {
             "tasks_total": sum(t["n"] for t in tasks),
             "tasks_failed": sum(t["n"] for t in tasks if t["state"] == "FAILED"),
             "queued": sum(j["n"] for j in pending),
             "oldest_queue_seconds": max(0, now - min((j["oldest"] for j in pending), default=now)),
             "running": sum(j["n"] for j in jobs if j["status"] == "running"),
-            "pending_publications": outbox["n"],
+            "pending_publications": delivery["reviews"],
+            "pending_github_updates": delivery["updates"],
+            "oldest_publication_seconds": max(0, now - oldest),
+            "awaiting_receipts": delivery["sending"],
+            "published_window": delivery["published"],
+            "failed_publications_window": delivery["failed"],
+            "uncertain_window": delivery["uncertain"],
             "window_seconds": window_seconds,
         }
 

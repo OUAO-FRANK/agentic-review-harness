@@ -1,5 +1,7 @@
 """Durable check runs and review-thread replies alongside the review outbox."""
+from datetime import datetime, timezone
 import re
+import time
 import uuid
 
 from .publication import _finding_identity
@@ -54,17 +56,18 @@ class UpdateQueue(Records):
 
     def check(self, conn, task_id, installation, head):
         self._sql(conn, """INSERT INTO github_updates
-            (id,kind,tenant_id,task_id,repository,pull_request,installation_id,status,origin_sha)
-            SELECT ?, 'check', tenant_id,id,LOWER(repository),pull_request,?,'queued',?
+            (id,kind,tenant_id,task_id,repository,pull_request,installation_id,status,origin_sha,created_at)
+            SELECT ?, 'check', tenant_id,id,LOWER(repository),pull_request,?,'queued',?,?
             FROM tasks WHERE id=? AND pull_request IS NOT NULL ON CONFLICT(id) DO NOTHING""",
-            ("check-" + task_id, installation, head, task_id))
+            ("check-" + task_id, installation, head, datetime.now(timezone.utc).isoformat(), task_id))
 
     def command(self, key, kind, tenant, repo, number, installation, actor, parent, digest):
         with self.connect() as conn:
             row = self._sql(conn, """INSERT INTO github_updates
-                (id,kind,tenant_id,repository,pull_request,installation_id,actor,parent_id,event_digest,status)
-                VALUES (?,?,?,?,?,?,?,?,?,'queued') ON CONFLICT(id) DO NOTHING""",
-                (key, kind, tenant, repo, number, installation, actor, parent, digest))
+                (id,kind,tenant_id,repository,pull_request,installation_id,actor,parent_id,event_digest,status,created_at)
+                VALUES (?,?,?,?,?,?,?,?,?,'queued',?) ON CONFLICT(id) DO NOTHING""",
+                (key, kind, tenant, repo, number, installation, actor, parent, digest,
+                 datetime.now(timezone.utc).isoformat()))
             if not row.rowcount:
                 prior = self._sql(conn, "SELECT event_digest FROM github_updates WHERE id=?", (key,)).fetchone()
                 if prior["event_digest"] != digest:
@@ -99,9 +102,10 @@ class UpdateQueue(Records):
                 (task_id, sha, item["id"], item["owner"], now)).rowcount == 1
 
     def finish(self, item, status, due=0, error=None):
+        finished = None if status in ("queued", "sending") else time.time()
         with self.connect() as conn:
-            self._sql(conn, """UPDATE github_updates SET status=?,error=?,due=?,owner=NULL
-                WHERE id=? AND owner=?""", (status, error, due, item["id"], item["owner"]))
+            self._sql(conn, """UPDATE github_updates SET status=?,error=?,due=?,owner=NULL,finished=?
+                WHERE id=? AND owner=?""", (status, error, due, finished, item["id"], item["owner"]))
 
 
 def accept_comment(service, payload, delivery_id, digest):

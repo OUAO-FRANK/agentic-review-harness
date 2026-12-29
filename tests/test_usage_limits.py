@@ -87,6 +87,10 @@ class UsageTests(unittest.TestCase):
         self.assertEqual([x["attempt"] for x in log], [1, 2])
         self.assertEqual([x["status"] for x in log], ["failed", "ok"])
         self.assertNotIn("not-json", str(log))
+        observed = service.operations("default")["usage"]
+        self.assertEqual(observed["retries"], 1)
+        self.assertEqual(observed["duration_ms"], sum(item["duration_ms"] for item in log))
+        self.assertIsNone(service.operations("other")["usage"]["duration_ms"])
 
     def test_concurrent_reservation_cancel_and_unpriced_calls(self):
         service = self.service(Responses(), max_calls=2)

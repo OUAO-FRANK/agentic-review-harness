@@ -122,6 +122,16 @@ class WorkflowHTTP(unittest.TestCase):
         self.assertTrue(self.request("/v1/retention", {})["preview"])
         self.request("/v1/retention", {"apply": "true"}, 400)
 
+    def test_metrics_export_publication_and_usage_windows_without_spurious_zero_cost(self):
+        with build_opener(ProxyHandler({})).open(self.url + "/metrics", timeout=5) as response:
+            text = response.read().decode()
+        for key in ("pending_github_updates", "awaiting_receipts", "oldest_publication_seconds",
+                    "failed_publications_window", "uncertain_window", "published_window",
+                    "model_retries_window", "unknown_usage_window"):
+            self.assertIn(f"evoagent_{key} 0", text)
+        self.assertNotIn("evoagent_model_reported_usd_window", text)
+        self.assertNotIn("evoagent_model_estimated_usd_window", text)
+
     def test_unknown_spend_is_not_rendered_as_zero(self):
         from evoagent.report import to_markdown
         report = {"execution": {"cost_usd": None, "estimated_cost_usd": None, "reported_cost_usd": None,

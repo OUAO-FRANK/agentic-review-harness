@@ -137,6 +137,7 @@ class ReviewService:
         self.publisher = PublicationWorker(
             self.store, lambda installation: self.github_client_for_installation(installation),
             lease_seconds=settings.queue_lease_seconds, max_attempts=settings.queue_max_attempts,
+            may_publish=self._may_publish,
         )
         self.publisher.updates = UpdateDelivery(self)
         self.queue = TaskQueue(
@@ -151,6 +152,18 @@ class ReviewService:
         )
         if self.role in ("all", "worker"):
             self.queue.start()
+
+    def _may_publish(self, task):
+        options = task["input"]
+        if options.get("expired") or options.get("shadow_of"):
+            return False
+        tenant, repo = task["tenant_id"], task["repository"]
+        policy = self.policies.resolve(tenant, repo)
+        if not self.store.repository_allowed(tenant, repo) or not policy.rules.get("allow_comments", True):
+            return False
+        if not options.get("policy_version"):
+            return not (policy.rules or policy.paths or policy.checkout)
+        return options["policy_version"] == policy.version
 
     def start(self):
         if self.role in ("all", "worker"):
@@ -177,6 +190,12 @@ class ReviewService:
         alerts = ["unavailable-" + key for key in self.readiness()["unavailable"]]
         if stats["oldest_queue_seconds"] > self.settings.queue_lease_seconds * 2:
             alerts.append("queue-delay")
+        if stats["oldest_publication_seconds"] > self.settings.queue_lease_seconds * 2:
+            alerts.append("publication-delay")
+        if stats["failed_publications_window"]:
+            alerts.append("publication-failure")
+        if stats["uncertain_window"]:
+            alerts.append("publication-uncertain")
         if (stats["tasks_total"] >= self.settings.alert_min_samples
                 and stats["tasks_failed"] / max(stats["tasks_total"], 1) > self.settings.alert_failure_rate):
             alerts.append("review-failure-rate")

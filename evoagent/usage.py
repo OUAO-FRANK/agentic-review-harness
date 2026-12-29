@@ -141,13 +141,17 @@ class UsageStore(Records):
             row = self._sql(conn, """SELECT COUNT(*) AS calls, SUM(used_tokens) AS known_tokens,
                 SUM(estimated_nanos) AS estimate, SUM(reported_nanos) AS reported,
                 COUNT(*)-COUNT(used_tokens) AS unknown, COUNT(*)-COUNT(reported_nanos) AS unbilled,
-                COUNT(CASE WHEN status='failed' THEN 1 END) AS failed
+                COUNT(CASE WHEN status='failed' THEN 1 END) AS failed,
+                COUNT(CASE WHEN attempt>1 THEN 1 END) AS retries,
+                SUM(duration_ms) AS duration_ms,COUNT(*)-COUNT(estimated_nanos) AS unestimated
                 FROM review_usage WHERE tenant_id=? AND started>=?""", (tenant, since)).fetchone()
             outcomes = self._sql(conn, """SELECT COUNT(*) AS completed,
                 COUNT(CASE WHEN coverage IN ('partial','excluded') THEN 1 END) AS degraded
                 FROM review_outcomes WHERE tenant_id=? AND completed>=?""", (tenant, since)).fetchone()
         return {"completed": outcomes["completed"], "degraded": outcomes["degraded"],
                 "calls": row["calls"], "known_tokens": row["known_tokens"] or 0, "failed": row["failed"],
-                "unknown": row["unknown"], "unbilled": row["unbilled"],
+                "unknown": row["unknown"], "unbilled": row["unbilled"], "unestimated": row["unestimated"],
+                "retries": row["retries"],
+                "duration_ms": int(row["duration_ms"]) if row["duration_ms"] is not None else None,
                 "estimated_usd": float(row["estimate"])/NANOS if row["estimate"] is not None else None,
                 "reported_usd": float(row["reported"])/NANOS if row["reported"] is not None else None}

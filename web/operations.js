@@ -83,6 +83,7 @@ export async function loadInbox(filter, taskId, viewer, current) {
 const alerts = {
   "unavailable-database":"数据库不可用", "unavailable-queue":"队列不可用",
   "queue-delay":"队列等待超时", "review-failure-rate":"近期失败率偏高",
+  "publication-delay":"发布积压", "publication-failure":"发布失败", "publication-uncertain":"有回执需要人工核对",
 };
 
 export function windowName(seconds) {
@@ -100,13 +101,16 @@ export async function loadOperations(data, current) {
     <div class="two-up">
       <article class="panel"><h3>投递与执行</h3>${facts([
         ["队列等待", ops.queued],["最长等待", Math.round(ops.oldest_queue_seconds)+" 秒"],
-        ["执行中",ops.running],["待发布",ops.pending_publications],
+        ["执行中",ops.running],["待发布审查",ops.pending_publications],["待发检查或回复",ops.pending_github_updates],
+        ["待核对回执",ops.awaiting_receipts],["最长发布等待",Math.round(ops.oldest_publication_seconds)+" 秒"],
+        ["已发布",ops.published_window],["发布失败",ops.failed_publications_window],["结果不确定",ops.uncertain_window],
         ["已结束", ops.tasks_total],["执行失败",ops.tasks_failed],["部分覆盖或排除",usage.degraded],
       ])}</article>
       <article class="panel"><h3>模型与费用</h3>${facts([
-        ["请求次数", usage.calls],["请求失败",usage.failed],["已知 Token 数",usage.known_tokens],
-        ["用量未知",usage.unknown],["估算费用",usage.calls ? money(usage.estimated_usd) : "无调用"],
-        ["已报告费用",usage.calls ? money(usage.reported_usd) : "无调用"],["未返回费用的请求",usage.unbilled],
+        ["请求次数", usage.calls],["请求失败",usage.failed],["重试次数",usage.retries],
+        ["累计调用耗时",usage.duration_ms == null ? "—" : usage.duration_ms+" ms"],["已知 Token 数",usage.known_tokens],
+        ["用量未知",usage.unknown],["已有估算合计",usage.calls ? money(usage.estimated_usd) : "无调用"],["未估价请求",usage.unestimated],
+        ["已报告费用合计",usage.calls ? money(usage.reported_usd) : "无调用"],["未返回费用的请求",usage.unbilled],
       ])}</article>
     </div>
     <article class="panel">

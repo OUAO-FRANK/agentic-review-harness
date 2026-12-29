@@ -126,6 +126,26 @@ class ReviewStorageContract:
         self.assertIsNone(previous(*args, dict(options, release={"generation": 5})))
         self.assertIsNone(previous(*args, dict(options, policy_version="b")))
 
+    def test_delivery_window_tracks_failure_age_and_active_waits_across_backends(self):
+        import time
+        self.store.create("run", REPOSITORY, 1, {}, TENANT)
+        self.store.succeed("run", ReviewReport(REPOSITORY, 1, "none", "low"),
+                           TraceEvent(2, TaskState.SUCCESS, "sent", utc_now()),
+                           publication={"installation_id": None, "check_head": "c"*40})
+        peer = self.open_store()
+        lease = self.store.publications.claim(time.time(), 60)
+        self.assertEqual(peer.dispatch.stats(TENANT, 300)["pending_publications"], 1)
+        self.assertEqual(peer.dispatch.stats(TENANT, 300)["pending_github_updates"], 1)
+        self.store.publications.finish(lease, "FAILED", error="offline")
+        current = peer.dispatch.stats(TENANT, 300)
+        self.assertEqual(current["failed_publications_window"], 1)
+        self.assertEqual(peer.dispatch.stats("other", 300)["failed_publications_window"], 0)
+        with patch("time.time", return_value=time.time() + 301):
+            later = peer.dispatch.stats(TENANT, 300)
+        self.assertEqual(later["failed_publications_window"], 0)
+        self.assertGreaterEqual(later["oldest_publication_seconds"], 300)
+        self.assertEqual(later["pending_github_updates"], 1)
+
     def test_scoped_rate_and_capacity_are_checked_in_the_same_lease_transaction(self):
         for task, repo in (("a", "org/A"), ("b", "org/a"), ("c", "org/b")):
             self.store.create(task, repo, None, {"capacity": {"repository_reviews_per_minute": 1,

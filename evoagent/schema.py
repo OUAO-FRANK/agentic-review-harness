@@ -9,6 +9,13 @@ _MIGRATIONS = (
         "(tenant_id,LOWER(repository),pull_request,created_at DESC,id DESC)",
         "CREATE INDEX IF NOT EXISTS idx_feedback_by_task ON failure_cases(task_id)",
     )),
+    ("publication-window", (
+        "ALTER TABLE publication_outbox ADD COLUMN finished DOUBLE PRECISION",
+        "ALTER TABLE github_updates ADD COLUMN created_at TEXT",
+        "ALTER TABLE github_updates ADD COLUMN finished DOUBLE PRECISION",
+        "CREATE INDEX IF NOT EXISTS idx_github_window ON github_updates(tenant_id,finished)",
+        "CREATE INDEX IF NOT EXISTS idx_review_window ON publication_outbox(finished)",
+    )),
 )
 VERSION = len(_MIGRATIONS)
 

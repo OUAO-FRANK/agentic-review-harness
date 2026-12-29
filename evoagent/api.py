@@ -161,12 +161,21 @@ class ApiHandler(BaseHTTPRequestHandler):
             return
         if path == "/metrics":
             stats = self.service.operations(principal.tenant_id)
-            stats.update(model_calls_window=stats["usage"]["calls"], unknown_usage_window=stats["usage"]["unknown"],
-                         active_alert_count=len(stats["active_alerts"]))
+            usage = stats["usage"]
+            values = {key: stats[key] for key in (
+                "queued", "oldest_queue_seconds", "running", "pending_publications",
+                "pending_github_updates", "awaiting_receipts", "oldest_publication_seconds",
+                "published_window", "failed_publications_window", "uncertain_window", "degraded_rate",
+            )}
+            values.update(model_calls_window=usage["calls"], unknown_usage_window=usage["unknown"],
+                          model_retries_window=usage["retries"], model_failures_window=usage["failed"],
+                          model_unbilled_window=usage["unbilled"], active_alert_count=len(stats["active_alerts"]))
+            for field in ("duration_ms", "reported_usd", "estimated_usd"):
+                if usage[field] is not None:
+                    values[f"model_{field}_window"] = usage[field]
             gauges = "".join(
-                f"# TYPE evoagent_{name} gauge\nevoagent_{name} {stats[name]}\n"
-                for name in ("queued", "oldest_queue_seconds", "running", "pending_publications",
-                             "model_calls_window", "unknown_usage_window", "active_alert_count", "degraded_rate")
+                f"# TYPE evoagent_{name} gauge\nevoagent_{name} {value}\n"
+                for name, value in values.items()
             )
             self._send_text(200, metrics.prometheus() + gauges, "text/plain; version=0.0.4; charset=utf-8")
             return

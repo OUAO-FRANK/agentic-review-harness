@@ -14,11 +14,12 @@ _RECONCILE_DELAY = 30
 
 class PublicationWorker:
     def __init__(self, store, client_for_installation, *, clock=time.time,
-                 lease_seconds=60, max_attempts=3):
+                 lease_seconds=60, max_attempts=3, may_publish=None):
         self.store = store
         self.outbox = store.publications
         self.client_for_installation = client_for_installation
         self.clock = clock
+        self.may_publish = may_publish
         self.lease_seconds = lease_seconds
         self.max_attempts = max_attempts
         self._stop = threading.Event()
@@ -71,6 +72,9 @@ class PublicationWorker:
             diff = self.store.get_task_payload(task_id)
             if not task or not task.get("report") or diff is None:
                 self.outbox.finish(job, "FAILED", error="Review report or diff is missing")
+                return
+            if self.may_publish and not self.may_publish(task):
+                self.outbox.finish(job, "SKIPPED", error="Repository policy no longer allows publication")
                 return
             client = self.client_for_installation(job["installation_id"])
             confirmed = self.outbox.confirmed_markers(repository, number, task["tenant_id"])
