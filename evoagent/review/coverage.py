@@ -59,7 +59,7 @@ def inventory(diff):
     return entries
 
 
-def coverage(diff, visited, *, reasons=(), excluded=None, failed=None):
+def coverage(diff, visited, *, reasons=(), excluded=None, failed=None, removals=()):
     files = inventory(diff)
     seen = set(visited)
     excluded = excluded or {}
@@ -82,6 +82,8 @@ def coverage(diff, visited, *, reasons=(), excluded=None, failed=None):
             status, reason = "excluded", "binary-or-generated"
         elif path in failed:
             reason = failed[path]
+        elif not entry.get("added") and entry.get("removed") and path in removals:
+            status = "reviewed"
         elif not entry.get("added"):
             reason = "deletion-needs-context" if entry.get("removed") else "metadata-only"
         elif "malformed-diff" in incomplete:
@@ -123,7 +125,8 @@ def describe(report, diff, options):
     if any(a.get("status") == "failed" for a in report.collaboration.get("worker_results", [])):
         failures.append("worker-failed")
     status = coverage(diff, report.files_reviewed, reasons=failures,
-                      excluded=execution.get("excluded_files"), failed=execution.get("failed_files"))
+                      excluded=execution.get("excluded_files"), failed=execution.get("failed_files"),
+                      removals=execution.get("behavior", {}).get("examined", ()))
     execution["coverage"] = status
     report.files_reviewed = [f["path"] for f in status["files"] if f["status"] == "reviewed"]
     if status["status"] in ("partial", "excluded"):

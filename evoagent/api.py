@@ -365,6 +365,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                     "repository_root": str(payload.get("repository_root", "")),
                     "enabled_agents": enabled_agents,
                     "enabled_skills": enabled_skills,
+                    "sarif": payload.get("sarif"),
                 }
                 if "base_sha" in payload or "head_sha" in payload:
                     base_sha, head_sha = payload.get("base_sha"), payload.get("head_sha")

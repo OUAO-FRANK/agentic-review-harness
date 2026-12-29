@@ -18,6 +18,7 @@ from .modes import component, resolve_mode
 from .repository_tools import RepositoryToolSuite
 from .review import adjudication, delegation
 from .review.pipeline import ReviewPipeline
+from .review.direct import direct_review
 from .review.types import ChangeSet
 from .reviewer import LocalRuleReviewer, Reviewer
 from .runtime import AgentTool, RuntimeBudgetExceeded, ToolRegistry
@@ -338,6 +339,24 @@ class AgenticReviewer(Reviewer):
             raise ValueError(
                 "unknown enabled Agent Skill(s): %s" % ", ".join(sorted(unknown_skills))
             )
+        if workspace and task_input.get("review_profile") == "evidence":
+            prior = self.collaboration_summary(task_id)
+            if prior and prior.get("execution", {}).get("profile") == "evidence":
+                return []
+            result = direct_review(
+                self.client, workspace, parsed, ledger,
+                [available_skills[s].runtime_entry() for s in requested_skills],
+                self.prompt_overlay, self.context_manager.diff_token_budget * 3,
+                min(self.default_token_budget, 2048),
+            )
+            self._save_summary(task_id, {
+                "run_mode": resolution.to_dict(),
+                "collaboration": {"protocol": "direct", "agent_skills": requested_skills},
+                "execution": {**ledger.summary(), "profile": "evidence", **result},
+                "repository_context": {"available": bool(sources)},
+                "components": [component(ComponentKind.LLM_AGENT, "direct")],
+            })
+            return []
         memory_query = self.context_manager.memory_query(diff, parsed.files)
         try:
             recalled = (
@@ -385,6 +404,13 @@ class AgenticReviewer(Reviewer):
         execution = ledger.summary()
         context_management = self.context_manager.summary(task_id)
         execution["context_management"] = context_management
+        published = {(f.path, f.line, f.rule_id) for f in gated.accepted}
+        execution["candidates"] = [
+            {"raw": item, "status": "needs-review", "reason": "unresolved-legacy-candidate",
+             "missing": ["independent-behavior"]}
+            for item in collaboration.pop("candidates", [])
+            if (item["path"], item["line"], item["rule_id"]) not in published
+        ]
         summary = {
             "run_mode": resolution.to_dict(),
             "components": components + [
@@ -403,11 +429,17 @@ class AgenticReviewer(Reviewer):
             },
             "context_management": context_management,
         }
-        self._summaries[task_id] = summary
+        self._save_summary(task_id, summary)
+        return gated.accepted
+
+    def _save_summary(self, task_id, summary):
         saver = getattr(self.store, "save_checkpoint", None)
         if task_id and saver:
             saver(task_id, "agentic-summary", summary, "completed", 1)
-        return gated.accepted
+        with self._memory_scope_lock:
+            if len(self._summaries) >= 64:
+                self._summaries.pop(next(iter(self._summaries)))
+            self._summaries[task_id] = summary
 
     def collaboration_summary(self, task_id: str) -> dict:
         summary = self._summaries.get(task_id)
@@ -676,6 +708,7 @@ class AgenticReviewer(Reviewer):
         ]
         collaboration = {
             "protocol": "lead-workers",
+            "candidates": [f.to_dict() for f in candidates],
             "roles": roles,
             "risk_level": risk_level,
             "revision_rounds": int(session.get("revision_rounds", 0)),

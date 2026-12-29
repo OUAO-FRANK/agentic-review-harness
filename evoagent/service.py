@@ -24,6 +24,7 @@ from .postgres_store import create_store
 from .publication_outbox import PublicationWorker
 from .review.incremental import StalePullRequest, normalize_sha, pull_revision, revision_task_id, select_diff
 from .review.policy import Policies
+from .review.diagnostics import import_sarif
 from .review.workspace import Workspace
 from .reviewer import (
     LocalRuleReviewer, OpenAICompatibleReviewer, ReliabilityRuleReviewer, SecurityRuleReviewer,
@@ -56,6 +57,8 @@ class ReviewService:
         if self.role == "publisher" and not settings.auto_post_review:
             raise ValueError("Publisher role requires auto_post_review")
         settings.validate_evolution()
+        if settings.review_profile not in ("classic", "evidence"):
+            raise ValueError("Unknown review profile")
         if settings.review_engine not in ("agentic", "local"):
             raise ValueError("Unknown review engine")
         self.llm_config = settings.resolved_llm() if settings.review_engine == "agentic" else {}
@@ -302,7 +305,7 @@ class ReviewService:
         self, repository: str, diff: str, pull_request: int | None, *, source: str,
         tenant_id: str, mode: str, repository_root: str, enabled_agents: list | None,
         enabled_skills: list | None, base_sha: str | None, head_sha: str | None,
-        github_issue_url: str = "", installation_id: int | None = None, queued: bool = False,
+        github_issue_url: str = "", installation_id: int | None = None, queued: bool = False, sarif=None,
     ) -> str:
         self._validate_review(repository, diff)
         if self.settings.review_engine == "local":
@@ -323,6 +326,8 @@ class ReviewService:
             if base is None or head is None:
                 raise ValueError("base_sha and head_sha must both be 40-character hex SHAs")
             revisions = {"base_sha": base, "head_sha": head}
+        if sarif is not None:
+            revisions["diagnostics"] = import_sarif(sarif, head_sha, diff)
         task_id = str(uuid.uuid4())
         self._persist_review_task(task_id, repository, pull_request, tenant_id, source, {
             **_diff_metadata(diff),
@@ -360,6 +365,7 @@ class ReviewService:
             "policy_version": self.policies.resolve(tenant_id, repository).version,
             "release_lane": assignment["lane"], "shadow": assignment["shadow"],
             "mode": self.settings.review_engine,
+            "review_profile": self.settings.review_profile,
         }, tenant_id, revision=revision, diff=diff, queued=queued)
 
     def create_review(
@@ -367,12 +373,12 @@ class ReviewService:
         source: str = "api", tenant_id: str = "default", mode: str = "",
         repository_root: str = "", enabled_agents: Optional[list] = None,
         enabled_skills: Optional[list] = None,
-        base_sha: Optional[str] = None, head_sha: Optional[str] = None,
+        base_sha: Optional[str] = None, head_sha: Optional[str] = None, sarif=None,
     ) -> Dict[str, Any]:
         task_id = self._create_task(
             repository, diff, pull_request, source=source, tenant_id=tenant_id, mode=mode,
             repository_root=repository_root, enabled_agents=enabled_agents, enabled_skills=enabled_skills,
-            base_sha=base_sha, head_sha=head_sha,
+            base_sha=base_sha, head_sha=head_sha, sarif=sarif,
         )
         task = self.store.get(task_id, tenant_id)
         report = self._execute_review(task, diff, span_name="review")
@@ -384,12 +390,12 @@ class ReviewService:
         tenant_id: str = "default", mode: str = "", repository_root: str = "",
         enabled_agents: Optional[list] = None,
         enabled_skills: Optional[list] = None,
-        base_sha: Optional[str] = None, head_sha: Optional[str] = None,
+        base_sha: Optional[str] = None, head_sha: Optional[str] = None, sarif=None,
     ) -> Dict[str, Any]:
         task_id = self._create_task(
             repository, diff, pull_request, source=source, tenant_id=tenant_id, mode=mode,
             repository_root=repository_root, enabled_agents=enabled_agents, enabled_skills=enabled_skills,
-            base_sha=base_sha, head_sha=head_sha,
+            base_sha=base_sha, head_sha=head_sha, sarif=sarif,
             github_issue_url=github_issue_url, installation_id=installation_id, queued=True,
         )
         self._enqueue_task(task_id, tenant_id, initial=True)

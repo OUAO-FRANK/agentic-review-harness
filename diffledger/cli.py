@@ -227,6 +227,7 @@ def main(
     review.add_argument("--base-sha", type=_commit_sha)
     review.add_argument("--head-sha", type=_commit_sha)
     review.add_argument("--repository", default="local")
+    review.add_argument("--sarif", type=Path, help="SARIF 2.1.0 from CI at the reviewed head")
     review.add_argument("--tenant", default="default")
     review.add_argument("--policy", help="operator policy JSON with repository checkout bindings")
     plan.add_argument("--base-sha", required=True, type=_commit_sha, help="base commit of the diff")
@@ -258,6 +259,9 @@ def main(
                            getattr(args, "format", "json"), output, error)
     if args.command == "plan":
         return _plan(diff, args, output, error)
+    if not args.detailed and (args.sarif or args.policy):
+        return _diff_error("review", "missing-detail", "--policy and --sarif require --detailed",
+                           args.format, output, error)
     if args.detailed:
         from evoagent.review.coverage import inventory, local_report
         from evoagent.report import to_markdown
@@ -266,7 +270,12 @@ def main(
             return _diff_error("review", "invalid-diff", "Supply a unified diff and either both revisions or neither",
                                args.format, output, error)
         try:
-            report = local_report(diff, vars(args)).to_dict()
+            options = vars(args).copy()
+            if args.sarif:
+                from evoagent.review.diagnostics import import_sarif
+                data = json.loads(args.sarif.read_text(encoding="utf8"))
+                options["diagnostics"] = import_sarif(data, args.head_sha, diff)
+            report = local_report(diff, options).to_dict()
         except (ValueError, OSError) as exc:
             return _diff_error("review", "invalid-policy", str(exc), args.format, output, error)
         if args.format == "json":

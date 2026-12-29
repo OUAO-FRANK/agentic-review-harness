@@ -34,7 +34,8 @@ def build_review_payload(report, commit_id, changed_lines=None):
             % (finding.get("severity", "medium").upper(), finding.get("title", "Finding"),
                finding.get("explanation", ""), finding.get("evidence", ""))
         )
-        if path and type(line) is int and line > 0 and (path, line) in changed_lines:
+        side = (finding.get("gate") or {}).get("side", "head")
+        if side == "head" and path and type(line) is int and line > 0 and (path, line) in changed_lines:
             body = "<!-- agentic-review:finding:%s -->\n" % identity
             fix = (finding.get("fix") or "").strip()
             if fix:

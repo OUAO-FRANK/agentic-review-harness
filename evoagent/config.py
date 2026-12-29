@@ -97,6 +97,7 @@ class Settings:
     tenant_reviews_per_minute: int = 0
     process_role: str = 'all'
     review_engine: str = "agentic"
+    review_profile: str = "classic"
     policy_file: str = ""
     github_context: bool = False
     repair_test_command: str = ""
@@ -227,16 +228,15 @@ class Settings:
                 raise ValueError("%s must be positive" % name)
             return value
 
-
         def _bool(name: str, default: bool = False) -> bool:
             return get(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
-
 
         def _non_negative_int(name: str, default: int) -> int:
             value = int(get(name, str(default)))
             if value < 0:
                 raise ValueError("%s must be non-negative" % name)
             return value
+
         return cls(
             host=get("EVOAGENT_HOST", "127.0.0.1"),
             port=_int("EVOAGENT_PORT", 8080),
@@ -284,6 +284,7 @@ class Settings:
             webhook_max_age_seconds=_int("EVOAGENT_WEBHOOK_MAX_AGE_SECONDS", 600),
             queue_max_attempts=_int("EVOAGENT_QUEUE_MAX_ATTEMPTS", 3),
             review_engine=get("EVOAGENT_REVIEW_ENGINE", "agentic"),
+            review_profile=get("EVOAGENT_REVIEW_PROFILE", "classic"),
             policy_file=get("EVOAGENT_REVIEW_POLICY", ""),
             github_context=_bool("EVOAGENT_GITHUB_CONTEXT", False),
             process_role=get("EVOAGENT_PROCESS_ROLE", "all"),
