@@ -99,6 +99,8 @@ class AuthManager:
         if not authorization.startswith("Bearer "):
             raise PermissionError("Bearer token is required")
         payload = self._decode(authorization[7:].strip())
+        if self.store.active_role(payload["sub"], payload["tenant"]) != payload["role"]:
+            raise PermissionError("membership changed, please sign in again")
         return Principal(
             str(payload["sub"]), str(payload["username"]),
             str(payload["tenant"]), str(payload["role"]),

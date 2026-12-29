@@ -10,6 +10,7 @@ from typing import Any, Dict
 
 from diffledger.resources import resource_directory
 
+from .access import valid_installation
 from .config import Settings
 from .auth import Principal, ROLE_PERMISSIONS
 from .github import verify_signature
@@ -141,6 +142,19 @@ class ApiHandler(BaseHTTPRequestHandler):
                                   "llm_model": self.service.llm_config.get("model", ""),
                                   "run_mode": self.service.mode_info(),
                                   "taxonomy": public_taxonomy()})
+            return
+        if path == "/github/setup":
+            # A browser redirect is not proof of account ownership. Routing is operator-managed.
+            try:
+                installation_id = int(query.get("installation_id", [""])[0])
+            except ValueError:
+                installation_id = None
+            if not valid_installation(installation_id):
+                self._send_json(400, {"error": "invalid installation_id"})
+                return
+            self.send_response(302)
+            self.send_header("Location", "/")
+            self.end_headers()
             return
         principal = self._authenticate_or_send("read")
         if principal is None:
@@ -297,17 +311,6 @@ class ApiHandler(BaseHTTPRequestHandler):
                 return
             self.send_response(302)
             self.send_header("Location", "https://github.com/apps/%s/installations/new" % self.settings.github_app_slug)
-            self.end_headers()
-            return
-        if path == "/github/setup":
-            try:
-                installation_id = int(query.get("installation_id", [""])[0])
-            except ValueError:
-                self._send_json(400, {"error": "missing installation_id"})
-                return
-            self.service.store.save_installation(installation_id, query.get("account", ["github-app"])[0])
-            self.send_response(302)
-            self.send_header("Location", "/#github")
             self.end_headers()
             return
         report_match = REPORT.match(path)

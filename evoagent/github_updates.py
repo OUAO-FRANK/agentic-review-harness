@@ -4,6 +4,7 @@ import re
 import time
 import uuid
 
+from .access import valid_repository
 from .publication import _finding_identity
 from .records import Records
 from .review.incremental import normalize_sha, pull_revision
@@ -122,13 +123,10 @@ def accept_comment(service, payload, delivery_id, digest):
     repo = (payload.get("repository") or {}).get("full_name", "")
     number = (payload.get("pull_request") or {}).get("number")
     parent = comment.get("in_reply_to_id")
-    if (not delivery_id or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo, re.ASCII)
+    if (not delivery_id or not valid_repository(repo)
             or any(type(n) is not int or n < 1 for n in (number, parent, comment.get("id")))):
         raise ValueError("expected a reply to an inline review comment")
-    installation = (payload.get("installation") or {}).get("id")
-    tenant = service.store.installation_tenant(installation) if installation else service.settings.default_tenant_id
-    if not tenant:
-        raise PermissionError("installation is not bound to a tenant")
+    tenant, installation = service.github_route(payload)
     service._authorize_repository(tenant, repo)
     if not service.policies.resolve(tenant, repo).rules.get("allow_comments"):
         return {"ignored": True, "reason": "repository commands disabled"}

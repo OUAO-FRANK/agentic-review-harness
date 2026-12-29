@@ -72,10 +72,7 @@ class DataPolicy(Records):
                 if eligible >= limit:
                     break
             if apply:
-                value = "?::jsonb" if self.placeholder == "%s" else "?"
-                self._sql(conn, f"""INSERT INTO audit_log(tenant_id,actor,action,resource,detail_json,created_at)
-                    VALUES (?,?,'retention.apply','review-data',{value},?)""",
-                    (tenant, actor, json.dumps({"expired": expired}), datetime.now(timezone.utc).isoformat()))
+                self.write_audit(conn, tenant, actor, "retention.apply", "review-data", {"expired": expired})
         return {"eligible": eligible, "expired": expired, "limit": limit, "preview": not apply}
 
     def _expire(self, conn, tenant, repo, row, actor, now, version):

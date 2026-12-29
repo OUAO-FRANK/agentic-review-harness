@@ -1,4 +1,6 @@
 """Small transaction helpers for records stored in either supported database."""
+from datetime import datetime, timezone
+import json
 
 
 class Records:
@@ -8,6 +10,13 @@ class Records:
 
     def _sql(self, conn, query, args=()):
         return conn.execute(query.replace("?", self.placeholder), args)
+
+    def write_audit(self, conn, tenant, actor, action, resource, detail):
+        """Use the caller's transaction so changes and their audit record commit together."""
+        value = "?::jsonb" if self.placeholder == "%s" else "?"
+        self._sql(conn, f"""INSERT INTO audit_log(tenant_id,actor,action,resource,detail_json,created_at)
+            VALUES (?,?,?,?,{value},?)""", (tenant, actor, action, resource, json.dumps(detail, ensure_ascii=False),
+                                           datetime.now(timezone.utc).isoformat()))
 
     def latest_revision_input(self, conn, tenant, repository, number):
         return self._sql(conn, """SELECT input_json,id FROM tasks WHERE tenant_id=?

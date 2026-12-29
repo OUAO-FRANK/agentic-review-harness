@@ -9,6 +9,7 @@ import json
 from typing import Any, Dict, Optional
 
 from . import schema
+from .access import TenantAccess
 from .dispatch import DispatchStore
 from .governance import DataPolicy
 from .repairs import RepairStore
@@ -25,7 +26,7 @@ from .task_history import feedback_list, initialize_task_history_indexes, read_t
 from .task_payload import insert_review, stage_review, write_task_payload
 
 
-class PostgresTaskStore:
+class PostgresTaskStore(TenantAccess):
     def __init__(self, url: str):
         try:
             from psycopg_pool import ConnectionPool
@@ -36,6 +37,7 @@ class PostgresTaskStore:
             url, min_size=0, max_size=8, open=True, kwargs={"row_factory": dict_row},
             check=ConnectionPool.check_connection,
         )
+        super().__init__(self._connect, "%s")
         self.finding_states = FindingStateStore(self._connect, "%s")
         self.release_store = ReleaseStore(self._connect, "%s")
         self.dispatch = DispatchStore(self._connect, "%s")
@@ -745,81 +747,6 @@ class PostgresTaskStore:
             ).fetchone()
         return dict(row) if row else None
 
-    def create_user(
-        self, user_id: str, username: str, password_hash: str,
-        tenant_id: str, role: str,
-    ) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO users(id,username,password_hash,created_at) VALUES (%s,%s,%s,%s) "
-                "ON CONFLICT(username) DO NOTHING",
-                (user_id, username, password_hash, utc_now()),
-            )
-            row = conn.execute("SELECT id FROM users WHERE username=%s", (username,)).fetchone()
-            conn.execute(
-                "INSERT INTO memberships(user_id,tenant_id,role) VALUES (%s,%s,%s) "
-                "ON CONFLICT(user_id,tenant_id) DO UPDATE SET role=EXCLUDED.role",
-                (row["id"], tenant_id, role),
-            )
-
-    def get_user(self, username: str) -> Optional[Dict[str, Any]]:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT id,username,password_hash,active FROM users WHERE username=%s",
-                (username,),
-            ).fetchone()
-            if not row:
-                return None
-            memberships = conn.execute(
-                "SELECT tenant_id,role FROM memberships WHERE user_id=%s", (row["id"],)
-            ).fetchall()
-        value = dict(row)
-        value["memberships"] = [dict(item) for item in memberships]
-        return value
-
-    def grant_repository(self, tenant_id: str, repository: str, auto_fix: bool = False) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO repository_grants(tenant_id,repository,auto_fix) VALUES (%s,%s,%s) "
-                "ON CONFLICT(tenant_id,repository) DO UPDATE SET auto_fix=EXCLUDED.auto_fix",
-                (tenant_id, repository, auto_fix),
-            )
-
-    def repository_allowed(
-        self, tenant_id: str, repository: str, require_auto_fix: bool = False,
-    ) -> bool:
-        with self._connect() as conn:
-            total = conn.execute(
-                "SELECT COUNT(*) AS n FROM repository_grants WHERE tenant_id=%s", (tenant_id,)
-            ).fetchone()["n"]
-            row = conn.execute(
-                "SELECT auto_fix FROM repository_grants WHERE tenant_id=%s AND repository=%s",
-                (tenant_id, repository),
-            ).fetchone()
-        return not require_auto_fix if total == 0 else bool(row and (not require_auto_fix or row["auto_fix"]))
-
-    def audit(
-        self, tenant_id: str, actor: str, action: str, resource: str,
-        detail: Optional[Dict[str, Any]] = None,
-    ) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO audit_log(tenant_id,actor,action,resource,detail_json,created_at) "
-                "VALUES (%s,%s,%s,%s,%s::jsonb,%s)",
-                (tenant_id, actor, action, resource,
-                 json.dumps(detail or {}, ensure_ascii=False), utc_now()),
-            )
-
-    def list_audit(self, tenant_id: str, limit: int = 100) -> list:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT actor,action,resource,detail_json,created_at FROM audit_log "
-                "WHERE tenant_id=%s ORDER BY id DESC LIMIT %s",
-                (tenant_id, max(1, min(limit, 500))),
-            ).fetchall()
-        return [{**dict(row), "detail": row["detail_json"],
-                 "created_at": row["created_at"].isoformat()} for row in rows]
-
     def save_deployment(self, tenant_id, skill_name, config):
         self.release_store.configure(tenant_id, skill_name, config)
 
@@ -854,26 +781,6 @@ class PostgresTaskStore:
                 (tenant_id, max(1, min(limit, 500))),
             ).fetchall()
         return [dict(row) for row in rows]
-
-    def save_installation(
-        self, installation_id: int, account_login: str, tenant_id: str = "default"
-    ) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO installations(installation_id,account_login,created_at,tenant_id) "
-                "VALUES (%s,%s,%s,%s) ON CONFLICT(installation_id) DO UPDATE "
-                "SET account_login=EXCLUDED.account_login,created_at=EXCLUDED.created_at,"
-                "tenant_id=EXCLUDED.tenant_id",
-                (installation_id, account_login, utc_now(), tenant_id),
-            )
-
-    def installation_tenant(self, installation_id: int) -> Optional[str]:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT tenant_id FROM installations WHERE installation_id=%s",
-                (installation_id,),
-            ).fetchone()
-        return row["tenant_id"] if row else None
 
     def dashboard_stats(self, tenant_id: Optional[str] = None) -> Dict[str, Any]:
         with self._connect() as conn:

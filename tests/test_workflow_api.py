@@ -42,6 +42,37 @@ class WorkflowHTTP(unittest.TestCase):
             self.assertEqual(response.status, status, body)
             return body
 
+    def test_setup_redirect_does_not_provision_or_reassign_an_installation(self):
+        self.service.store.save_installation(77, "org", "team")
+        for installation in (77, 78):
+            with build_opener(ProxyHandler({})).open(
+                f"{self.url}/github/setup?installation_id={installation}&account=other", timeout=5
+            ) as response:
+                self.assertEqual(response.status, 200)
+        self.assertEqual(self.service.store.installation_tenant(77), "team")
+        self.assertIsNone(self.service.store.installation_tenant(78))
+        self.request("/github/setup?installation_id=-1", status=400)
+
+    def test_pull_request_routes_only_to_the_bound_installation_tenant(self):
+        from unittest.mock import patch
+
+        event = {"action": "opened", "number": 8, "repository": {"full_name": "org/app"},
+                 "pull_request": {"base": {"sha": "b"*40}, "head": {"sha": SHA}, "diff_url": "fixture"}}
+        receive = self.service.handle_github_pull_request
+        with patch.object(self.service.queue, "submit"):
+            for value in (None, {}, {"id": True}, {"id": "42"}, {"id": -3}, {"id": 0}, {"id": 42}):
+                with self.subTest(value=value), self.assertRaises((ValueError, PermissionError)):
+                    receive({**event, "installation": value}, "id", "digest")
+            self.assertIsNone(self.service.store.get_webhook("id"))
+            self.service.store.save_installation(42, "org", "team")
+            event["installation"] = {"id": 42}
+            with self.assertRaises(PermissionError):
+                receive(event, "id", "digest", tenant_id="other")
+            created = receive(event, "id", "digest")
+            self.assertIsNone(self.service.store.get(created["task_id"], "default"))
+            self.assertIsNotNone(self.service.store.get(created["task_id"], "team"))
+            self.assertTrue(receive(event, "id", "digest")["duplicate"])
+
     def test_dashboard_and_actions_follow_role_coverage_and_retention(self):
         from unittest.mock import patch
         from evoagent.auth import Principal

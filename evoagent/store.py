@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, Optional
 
 from . import schema
+from .access import TenantAccess
 from .dispatch import DispatchStore
 from .governance import DataPolicy
 from .repairs import RepairStore
@@ -26,10 +27,11 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-class TaskStore:
+class TaskStore(TenantAccess):
     def __init__(self, path: str):
         self.path = path
         self._lock = threading.Lock()
+        super().__init__(self._connection)
         self.finding_states = FindingStateStore(self._connection)
         self.release_store = ReleaseStore(self._connection)
         self.dispatch = DispatchStore(self._connection)
@@ -834,23 +836,6 @@ class TaskStore:
             values.append(value)
         return values
 
-    def save_installation(
-        self, installation_id: int, account_login: str, tenant_id: str = "default"
-    ) -> None:
-        with self._lock, self._connection() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO installations"
-                "(installation_id,account_login,created_at,tenant_id) VALUES (?, ?, ?, ?)",
-                (installation_id, account_login, utc_now(), tenant_id),
-            )
-
-    def installation_tenant(self, installation_id: int) -> Optional[str]:
-        with self._connection() as conn:
-            row = conn.execute(
-                "SELECT tenant_id FROM installations WHERE installation_id=?", (installation_id,)
-            ).fetchone()
-        return str(row["tenant_id"]) if row else None
-
     def save_checkpoint(
         self, task_id: str, node: str, state: Dict[str, Any], status: str = "completed",
         attempt: int = 1, error: str = "",
@@ -956,85 +941,6 @@ class TaskStore:
                 "SELECT * FROM webhook_deliveries WHERE delivery_id=?", (delivery_id,)
             ).fetchone()
         return dict(row) if row else None
-
-    def create_user(
-        self, user_id: str, username: str, password_hash: str,
-        tenant_id: str, role: str,
-    ) -> None:
-        with self._lock, self._connection() as conn:
-            conn.execute(
-                "INSERT OR IGNORE INTO users(id,username,password_hash,created_at) VALUES (?,?,?,?)",
-                (user_id, username, password_hash, utc_now()),
-            )
-            row = conn.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
-            conn.execute(
-                "INSERT INTO memberships(user_id,tenant_id,role) VALUES (?,?,?) "
-                "ON CONFLICT(user_id,tenant_id) DO UPDATE SET role=excluded.role",
-                (row["id"], tenant_id, role),
-            )
-
-    def get_user(self, username: str) -> Optional[Dict[str, Any]]:
-        with self._connection() as conn:
-            row = conn.execute(
-                "SELECT id,username,password_hash,active FROM users WHERE username=?", (username,)
-            ).fetchone()
-            if not row:
-                return None
-            memberships = conn.execute(
-                "SELECT tenant_id,role FROM memberships WHERE user_id=?", (row["id"],)
-            ).fetchall()
-        value = dict(row)
-        value["memberships"] = [dict(item) for item in memberships]
-        return value
-
-    def grant_repository(self, tenant_id: str, repository: str, auto_fix: bool = False) -> None:
-        with self._lock, self._connection() as conn:
-            conn.execute(
-                "INSERT INTO repository_grants(tenant_id,repository,auto_fix) VALUES (?,?,?) "
-                "ON CONFLICT(tenant_id,repository) DO UPDATE SET auto_fix=excluded.auto_fix",
-                (tenant_id, repository, int(auto_fix)),
-            )
-
-    def repository_allowed(
-        self, tenant_id: str, repository: str, require_auto_fix: bool = False,
-    ) -> bool:
-        with self._connection() as conn:
-            total = conn.execute(
-                "SELECT COUNT(*) AS n FROM repository_grants WHERE tenant_id=?", (tenant_id,)
-            ).fetchone()["n"]
-            row = conn.execute(
-                "SELECT auto_fix FROM repository_grants WHERE tenant_id=? AND repository=?",
-                (tenant_id, repository),
-            ).fetchone()
-        if total == 0:
-            return not require_auto_fix
-        return bool(row and (not require_auto_fix or row["auto_fix"]))
-
-    def audit(
-        self, tenant_id: str, actor: str, action: str, resource: str,
-        detail: Optional[Dict[str, Any]] = None,
-    ) -> None:
-        with self._lock, self._connection() as conn:
-            conn.execute(
-                "INSERT INTO audit_log(tenant_id,actor,action,resource,detail_json,created_at) "
-                "VALUES (?,?,?,?,?,?)",
-                (tenant_id, actor, action, resource,
-                 json.dumps(detail or {}, ensure_ascii=False), utc_now()),
-            )
-
-    def list_audit(self, tenant_id: str, limit: int = 100) -> list:
-        with self._connection() as conn:
-            rows = conn.execute(
-                "SELECT actor,action,resource,detail_json,created_at FROM audit_log "
-                "WHERE tenant_id=? ORDER BY id DESC LIMIT ?",
-                (tenant_id, max(1, min(limit, 500))),
-            ).fetchall()
-        values = []
-        for row in rows:
-            item = dict(row)
-            item["detail"] = json.loads(item.pop("detail_json"))
-            values.append(item)
-        return values
 
     def save_deployment(self, tenant_id, skill_name, config):
         self.release_store.configure(tenant_id, skill_name, config)

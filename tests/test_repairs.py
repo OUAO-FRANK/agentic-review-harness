@@ -68,7 +68,7 @@ class RepairFlow(unittest.TestCase):
         self.assertEqual(self.git.git("rev-parse", "HEAD").strip(), self.head)
         self.assertFalse(self.service.github.mock_calls)
         audit = self.store.list_audit("team")
-        self.assertEqual([e["action"] for e in audit], ["repair.verified", "repair.preview"])
+        self.assertEqual([e["action"] for e in audit], ["repair.verified", "repair.preview", "repository.grant"])
         self.assertNotIn("items[0]", json.dumps(audit))
 
     def test_failed_check_and_wrong_scope_cannot_be_approved(self):

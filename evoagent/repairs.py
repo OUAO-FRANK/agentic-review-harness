@@ -1,6 +1,5 @@
 """Single-function Python patch previews. The service never checks out or pushes a branch."""
 import ast
-from datetime import datetime, timezone
 import difflib
 from hashlib import sha256
 import json
@@ -62,10 +61,7 @@ class RepairStore(Records):
                 raise ValueError("stale task revision, request a new review")
 
     def _audit(self, conn, tenant, actor, state, key, digest):
-        value = "?::jsonb" if self.placeholder == "%s" else "?"
-        self._sql(conn, f"""INSERT INTO audit_log(tenant_id,actor,action,resource,detail_json,created_at)
-            VALUES (?,?,?,?,{value},?)""", (tenant, actor, "repair."+state, key, json.dumps({"digest": digest}),
-                                             datetime.now(timezone.utc).isoformat()))
+        self.write_audit(conn, tenant, actor, "repair."+state, key, {"digest": digest})
 
     def save(self, tenant, actor, task_id, head, finding_id, policy, patch):
         digest = _digest(task_id, head, finding_id, policy, patch)

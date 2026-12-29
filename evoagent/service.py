@@ -2,10 +2,10 @@ from copy import copy
 import hashlib
 import logging
 import time
-import re
 import uuid
 from typing import Any, Dict, Optional
 
+from .access import valid_installation, valid_repository
 from .agentic_core import AgenticReviewer
 from .auth import AuthManager
 from .config import Settings
@@ -622,14 +622,23 @@ class ReviewService:
         }, queued=True)
         return task_id
 
+    def github_route(self, payload, tenant_id=""):
+        """Only repository webhooks without an App installation use the default tenant."""
+        if "installation" not in payload:
+            return tenant_id or self.settings.default_tenant_id, None
+        installation = payload["installation"]
+        if not isinstance(installation, dict) or not valid_installation(installation.get("id")):
+            raise ValueError("invalid installation id")
+        tenant = self.store.installation_tenant(installation["id"])
+        if not tenant or (tenant_id and tenant_id != tenant):
+            raise PermissionError("installation is not bound to this tenant")
+        return tenant, installation["id"]
+
     def handle_github_pull_request(
         self, payload: Dict[str, Any], delivery_id: str,
         payload_sha256: str, tenant_id: str = "",
     ) -> Dict[str, Any]:
-        installation_id = (payload.get("installation") or {}).get("id")
-        tenant_id = tenant_id or (
-            self.store.installation_tenant(installation_id) if installation_id else None
-        ) or self.settings.default_tenant_id
+        tenant_id, installation_id = self.github_route(payload, tenant_id)
         previous = self.store.get_webhook(delivery_id)
         if (previous and previous["task_id"] and previous["tenant_id"] == tenant_id
                 and previous["event_type"] == "pull_request" and previous["payload_sha256"] == payload_sha256):
@@ -644,10 +653,7 @@ class ReviewService:
         repository = (payload.get("repository") or {}).get("full_name", "")
         number = payload.get("number")
         diff_url = pull.get("diff_url")
-        if (not isinstance(repository, str) or len(repository) > 250
-                or not re.fullmatch(r"[\w.-]+/[\w.-]+", repository, re.ASCII)
-                or any(part in {".", ".."} for part in repository.split("/"))
-                or type(number) is not int or number < 1 or not diff_url):
+        if not valid_repository(repository) or type(number) is not int or number < 1 or not diff_url:
             raise ValueError("invalid GitHub pull_request payload")
         self._authorize_repository(tenant_id, repository)
         revision = pull_revision(pull)

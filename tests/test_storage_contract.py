@@ -19,6 +19,62 @@ TENANT = "tenant-a"
 
 
 class ReviewStorageContract:
+    def test_installation_binding_survives_concurrent_operators_without_reassignment(self):
+        peer = self.open_store()
+        ready = Barrier(2)
+
+        def bind(store, tenant):
+            ready.wait(timeout=10)
+            try:
+                store.save_installation(708, "org", tenant, actor="operator")
+                return tenant
+            except ValueError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = [pool.submit(bind, owner, team) for owner, team in
+                         ((self.store, TENANT), (peer, "other"))]
+            winner, = [result for job in responses if (result := job.result())]
+        self.assertEqual(self.store.installation_tenant(708), winner)
+        peer.save_installation(708, "ORG", winner, actor="operator")
+        with self.assertRaisesRegex(ValueError, "already bound"):
+            peer.save_installation(708, "another", winner, actor="operator")
+        log, = self.store.list_audit(winner)
+        self.assertEqual((log["actor"], log["resource"]), ("operator", "708"))
+
+    def test_operator_membership_and_repository_updates_are_atomic_with_audit(self):
+        from evoagent.auth import AuthManager, hash_password
+
+        db = self.store
+        db.enroll_member(TENANT, "alice", "developer", actor="admin", password_hash=hash_password("sample-pass-one"))
+        auth = AuthManager(db, "demo")
+        session = "Bearer " + auth.login("alice", "sample-pass-one")["access_token"]
+        self.assertTrue(auth.authenticate(session).can("review"))
+        with self.assertRaisesRegex(ValueError, "exists"):
+            db.enroll_member("two", "alice", "admin", actor="admin", password_hash="other")
+        with self.assertRaisesRegex(ValueError, "unknown"):
+            db.enroll_member("two", "typo", "admin", actor="admin")
+        db.enroll_member("two", "alice", "maintainer", actor="admin")
+        db.enroll_member(TENANT, "alice", "auditor", actor="admin")
+        with self.assertRaises(PermissionError):
+            auth.authenticate(session)
+        restarted = AuthManager(self.open_store(), "demo", bootstrap_username="alice",
+                                bootstrap_password="different-demo", default_tenant_id=TENANT)
+        self.assertEqual(restarted.login("alice", "sample-pass-one", TENANT)["role"], "auditor")
+        self.assertEqual(restarted.login("alice", "sample-pass-one", "two")["role"], "maintainer")
+
+        with patch.object(db, "write_audit", side_effect=RuntimeError("rollback")):
+            with self.assertRaisesRegex(RuntimeError, "rollback"):
+                db.grant_repository(TENANT, "Team/Repo", True, actor="admin")
+        self.assertFalse(db.repository_allowed(TENANT, REPOSITORY, True))
+        db.grant_repository(TENANT, "Team/Repo", True, actor="admin")
+        self.assertTrue(db.repository_allowed(TENANT, REPOSITORY, True))
+        self.assertFalse(db.repository_allowed(TENANT, "team/another"))
+        db.grant_repository(TENANT, REPOSITORY, False, actor="admin")
+        self.assertFalse(db.repository_allowed(TENANT, "TEAM/REPO", True))
+        self.assertEqual(len(db.list_audit(TENANT)), 4)
+        self.assertNotIn("pbkdf2", str(db.list_audit(TENANT)))
+
     def test_approved_repair_is_immutable_across_restarts_and_honors_expiry(self):
         import time
         from evoagent.review.policy import Policies
@@ -35,7 +91,8 @@ class ReviewStorageContract:
         repeated = self.store.repairs.finish(TENANT, "ops", proposal, "ok", {"passed": False})
         self.assertEqual(authorized, repeated)
         self.assertEqual(authorized["state"], "verified")
-        self.assertEqual(len(self.store.list_audit(TENANT)), 2)
+        self.assertEqual([e["action"] for e in self.store.list_audit(TENANT)],
+                         ["repair.verified", "repair.preview", "repository.grant"])
         self.store.governance.run(TENANT, "ops", Policies({"defaults": {"retention_days": 1}}),
                                   now=time.time()+1e6, apply=True)
         with self.assertRaises(ValueError):
