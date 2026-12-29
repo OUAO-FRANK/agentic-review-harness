@@ -109,6 +109,23 @@ class ReviewStorageContract:
         self.assertEqual(self.store.inbox.adjudicate(TENANT, label["id"], "maintainer", True,
                                                     "verified")["state"], "approved")
 
+    def test_incremental_anchor_needs_reusable_coverage_and_the_same_release(self):
+        options = {"policy_version": "a", "release": {"profile": "local", "generation": 4}}
+        def review(name, head, coverage):
+            self.store.create(name, REPOSITORY, 1, options, TENANT, revision=(REVISION[0], head))
+            self.store.succeed(name, ReviewReport(REPOSITORY, 1, "ok", "low",
+                               execution={"coverage": {"status": coverage}}),
+                               TraceEvent(1, TaskState.SUCCESS, "done", utc_now()))
+
+        review("partial", REVISION[1], "partial")
+        previous = self.open_store().review_revisions.previous_head
+        args = (TENANT, REPOSITORY, 1, (REVISION[0], "e" * 40))
+        self.assertIsNone(previous(*args, options))
+        review("complete", "c" * 40, "complete")
+        self.assertEqual(previous(*args, options), "c" * 40)
+        self.assertIsNone(previous(*args, dict(options, release={"generation": 5})))
+        self.assertIsNone(previous(*args, dict(options, policy_version="b")))
+
     def test_scoped_rate_and_capacity_are_checked_in_the_same_lease_transaction(self):
         for task, repo in (("a", "org/A"), ("b", "org/a"), ("c", "org/b")):
             self.store.create(task, repo, None, {"capacity": {"repository_reviews_per_minute": 1,

@@ -546,7 +546,9 @@ class ReviewService:
         if revision:
             revision = tuple(revision)
             anchor = (None if task["input"].get("recheck_of") else
-                      self.store.review_revisions.previous_head(tenant_id, repository, number, revision))
+                      self.store.review_revisions.previous_head(
+                          tenant_id, repository, number, revision, task["input"],
+                      ))
             try:
                 diff, scope = select_diff(
                     client, repository, number, revision, anchor, self.settings.max_diff_bytes,

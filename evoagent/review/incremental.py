@@ -30,8 +30,10 @@ class StalePullRequest(ValueError):
 
 def select_diff(client, repository, number, revision, anchor, max_bytes, *, before=None):
     def check_revision():
-        if pull_revision(client.get_pull_request(repository, number)) != revision:
+        pull = client.get_pull_request(repository, number)
+        if pull_revision(pull) != revision:
             raise StalePullRequest("PR base or head moved before its review diff was captured")
+        return pull
 
     check_revision()
     reason = "no-anchor"
@@ -58,8 +60,14 @@ def select_diff(client, repository, number, revision, anchor, max_bytes, *, befo
             reason = "comparison-unavailable"
     url = "https://api.github.com/repos/%s/pulls/%d" % (repository, number)
     diff = client.fetch_diff(url)
-    check_revision()
-    return diff, _scope(revision, "full", revision[0], reason)
+    pull = check_revision()
+    scope = _scope(revision, "full", revision[0], reason)
+    # PR totals describe the full range, never a comparison between two heads.
+    totals = {key: pull[key] for key in ("changed_files", "additions", "deletions")
+              if type(pull.get(key)) is int and pull[key] >= 0}
+    if totals:
+        scope["pr_totals"] = totals
+    return diff, scope
 
 
 def _is_ancestor(comparison, sha):

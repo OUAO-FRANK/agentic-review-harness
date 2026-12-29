@@ -58,12 +58,22 @@ def inventory(diff):
     return entries
 
 
-def coverage(diff, visited, *, reasons=(), excluded=None, failed=None, removals=()):
+def coverage(diff, visited, *, reasons=(), excluded=None, failed=None, removals=(), totals=None):
     files = inventory(diff)
     seen = set(visited)
     excluded = excluded or {}
     failed = failed or {}
     incomplete = list(reasons)
+    totals = totals or {}
+    expected = totals.get("changed_files", len(files))
+    missing = max(0, expected - len(files))
+    counts_differ = any(totals[key] != sum(f.get(field, 0) for f in files)
+                        for key, field in (("additions", "added"), ("deletions", "removed"))
+                        if key in totals)
+    # Missing paths have no reliable names. If the path count matches but the
+    # line totals differ we cannot tell which individual patch was shortened.
+    if expected != len(files) or counts_differ:
+        incomplete.append("incomplete-diff")
     try:
         for _ in iter_diff_lines(diff, strict=True):
             pass
@@ -81,6 +91,8 @@ def coverage(diff, visited, *, reasons=(), excluded=None, failed=None, removals=
             status, reason = "excluded", "binary-or-generated"
         elif path in failed:
             reason = failed[path]
+        elif not missing and "incomplete-diff" in incomplete:
+            reason = "incomplete-diff"
         elif not entry.get("added") and entry.get("removed") and path in removals:
             status = "reviewed"
         elif not entry.get("added"):
@@ -93,6 +105,7 @@ def coverage(diff, visited, *, reasons=(), excluded=None, failed=None, removals=
             status = "reviewed"
         entry.update(status=status, reason=reason)
     counts = Counter(f["status"] for f in files)
+    counts["unreviewed"] += missing
     if not files and diff.strip():
         incomplete.append("missing-file-headers")
     if incomplete or counts["unreviewed"]:
@@ -101,7 +114,7 @@ def coverage(diff, visited, *, reasons=(), excluded=None, failed=None, removals=
         status = "excluded"
     else:
         status = "complete" if files else "empty"
-    return dict(status=status, files=files, total=len(files), reviewed=counts["reviewed"],
+    return dict(status=status, files=files, total=len(files) + missing, reviewed=counts["reviewed"],
                 unreviewed=counts["unreviewed"], excluded=counts["excluded"],
                 reasons=list(dict.fromkeys(incomplete)))
 
@@ -127,6 +140,7 @@ def describe(report, diff, options):
     if any(a.get("status") == "failed" for a in report.collaboration.get("worker_results", [])):
         failures.append("worker-failed")
     status = coverage(diff, report.files_reviewed, reasons=failures,
+                      totals=options.get("review_scope", {}).get("pr_totals"),
                       excluded=execution.get("excluded_files"), failed=execution.get("failed_files"),
                       removals=execution.get("behavior", {}).get("examined", ()))
     execution["coverage"] = status

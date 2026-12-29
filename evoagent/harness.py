@@ -102,7 +102,9 @@ class ReviewHarness:
                 report = self._report_from_dict(result["report"])
             if self.store.is_cancelled(task_id):
                 raise TaskCancelled("Review cancelled")
-            if diff:
+            if diff or scope:
+                if not diff:
+                    report.execution.update(llm_calls=0, total_tokens=0, cost_usd=0)
                 if workspace:
                     workspace.annotate(report, options)
                 describe(report, diff, options)

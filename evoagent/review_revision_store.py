@@ -1,4 +1,5 @@
 """Persistence for reusable GitHub review snapshots."""
+import json
 
 
 class ReviewRevisionStore:
@@ -44,10 +45,11 @@ class ReviewRevisionStore:
             return row["task_id"]
         return str(uuid.uuid5(uuid.NAMESPACE_URL, "diffledger:renew:" + row["task_id"]))
 
-    def previous_head(self, tenant, repository, number, revision):
+    def previous_head(self, tenant, repository, number, revision, options):
         sql = """
-            SELECT revisions.head_sha FROM review_revisions AS revisions
+            SELECT revisions.head_sha,tasks.input_json FROM review_revisions AS revisions
             JOIN tasks ON tasks.id=revisions.task_id
+            JOIN review_outcomes o ON o.task_id=tasks.id AND o.coverage IN ('complete','empty')
             WHERE revisions.tenant_id=? AND revisions.repository=? AND revisions.pull_request=?
                 AND revisions.base_sha=? AND revisions.head_sha<>?
                 AND tasks.state='SUCCESS' AND tasks.report_json IS NOT NULL
@@ -59,4 +61,11 @@ class ReviewRevisionStore:
             row = conn.execute(
                 sql.replace("?", self.placeholder), (tenant, repository.lower(), number, *revision),
             ).fetchone()
-        return row["head_sha"] if row is not None else None
+        if not row:
+            return None
+        previous = row["input_json"]
+        if isinstance(previous, str):
+            previous = json.loads(previous)
+        if any(previous.get(k) != options.get(k) for k in ("policy_version", "release")):
+            return None
+        return row["head_sha"]
