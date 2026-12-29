@@ -5,8 +5,7 @@ from hashlib import sha256
 import re
 
 from diffledger import __version__
-from ..diff_parser import decode_git_path, file_header_path, iter_diff_lines, parse_unified_diff
-from ..models import ReviewReport
+from ..diff_parser import decode_git_path, file_header_path, iter_diff_lines
 from .planner import ChangePlanner
 
 
@@ -139,22 +138,3 @@ def describe(report, diff, options):
                           f"{status['total']} files. Found {len(report.findings)} issues. "
                           "Check the unreviewed and excluded paths.")
     return report
-
-
-def local_report(diff, options):
-    from ..harness import ReviewHarness
-    from ..reviewer import LocalRuleReviewer
-
-    from .policy import Policies
-    from .workspace import Workspace
-
-    repository = options.get("repository", "local")
-    policy = Policies.load(options.get("policy")).resolve(options.get("tenant", "default"), repository)
-    workspace = Workspace.prepare(policy, diff, options)
-    parsed = parse_unified_diff(workspace.diff)
-    findings = LocalRuleReviewer().review(workspace.diff, parsed)
-    risk = ReviewHarness._risk(findings)
-    summary = ReviewHarness._summary(findings, len(parsed.files), risk)
-    report = ReviewReport(repository, None, summary, risk, findings, parsed.files)
-    workspace.annotate(report, options)
-    return describe(report, diff, options)

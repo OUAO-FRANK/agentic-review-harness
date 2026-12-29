@@ -10,13 +10,14 @@ from diffledger.resources import resource_directory
 _DOTENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
-def load_dotenv(paths: Optional[Iterable[str]] = None) -> None:
+def load_dotenv(paths: Optional[Iterable[str]] = None, *, target=None) -> None:
     """Load local dotenv files without overriding real process environment values.
 
     The project-root file has priority over ``evoagent/.env``.  This allows the
     latter to remain compatible with existing local setups while keeping the
     conventional root-level ``.env`` as the recommended location.
     """
+    target = os.environ if target is None else target
     package_dir = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(package_dir)
     candidates = list(paths) if paths is not None else [
@@ -42,10 +43,7 @@ def load_dotenv(paths: Optional[Iterable[str]] = None) -> None:
                 continue
             if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
                 value = value[1:-1]
-            os.environ.setdefault(key, value)
-
-
-load_dotenv()
+            target.setdefault(key, value)
 
 
 @dataclass(frozen=True)
@@ -220,7 +218,10 @@ class Settings:
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
-        get = (os.environ if environ is None else environ).get
+        if environ is None:
+            environ = dict(os.environ)
+            load_dotenv(target=environ)
+        get = environ.get
 
         def _int(name: str, default: int) -> int:
             value = int(get(name, str(default)))

@@ -33,6 +33,15 @@ class DotenvTests(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_settings_load_local_defaults_only_when_requested_and_without_process_side_effects(self):
+        import io
+        from evoagent.config import Settings
+        with patch.object(os, "environ", {}), patch("builtins.open", side_effect=lambda *a, **kw:
+                                                      io.StringIO("EVOAGENT_PORT=9009")):
+            self.assertEqual(Settings.from_env({}).port, 8080)
+            self.assertEqual(Settings.from_env().port, 9009)
+            self.assertNotIn("EVOAGENT_PORT", os.environ)
+
     def test_doctor_reads_only_the_supplied_mapping_without_mutating_the_environment(self):
         import io
         from diffledger.cli import main
