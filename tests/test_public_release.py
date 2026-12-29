@@ -1,3 +1,6 @@
+import json
+import re
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -22,6 +25,30 @@ class PublicReleaseTests(unittest.TestCase):
         self.assertIn("不代表真实生产 PR", readme)
         self.assertIn("EVOAGENT_*", readme)
         self.assertIn("上游仓库、版本和许可证尚待核实", readme)
+
+    def test_operator_examples_load_with_the_runtime_contract(self):
+        from evoagent.review.policy import Policies
+        from evoagent.rollout import ReleaseManager
+        from evoagent.store import TaskStore
+
+        manual = (ROOT / "docs/operations.md").read_text(encoding="utf-8")
+        blocks = [json.loads(block) for block in re.findall(r"```json\n(.*?)\n```", manual, re.DOTALL)]
+        policy = next(value for value in blocks if "tenants" in value)
+        spec = next(value for value in blocks if "candidate_version" in value)
+        with tempfile.TemporaryDirectory() as directory:
+            policy["tenants"]["team"]["repositories"]["org/app"]["checkout"] = directory
+            selected = Policies(policy).resolve("team", "Org/App")
+            self.assertEqual(selected.decision("private/a.py")["scope"], "local")
+            self.assertEqual(selected.decision("vendor/a.py")["scope"], "exclude")
+            self.assertEqual(selected.decision("src/a.py")["skills"], ["correctness-review"])
+            db = TaskStore(str(Path(directory) / "local.db"))
+            manager = ReleaseManager(db, local_only=True)
+            configuration = manager.configure("team", "llm-review", spec)
+            plan = manager.plan("team", "request", selected, "local", "classic", "")
+            self.assertTrue(plan["shadow"])
+            self.assertEqual(plan["shadow_release"]["release"]["version"], spec["candidate_version"])
+            db.release_store.rollback("team", "llm-review", configuration["generation"])
+            self.assertFalse(manager.assignment("team", "llm-review", "request")["shadow"])
 
     def test_compose_requires_explicit_credentials(self):
         compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
