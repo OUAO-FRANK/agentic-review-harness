@@ -14,7 +14,7 @@ from .config import Settings
 from .auth import Principal
 from .github import verify_signature
 from .metrics import metrics
-from .modes import public_taxonomy, resolve_mode
+from .modes import public_taxonomy
 from .report import to_markdown
 from .service import ReviewService
 
@@ -117,6 +117,13 @@ class ApiHandler(BaseHTTPRequestHandler):
         parsed_url = urllib.parse.urlparse(self.path)
         path = parsed_url.path
         query = urllib.parse.parse_qs(parsed_url.query)
+        if path == "/ready":
+            result = self.service.readiness()
+            self._send_json(200 if result["ready"] else 503, result)
+            return
+        if self.settings.process_role in ("worker", "publisher") and path not in ("/health", "/metrics"):
+            self._send_json(404, {"error": "No API on this worker"})
+            return
         if path == "/":
             self._serve_file("index.html")
             return
@@ -130,28 +137,29 @@ class ApiHandler(BaseHTTPRequestHandler):
             self._serve_file("app.js")
             return
         if path == "/health":
-            mode = resolve_mode(
-                None, bool(self.service.llm_config)
-            )
             self._send_json(200, {"status": "ok", "reviewer": self.service.reviewer.name,
                                   "runtime": self.service.harness.name,
                                   "queue": self.service.queue.backend,
                                   "llm_provider": self.service.llm_config.get("provider", "local"),
                                   "llm_model": self.service.llm_config.get("model", ""),
-                                  "run_mode": mode.to_dict(),
+                                  "run_mode": self.service.mode_info(),
                                   "taxonomy": public_taxonomy()})
             return
         principal = self._authenticate_or_send("read")
         if principal is None:
             return
         if path == "/metrics":
-            self._send_text(200, metrics.prometheus(), "text/plain; version=0.0.4; charset=utf-8")
+            stats = self.service.store.dispatch.stats(principal.tenant_id, self.settings.alert_window_seconds)
+            gauges = "".join(
+                f"# TYPE evoagent_{name} gauge\nevoagent_{name} {stats[name]}\n"
+                for name in ("queued", "oldest_queue_seconds", "running", "pending_publications")
+            )
+            self._send_text(200, metrics.prometheus() + gauges, "text/plain; version=0.0.4; charset=utf-8")
             return
         if path == "/api/dashboard":
-            mode = resolve_mode(
-                None, bool(self.service.llm_config)
-            )
             self._send_json(200, {"stats": self.service.store.dashboard_stats(principal.tenant_id),
+                                  "operations": self.service.store.dispatch.stats(
+                                      principal.tenant_id, self.settings.alert_window_seconds),
                                   "tasks": self.service.store.list_tasks(10, principal.tenant_id),
                                   "queue": self.service.queue.backend,
                                   "orchestrator": self.service.reviewer.name,
@@ -160,7 +168,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                                       "provider": self.service.llm_config.get("provider", "local"),
                                       "model": self.service.llm_config.get("model", ""),
                                   },
-                                  "run_mode": mode.to_dict(),
+                                  "run_mode": self.service.mode_info(),
                                   "taxonomy": public_taxonomy()})
             return
         if path == "/api/tasks":
@@ -205,8 +213,8 @@ class ApiHandler(BaseHTTPRequestHandler):
             if not principal.can("manage"):
                 self._send_json(403, {"error": "permission denied"})
                 return
-            self._send_json(200, {"messages": self.service.queue.dead_letters(
-                int(query.get("limit", [100])[0])
+            self._send_json(200, {"messages": self.service.dead_letters(
+                principal.tenant_id, int(query.get("limit", [100])[0])
             )})
             return
         if path == "/v1/evaluation/cases":
@@ -309,6 +317,9 @@ class ApiHandler(BaseHTTPRequestHandler):
         self._send_json(404, {"error": "not found"})
 
     def do_POST(self) -> None:
+        if self.settings.process_role in ("worker", "publisher"):
+            self._send_json(404, {"error": "No API on this worker"})
+            return
         parsed_url = urllib.parse.urlparse(self.path)
         path = parsed_url.path
         query = urllib.parse.parse_qs(parsed_url.query)
@@ -360,7 +371,8 @@ class ApiHandler(BaseHTTPRequestHandler):
                     if not isinstance(base_sha, str) or not isinstance(head_sha, str):
                         raise ValueError("base_sha and head_sha must both be 40-character hex SHAs")
                     options.update(base_sha=base_sha, head_sha=head_sha)
-                if query.get("async", ["false"])[0].lower() == "true":
+                if (self.settings.process_role == "api" or any(self.service.dispatcher.limits.values())
+                        or query.get("async", ["false"])[0].lower() == "true"):
                     result = self.service.enqueue_review(*args, **options)
                     self._send_json(202, result)
                 else:
@@ -471,8 +483,8 @@ class ApiHandler(BaseHTTPRequestHandler):
             if path == "/v1/queue/dead-letters/replay":
                 principal = self._principal("manage")
                 payload = self._read_json(body)
-                ok = self.service.queue.replay_dead_letter(
-                    str(payload.get("message_id", ""))
+                ok = self.service.replay_delivery(
+                    principal.tenant_id, str(payload.get("message_id", ""))
                 )
                 self._send_json(202 if ok else 404, {"replayed": ok})
                 return
@@ -589,8 +601,7 @@ def run() -> None:
         "postgresql" if settings.database_url else "sqlite", service.queue.backend, service.reviewer.name
     ))
     try:
-        if settings.auto_post_review:
-            service.publisher.start(settings.async_workers)
+        service.start()
         server.serve_forever()
     except KeyboardInterrupt:
         pass

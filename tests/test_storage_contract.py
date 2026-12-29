@@ -19,6 +19,87 @@ TENANT = "tenant-a"
 
 
 class ReviewStorageContract:
+    def test_queue_intent_is_atomic_and_sync_tasks_are_not_reconciled(self):
+        delivery = self.store.dispatch
+        self.store.create("sync", REPOSITORY, 42, {}, TENANT)
+        with patch.object(delivery, "register", side_effect=RuntimeError("interrupted")):
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                self.store.create("lost", REPOSITORY, 42, {}, TENANT, queued=True, diff="delta")
+        self.assertIsNone(self.store.get("lost"))
+        self.assertIsNone(self.store.get_task_payload("lost"))
+        self.store.create("async", REPOSITORY, 42, {}, TENANT, queued=True, diff="delta")
+        restarted = self.open_store()
+        self.assertIsNone(restarted.dispatch.get("sync"))
+        self.assertEqual(restarted.dispatch.get("async")["status"], "ready")
+        leased = restarted.dispatch.reserve(10, now=10**10)
+        self.assertEqual(leased["task_id"], "async")
+        self.assertIsNone(delivery.reserve(10, now=10**10 + 5))
+        retry = delivery.reserve(10, now=10**10 + 11)
+        self.assertGreater(retry["generation"], leased["generation"])
+        self.assertFalse(delivery.sent(leased, 10))
+        self.assertTrue(delivery.sent(retry, 10))
+
+    def test_displaced_worker_cannot_store_a_checkpoint_result_or_publication(self):
+        from evoagent.dispatch import ObsoleteExecution
+        self.store.create("task", REPOSITORY, 42, {}, TENANT, queued=True)
+        later = self.open_store()
+        first = self.store.dispatch.acquire("task", TENANT, 10, now=100)
+        self.assertIsNone(later.dispatch.acquire("task", TENANT, 10, now=101))
+        self.assertIsNone(later.dispatch.acquire("task", "wrong", 10, now=112))
+        event = TraceEvent(1, TaskState.SUCCESS, "saved", utc_now())
+        with self.store.dispatch.executing(first):
+            self.store.save_checkpoint("task", "step", {"owner": 1})
+            second = later.dispatch.acquire("task", TENANT, 10, now=112)
+            self.assertGreater(second["generation"], first["generation"])
+            self.assertFalse(self.store.dispatch.renew(first, 10))
+            for write in (
+                lambda: self.store.save_checkpoint("task", "step", {"owner": 0}),
+                lambda: self.store.save_task_payload("task", "wrong"),
+                lambda: self.store.transition("task", event),
+                lambda: self.store.fail("task", "late", event),
+                lambda: self.store.cancel("task", event),
+                lambda: self.store.succeed("task", ReviewReport(REPOSITORY, 42, "late", "low"),
+                                           event, publication={"installation_id": 7}),
+            ):
+                with self.assertRaises(ObsoleteExecution):
+                    write()
+        self.assertEqual(later.load_checkpoints("task")["step"]["state"]["owner"], 1)
+        self.assertIsNone(later.publications.get("task"))
+        with later.dispatch.executing(second):
+            later.succeed("task", ReviewReport(REPOSITORY, 42, "current", "low"), event)
+        self.assertEqual(self.store.get("task")["report"]["summary"], "current")
+        self.assertEqual(self.store.dispatch.get("task")["status"], "done")
+        self.assertIsNone(later.dispatch.acquire("task", TENANT, 10, now=10**10))
+
+    def test_dispatch_turns_and_capacity_are_shared_across_processes(self):
+        for task, tenant, repo in [("a", "one", "x"), ("b", "one", "x"),
+                                   ("c", "one", "y"), ("d", "two", "x")]:
+            self.store.create(task, repo, 1, {}, tenant, queued=True)
+        other = self.open_store()
+        limits = dict(tenant_limit=2, repository_limit=1, per_minute=2)
+        now = 10**10
+        first = self.store.dispatch.reserve(150, now=now, **limits)
+        self.assertEqual(first["task_id"], "a")
+        self.assertEqual(other.dispatch.reserve(150, now=now+1, **limits)["task_id"], "d")
+        self.assertEqual(other.dispatch.reserve(150, now=now+2, **limits)["task_id"], "c")
+        self.assertIsNone(other.dispatch.reserve(150, now=now+3, **limits))
+        lease = self.store.dispatch.acquire("a", "one", 200, now=now+4)
+        with self.store.dispatch.executing(lease):
+            self.store.succeed("a", ReviewReport("x", 1, "ok", "low"),
+                               TraceEvent(1, TaskState.SUCCESS, "ok", utc_now()))
+        self.assertIsNone(other.dispatch.reserve(150, now=now+5, **limits))
+        self.assertEqual(other.dispatch.reserve(150, now=now+65, **limits)["task_id"], "b")
+
+    def test_two_consumers_racing_one_task_have_only_one_writer(self):
+        self.store.create("task", REPOSITORY, 17, {}, TENANT, queued=True)
+        start = Barrier(2, timeout=5)
+        def acquire(store):
+            start.wait()
+            return store.dispatch.acquire("task", TENANT, 20)
+        with ThreadPoolExecutor(2) as pool:
+            result = list(pool.map(acquire, [self.open_store(), self.open_store()]))
+        self.assertEqual(sum(bool(x) for x in result), 1)
+
     def test_concurrent_creation_reuses_one_revision_and_its_diff(self):
         stores = (self.open_store(), self.open_store())
         start = Barrier(2, timeout=5)

@@ -2,7 +2,6 @@
 import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Optional
 
 
 trace_id_var: ContextVar[str] = ContextVar("trace_id", default="")
@@ -13,7 +12,6 @@ class Observability:
     def __init__(self, service_name: str = "evoagent", endpoint: str = ""):
         self.tracer = None
         try:
-            from opentelemetry import trace
             from opentelemetry.sdk.resources import Resource
             from opentelemetry.sdk.trace import TracerProvider
             from opentelemetry.sdk.trace.export import BatchSpanProcessor
@@ -21,10 +19,14 @@ class Observability:
             if endpoint:
                 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
                 provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint)))
-            trace.set_tracer_provider(provider)
-            self.tracer = trace.get_tracer(service_name)
+            self.tracer = provider.get_tracer(service_name)
+            self.provider = provider
         except ImportError:
             self.tracer = None
+
+    def close(self):
+        if self.tracer is not None:
+            self.provider.shutdown()
 
     @contextmanager
     def span(self, name: str, trace_id: str = "", **attributes):
@@ -49,13 +51,14 @@ class Observability:
 
 
 class AlertManager:
-    def __init__(self, store, failure_rate: float = .2, min_samples: int = 10):
+    def __init__(self, store, failure_rate: float = .2, min_samples: int = 10, window_seconds: int = 900):
+        self.window_seconds = window_seconds
         self.store = store
         self.failure_rate = failure_rate
         self.min_samples = min_samples
 
     def evaluate(self, tenant_id: str) -> None:
-        stats = self.store.dashboard_stats(tenant_id)
+        stats = self.store.dispatch.stats(tenant_id, self.window_seconds)
         if stats["tasks_total"] >= self.min_samples:
             rate = stats["tasks_failed"] / stats["tasks_total"]
             if rate > self.failure_rate:

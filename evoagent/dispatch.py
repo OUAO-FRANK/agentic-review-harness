@@ -1,0 +1,250 @@
+"""Durable review delivery. The database owns a run, the queue only wakes a worker."""
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import datetime, timezone, timedelta
+import logging
+import threading
+import time
+
+log = logging.getLogger(__name__)
+_owner = ContextVar("review_execution", default=None)
+
+
+class ObsoleteExecution(RuntimeError):
+    """A newer execution owns the task. Do not retry or record this outcome."""
+
+
+class DispatchStore:
+    def __init__(self, connect, placeholder="?"):
+        self.connect = connect
+        self.placeholder = placeholder
+
+    @staticmethod
+    def initialize(conn):
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS review_dispatch (
+                task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+                tenant_id TEXT NOT NULL, repository TEXT NOT NULL,
+                status TEXT NOT NULL, generation BIGINT NOT NULL DEFAULT 0,
+                deliveries INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
+                created DOUBLE PRECISION NOT NULL, due DOUBLE PRECISION NOT NULL,
+                started DOUBLE PRECISION, last_error TEXT,
+                dispatched DOUBLE PRECISION, first_sent DOUBLE PRECISION
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_review_due ON review_dispatch(status,due)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_review_capacity ON review_dispatch(tenant_id,status,repository)")
+
+    def _sql(self, conn, query, args=()):
+        return conn.execute(query.replace("?", self.placeholder), args)
+
+    def register(self, conn, task_id, tenant_id, repository):
+        now = time.time()
+        self._sql(conn, """INSERT INTO review_dispatch(task_id, tenant_id, repository, status, created, due)
+                    VALUES (?,?,?,'ready',?,?)""", (task_id, tenant_id, repository.lower(), now, now))
+
+    def probe(self):
+        with self.connect() as conn:
+            conn.execute("SELECT task_id FROM review_dispatch LIMIT 1").fetchone()
+
+    def stats(self, tenant, window_seconds):
+        cutoff = (datetime.now(timezone.utc) - timedelta(seconds=window_seconds)).isoformat()
+        with self.connect() as conn:
+            tasks = self._sql(conn, """SELECT state,COUNT(*) AS n FROM tasks WHERE tenant_id=?
+                AND state IN ('SUCCESS','FAILED') AND updated_at>=? GROUP BY state""",
+                (tenant, cutoff)).fetchall()
+            jobs = self._sql(conn, """SELECT status,COUNT(*) AS n,MIN(created) AS oldest
+                FROM review_dispatch WHERE tenant_id=? AND status NOT IN ('done','dead')
+                GROUP BY status""", (tenant,)).fetchall()
+            outbox = self._sql(conn, """SELECT COUNT(*) AS n FROM publication_outbox p JOIN tasks t
+                ON p.task_id=t.id WHERE t.tenant_id=? AND p.status IN ('PENDING','SENDING')""",
+                (tenant,)).fetchone()
+        pending = [j for j in jobs if j["status"] != "running"]
+        now = time.time()
+        return {
+            "tasks_total": sum(t["n"] for t in tasks),
+            "tasks_failed": sum(t["n"] for t in tasks if t["state"] == "FAILED"),
+            "queued": sum(j["n"] for j in pending),
+            "oldest_queue_seconds": max(0, now - min((j["oldest"] for j in pending), default=now)),
+            "running": sum(j["n"] for j in jobs if j["status"] == "running"),
+            "pending_publications": outbox["n"],
+            "window_seconds": window_seconds,
+        }
+
+    def get(self, task_id):
+        with self.connect() as conn:
+            row = self._sql(conn, "SELECT * FROM review_dispatch WHERE task_id=?", (task_id,)).fetchone()
+            return dict(row) if row else None
+
+    def reserve(self, seconds, *, task_id=None, resume=False, now=None,
+                tenant_limit=0, repository_limit=0, per_minute=0):
+        """Lease before queue I/O. A lost queue receipt is recoverable after the lease."""
+        now = time.time() if now is None else now
+        if resume and not task_id:
+            raise ValueError("Resume requires a task")
+        condition = "status NOT IN ('done', 'dead') AND due <= ?"
+        args = [now]
+        if resume == 'dead':
+            condition = "status = 'dead'"
+            args = []
+        elif resume:
+            condition = "status != 'done' AND (status != 'running' OR due <= ?)"
+        if task_id:
+            condition += " AND task_id=?"
+            args.append(task_id)
+        # Count slots before handing work to the broker. Shared limits are enforced
+        # in the short reservation transaction, never across network calls.
+        limits = tenant_limit or repository_limit or per_minute
+        for limit, scope in ((tenant_limit, ""), (repository_limit, "AND a.repository=d.repository")):
+            if limit:
+                condition += f""" AND (SELECT COUNT(*) FROM review_dispatch a
+                    WHERE a.tenant_id=d.tenant_id {scope} AND a.task_id<>d.task_id
+                    AND a.status IN ('running','sending','sent') AND a.due>?) < ?"""
+                args.extend((now, limit))
+        if per_minute:
+            condition += """ AND (first_sent IS NOT NULL OR (SELECT COUNT(*) FROM review_dispatch a
+                       WHERE a.tenant_id=d.tenant_id AND a.first_sent>?) < ?)"""
+            args.extend((now - 60, per_minute))
+        order = "due, task_id"
+        if not task_id:
+            order = """COALESCE((SELECT MAX(a.dispatched) FROM review_dispatch a
+                       WHERE a.tenant_id=d.tenant_id),0), due, task_id"""
+        with self.connect() as conn:
+            if self.placeholder == "?":
+                conn.execute("BEGIN IMMEDIATE")
+            elif limits:
+                conn.execute("SELECT pg_advisory_xact_lock(2147483017)")
+            lock = "" if self.placeholder == "?" else " FOR UPDATE OF d SKIP LOCKED"
+            row = self._sql(conn, f"""SELECT * FROM review_dispatch d WHERE {condition}
+                ORDER BY {order} LIMIT 1{lock}""", args).fetchone()
+            if not row:
+                return None
+            self._sql(conn, """UPDATE review_dispatch SET status='sending', due=?,
+                       dispatched=?, first_sent=COALESCE(first_sent,?),
+                       generation=generation+1, deliveries=deliveries+1 WHERE task_id=?""",
+                      (now + seconds, now, now, row["task_id"]))
+            return dict(dict(row), generation=row["generation"] + 1, status="sending",
+                        deliveries=row["deliveries"] + 1, due=now + seconds)
+
+    def acquire(self, task_id, tenant_id, seconds, *, now=None, require_reservation=False):
+        now = time.time() if now is None else now
+        with self.connect() as conn:
+            row = self._sql(conn, """UPDATE review_dispatch SET status='running',
+                generation=generation+1, due=?, started=?, attempts=attempts+1
+                WHERE task_id=? AND tenant_id=? AND status NOT IN ('done','dead')
+                    AND (status!='running' OR due<=?) AND (status!='ready' OR ?=0)
+                RETURNING *""", (now + seconds, now, task_id, tenant_id, now, int(require_reservation))).fetchone()
+            return dict(row) if row else None
+
+    def _change(self, job, previous, status, seconds, error=None):
+        with self.connect() as conn:
+            return bool(self._sql(conn, """UPDATE review_dispatch SET due=?,status=?,last_error=?
+                WHERE task_id=? AND generation=? AND status=?""",
+                (time.time() + seconds, status, error, job["task_id"], job["generation"], previous)).rowcount)
+
+    def sent(self, job, seconds):
+        return self._change(job, "sending", "sent", seconds)
+
+    def unavailable(self, job, error):
+        return self._change(job, "sending", "ready", min(2 ** min(job["deliveries"], 6), 60), error[:300])
+
+    def renew(self, job, seconds):
+        return self._change(job, "running", "running", seconds)
+
+    def abandon(self, job, seconds):
+        # The queue schedules its own retry. If it disappears, the dispatcher takes over.
+        return self._change(job, "running", "sent", seconds)
+
+    @contextmanager
+    def executing(self, job):
+        token = _owner.set((job["task_id"], job["generation"]))
+        try:
+            yield
+        finally:
+            _owner.reset(token)
+
+    def guard(self, conn, task_id, *, finish=False):
+        """Lock and validate ownership inside the same transaction as every durable write."""
+        owner = _owner.get()
+        if owner is None:
+            return
+        if owner[0] != task_id:
+            raise ObsoleteExecution("Execution does not own this task")
+        # A conditional write takes a row lock in PostgreSQL and a write lock in SQLite.
+        status = "done" if finish else "running"
+        changed = self._sql(conn, """UPDATE review_dispatch SET status=?
+            WHERE task_id=? AND generation=? AND status='running'""", (status, *owner))
+        if not changed.rowcount:
+            raise ObsoleteExecution("Execution superseded by another worker")
+
+    def dead(self, task_id, generation, tenant_id):
+        with self.connect() as conn:
+            return bool(self._sql(conn, """UPDATE review_dispatch SET status='dead'
+                WHERE task_id=? AND tenant_id=? AND generation=? AND status='sent'""",
+                (task_id, tenant_id, generation)).rowcount)
+
+
+class Dispatcher:
+    """Dispatch committed work and periodically reconcile abandoned deliveries."""
+
+    def __init__(self, store, queue, lease_seconds, **limits):
+        self.limits = limits
+        self.store = store
+        self.queue = queue
+        self.lease = lease_seconds
+        self.stop = threading.Event()
+        self.thread = None
+
+    def send(self, task_id=None, *, resume=False):
+        job = self.store.reserve(self.lease, task_id=task_id, resume=resume, **self.limits)
+        if not job:
+            return False
+        payload = {"task_id": job["task_id"], "tenant_id": job["tenant_id"]}
+        try:
+            self.queue.submit(payload, message_id=job["task_id"])
+        except Exception as exc:
+            self.store.unavailable(job, type(exc).__name__)
+            raise
+        self.store.sent(job, self.lease)
+        return True
+
+    def start(self):
+        if self.thread is None:
+            self.thread = threading.Thread(target=self._run, name="review-dispatch", daemon=True)
+            self.thread.start()
+
+    def _run(self):
+        while not self.stop.is_set():
+            try:
+                if self.send():
+                    continue
+            except Exception:
+                log.exception("Review dispatch failed, intent retained")
+            self.stop.wait(1)
+
+    def close(self):
+        self.stop.set()
+        if self.thread:
+            self.thread.join()
+
+    @contextmanager
+    def running(self, job):
+        finished = threading.Event()
+
+        def heartbeat():
+            while not finished.wait(self.lease / 3):
+                try:
+                    if not self.store.renew(job, self.lease):
+                        return
+                except Exception:
+                    log.exception("Could not renew review %s", job["task_id"])
+
+        thread = threading.Thread(target=heartbeat, daemon=True, name="review-lease")
+        thread.start()
+        try:
+            with self.store.executing(job):
+                yield
+        finally:
+            finished.set()
+            thread.join()

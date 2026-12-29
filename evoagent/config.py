@@ -110,6 +110,11 @@ class Settings:
     webhook_max_age_seconds: int = 600
     queue_max_attempts: int = 3
     queue_lease_seconds: int = 60
+    tenant_concurrency: int = 0
+    repository_concurrency: int = 0
+    tenant_reviews_per_minute: int = 0
+    process_role: str = 'all'
+    review_engine: str = 'agentic'
     repair_test_command: str = ""
     repair_verify_timeout_seconds: int = 120
     otel_endpoint: str = ""
@@ -276,6 +281,11 @@ class Settings:
             session_ttl_seconds=_int("EVOAGENT_SESSION_TTL_SECONDS", 3600),
             webhook_max_age_seconds=_int("EVOAGENT_WEBHOOK_MAX_AGE_SECONDS", 600),
             queue_max_attempts=_int("EVOAGENT_QUEUE_MAX_ATTEMPTS", 3),
+            review_engine=os.getenv("EVOAGENT_REVIEW_ENGINE", "agentic"),
+            process_role=os.getenv("EVOAGENT_PROCESS_ROLE", "all"),
+            tenant_concurrency=_non_negative_int("EVOAGENT_TENANT_CONCURRENCY", 0),
+            repository_concurrency=_non_negative_int("EVOAGENT_REPOSITORY_CONCURRENCY", 0),
+            tenant_reviews_per_minute=_non_negative_int("EVOAGENT_TENANT_REVIEWS_PER_MINUTE", 0),
             queue_lease_seconds=_int("EVOAGENT_QUEUE_LEASE_SECONDS", 60),
             repair_test_command=os.getenv("EVOAGENT_REPAIR_TEST_COMMAND", ""),
             repair_verify_timeout_seconds=_int("EVOAGENT_REPAIR_VERIFY_TIMEOUT_SECONDS", 120),

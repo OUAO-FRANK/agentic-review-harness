@@ -32,7 +32,7 @@ def file_header_path(header: str) -> str:
     return value.removeprefix("a/" if header.startswith("--- ") else "b/")
 
 
-def iter_diff_lines(diff: str, *, strict: bool = False) -> Iterator[tuple[str, str]]:
+def iter_diff_lines(diff: str, *, strict: bool = False, metadata: bool = False) -> Iterator[tuple[str, str]]:
     """Separate patch headers from hunk body lines that happen to look like headers."""
     in_hunk = False
     old_remaining = new_remaining = 0
@@ -84,6 +84,8 @@ def iter_diff_lines(diff: str, *, strict: bool = False) -> Iterator[tuple[str, s
             new_remaining = int(match["new_count"] or "1")
             in_hunk = True
             yield "hunk", raw
+        elif metadata and raw.startswith(("rename from ", "rename to ", "Binary files ", "GIT binary patch")):
+            yield "metadata", raw
         elif strict and raw.startswith("@@"):
             raise ValueError(f"malformed unified diff hunk header at input line {position}")
 

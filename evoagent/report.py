@@ -17,6 +17,14 @@ def to_markdown(report: Dict[str, Any]) -> str:
     ]
     run_mode = report.get("run_mode") or {}
     execution = report.get("execution") or {}
+    if scope := execution.get("coverage"):
+        lines.extend(["## Review coverage", "",
+                      f"{scope['reviewed']}/{scope['total']} files reviewed · {scope['status']}", ""])
+        for row in scope["files"]:
+            if row["status"] != "reviewed":
+                lines.append(f"- `{row.get('path', 'unknown')}` — {row['reason']}")
+        lines.extend(f"- {reason}" for reason in scope["reasons"])
+        lines.append("")
     if run_mode:
         lines.extend([
             "## Execution facts",

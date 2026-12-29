@@ -8,15 +8,15 @@ from .agentic_core import AgenticReviewer
 from .auth import AuthManager
 from .config import Settings
 from .context_manager import ContextManager
+from .dispatch import Dispatcher, ObsoleteExecution
 from .evolution import EvolutionEngine
 from .evolution_v2 import RootCauseEvolutionGenerator
-from .fixer import SafeFixer
 from .patching import SuggestionOnlyFixer, VerifiedPatchFixer
 from .github import GitHubAppAuthenticator, GitHubClient
 from .harness import ReviewHarness
 from .metrics import metrics
 from .llm import JsonChatClient
-from .modes import RunMode
+from .modes import RunMode, resolve_mode
 from .memory import MemoryManager
 from .models import ReviewReport, TaskState, TraceEvent
 from .observability import AlertManager, Observability
@@ -24,7 +24,7 @@ from .postgres_store import create_store
 from .publication_outbox import PublicationWorker
 from .review.incremental import StalePullRequest, normalize_sha, pull_revision, revision_task_id, select_diff
 from .reviewer import (
-    OpenAICompatibleReviewer, ReliabilityRuleReviewer, SecurityRuleReviewer,
+    LocalRuleReviewer, OpenAICompatibleReviewer, ReliabilityRuleReviewer, SecurityRuleReviewer,
 )
 from .skills import AgentSkill, SkillRegistry
 from .skill_evolution import AgentSkillReplayReviewer, SkillEvolutionEngine, validate_artifact
@@ -45,8 +45,17 @@ def _diff_metadata(diff: str) -> dict:
 class ReviewService:
     def __init__(self, settings: Settings):
         self.settings = settings
+        self.role = settings.process_role
+        if self.role not in ("all", "api", "worker", "publisher"):
+            raise ValueError("Invalid process role")
+        if self.role in ("api", "worker") and not settings.redis_url:
+            raise ValueError("Split review roles require a shared Redis queue")
+        if self.role == "publisher" and not settings.auto_post_review:
+            raise ValueError("Publisher role requires auto_post_review")
         settings.validate_evolution()
-        self.llm_config = settings.resolved_llm()
+        if settings.review_engine not in ("agentic", "local"):
+            raise ValueError("Unknown review engine")
+        self.llm_config = settings.resolved_llm() if settings.review_engine == "agentic" else {}
         self.store = create_store(settings.database_url, settings.db_path)
         self.memory = MemoryManager(
             self.store, settings.memory_enabled, settings.memory_recall_limit,
@@ -105,7 +114,7 @@ class ReviewService:
         )
         self.releases = ReleaseManager(self.store)
         self.alerts = AlertManager(
-            self.store, settings.alert_failure_rate, settings.alert_min_samples
+            self.store, settings.alert_failure_rate, settings.alert_min_samples, settings.alert_window_seconds
         )
         self.evolution = EvolutionEngine(
             self.store,
@@ -138,15 +147,44 @@ class ReviewService:
             lease_seconds=settings.queue_lease_seconds, max_attempts=settings.queue_max_attempts,
         )
         self.queue = TaskQueue(
-            self._process_queued, settings.async_workers, settings.redis_url,
+            self._process_queued, settings.async_workers, settings.redis_url if self.role != 'publisher' else '',
             settings.queue_max_attempts, settings.queue_lease_seconds,
-            self._on_dead_letter,
+            self._on_dead_letter, start_workers=False,
         )
+        self.dispatcher = Dispatcher(
+            self.store.dispatch, self.queue, settings.queue_lease_seconds,
+            tenant_limit=settings.tenant_concurrency, repository_limit=settings.repository_concurrency,
+            per_minute=settings.tenant_reviews_per_minute,
+        )
+        if self.role in ("all", "worker"):
+            self.queue.start()
+
+    def start(self):
+        if self.role in ("all", "worker"):
+            self.dispatcher.start()
+        if self.role in ("all", "publisher") and self.settings.auto_post_review:
+            self.publisher.start(self.settings.async_workers)
+
+    def readiness(self):
+        checks = {"database": self.store.dispatch.probe}
+        if self.role != "publisher":
+            checks["queue"] = self.queue.probe
+        failures = []
+        for name, probe in checks.items():
+            try:
+                probe()
+            except Exception:
+                failures.append(name)
+        return {"role": self.role, "ready": not failures, "unavailable": failures}
 
     def close(self) -> None:
         """Drain task and publication workers before releasing pooled storage."""
+        if hasattr(self, 'dispatcher'):
+            self.dispatcher.close()
         self.queue.close(wait=True)
         self.publisher.close(wait=True)
+        if hasattr(self, 'observability'):
+            self.observability.close()
         close_store = getattr(self.store, "close", None)
         if close_store:
             close_store()
@@ -164,7 +202,9 @@ class ReviewService:
             extra_headers=dict(self.llm_config.get("headers") or {}),
         )
 
-    def _build_agentic_reviewer(self) -> AgenticReviewer:
+    def _build_agentic_reviewer(self) -> AgenticReviewer | LocalRuleReviewer:
+        if self.settings.review_engine == "local":
+            return LocalRuleReviewer()
         enabled = {
             item.strip() for item in self.settings.enabled_agents.split(",") if item.strip()
         }
@@ -252,17 +292,21 @@ class ReviewService:
             raise ValueError("diff exceeds maximum size of %d bytes" % self.settings.max_diff_bytes)
 
     def _require_agentic_model(self) -> None:
-        if self.chat_client is None:
+        if self.settings.review_engine == "agentic" and self.chat_client is None:
             raise RuntimeError("agentic review requires a configured model")
 
     def _create_task(
         self, repository: str, diff: str, pull_request: int | None, *, source: str,
         tenant_id: str, mode: str, repository_root: str, enabled_agents: list | None,
         enabled_skills: list | None, base_sha: str | None, head_sha: str | None,
-        github_issue_url: str = "", installation_id: int | None = None,
+        github_issue_url: str = "", installation_id: int | None = None, queued: bool = False,
     ) -> str:
         self._validate_review(repository, diff)
-        RunMode.parse(mode)
+        if self.settings.review_engine == "local":
+            if mode not in ("", "local", None) or enabled_skills or enabled_agents:
+                raise ValueError("Local review does not use model roles or agent skills")
+        else:
+            RunMode.parse(mode)
         self._require_agentic_model()
         self._validate_repository_root(repository_root)
         self._validate_enabled_agents(enabled_agents)
@@ -284,7 +328,7 @@ class ReviewService:
             "github_issue_url": github_issue_url,
             "installation_id": installation_id,
             **revisions,
-        }, diff=diff)
+        }, diff=diff, queued=queued)
         return task_id
 
     def _create_deferred_task(
@@ -297,21 +341,21 @@ class ReviewService:
         )
         created = self._persist_review_task(
             task_id, repository, pull_request, tenant_id, source,
-            {**payload, "diff_pending": True}, revision=revision,
+            {**payload, "diff_pending": True}, revision=revision, queued=True,
         )
         return task_id, created
 
     def _persist_review_task(
         self, task_id: str, repository: str, pull_request: int | None, tenant_id: str,
-        source: str, options: dict, *, diff: str | None = None, revision=None,
+        source: str, options: dict, *, diff: str | None = None, revision=None, queued=False,
     ) -> bool:
         assignment = self.releases.assignment(tenant_id, "llm-review", task_id)
         return self.store.create(task_id, repository, pull_request, {
             **options,
             "source": source,
             "release_lane": assignment["lane"], "shadow": assignment["shadow"],
-            "mode": RunMode.AGENTIC.value,
-        }, tenant_id, revision=revision, diff=diff)
+            "mode": self.settings.review_engine,
+        }, tenant_id, revision=revision, diff=diff, queued=queued)
 
     def create_review(
         self, repository: str, diff: str, pull_request: Optional[int] = None,
@@ -341,14 +385,19 @@ class ReviewService:
             repository, diff, pull_request, source=source, tenant_id=tenant_id, mode=mode,
             repository_root=repository_root, enabled_agents=enabled_agents, enabled_skills=enabled_skills,
             base_sha=base_sha, head_sha=head_sha,
-            github_issue_url=github_issue_url, installation_id=installation_id,
+            github_issue_url=github_issue_url, installation_id=installation_id, queued=True,
         )
         self._enqueue_task(task_id, tenant_id, initial=True)
         return {"task_id": task_id, "state": "PENDING", "queue": self.queue.backend}
 
     def _enqueue_task(self, task_id: str, tenant_id: str, *, initial: bool = False) -> None:
         try:
-            self.queue.submit({"task_id": task_id, "tenant_id": tenant_id}, message_id=task_id)
+            if self.store.dispatch.get(task_id):
+                if not self.dispatcher.send(task_id, resume=not initial):
+                    return
+            else:
+                # Tasks created before the delivery table was introduced.
+                self.queue.submit({"task_id": task_id, "tenant_id": tenant_id}, message_id=task_id)
         except Exception:
             if initial:
                 error = "Could not enqueue review"
@@ -366,6 +415,25 @@ class ReviewService:
         if task["state"] == TaskState.SUCCESS.value:
             return
 
+        if not self.store.dispatch.get(task_id):
+            return self._run_queued(task, payload)
+        job = self.store.dispatch.acquire(task_id, task["tenant_id"], self.settings.queue_lease_seconds,
+                                          require_reservation=any(self.dispatcher.limits.values()))
+        if not job:
+            return
+        metrics.observe("queue_wait", max(0, job["started"] - job["created"]))
+        try:
+            with self.dispatcher.running(job):
+                self._run_queued(task, payload)
+        except ObsoleteExecution:
+            return
+        except Exception:
+            if self.store.dispatch.abandon(job, self.settings.queue_lease_seconds):
+                payload["execution_generation"] = job["generation"]
+                raise
+
+    def _run_queued(self, task: dict, payload: dict) -> None:
+        task_id = task["id"]
         options = task["input"]
         # Older producers stored these options in the queued message.
         diff_url = options.get("diff_url", payload.get("diff_url"))
@@ -448,6 +516,10 @@ class ReviewService:
     def _on_dead_letter(self, payload: Dict[str, Any], error: str) -> None:
         task_id = payload.get("task_id", "")
         tenant_id = payload.get("tenant_id", "default")
+        if "execution_generation" in payload and not self.store.dispatch.dead(
+            task_id, payload["execution_generation"], tenant_id
+        ):
+            return
         task = self.store.get(task_id, tenant_id) if task_id else None
         if task and task.get("state") not in {
             TaskState.SUCCESS.value, TaskState.FAILED.value, TaskState.CANCELLED.value,
@@ -564,6 +636,25 @@ class ReviewService:
         )
         metrics.inc("feedback_total")
         return {"recorded": True, "category": category}
+
+    def dead_letters(self, tenant_id, limit=100):
+        rows = [item for item in self.queue.dead_letters(500)
+                if (item.get("payload") or {}).get("tenant_id") == tenant_id]
+        return rows[:max(1, min(limit, 500))]
+
+    def replay_delivery(self, tenant_id, message_id):
+        if not any(row["message_id"] == message_id for row in self.dead_letters(tenant_id, 500)):
+            return False
+        if not self.store.get(message_id, tenant_id):
+            return False
+        if self.store.dispatch.get(message_id):
+            return self.dispatcher.send(message_id, resume="dead")
+        return self.queue.replay_dead_letter(message_id)
+
+    def mode_info(self):
+        if self.settings.review_engine == "local":
+            return {"requested": "local", "effective": "local", "model_configured": False}
+        return resolve_mode(None, bool(self.llm_config)).to_dict()
 
     def resume_task(self, task_id: str, tenant_id: Optional[str] = None) -> dict:
         task = self.store.get(task_id, tenant_id)

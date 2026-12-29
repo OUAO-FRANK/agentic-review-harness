@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, Optional
 
+from .dispatch import DispatchStore
 from .finding_state_store import FindingStateStore
 from .models import ReviewReport, TaskState, TraceEvent
 from .outbox_store import PublicationOutbox
@@ -23,6 +24,7 @@ class TaskStore:
         self.path = path
         self._lock = threading.Lock()
         self.finding_states = FindingStateStore(self._connection)
+        self.dispatch = DispatchStore(self._connection)
         self.publications = PublicationOutbox(self._connection)
         self.review_revisions = ReviewRevisionStore(self._connection)
         self._init()
@@ -160,6 +162,7 @@ class TaskStore:
             self._ensure_column(conn, "tasks", "tenant_id", "TEXT NOT NULL DEFAULT 'default'")
             self.finding_states.initialize(conn)
             self.publications.initialize(conn)
+            self.dispatch.initialize(conn)
             self.review_revisions.initialize(conn)
             self._ensure_column(conn, "tasks", "cancel_requested", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column(conn, "installations", "tenant_id", "TEXT NOT NULL DEFAULT 'default'")
@@ -333,7 +336,7 @@ class TaskStore:
 
     def create(
         self, task_id: str, repository: str, pull_request: Optional[int],
-        payload: Dict[str, Any], tenant_id: str = "default", *, revision=None, diff: str | None = None,
+        payload: Dict[str, Any], tenant_id: str = "default", *, revision=None, diff: str | None = None, queued: bool = False,
     ) -> bool:
         now = utc_now()
         conflict = " ON CONFLICT(id) DO NOTHING" if revision else ""
@@ -349,12 +352,15 @@ class TaskStore:
                 return False
             if diff is not None:
                 write_task_payload(conn, task_id, diff, now, "?")
+            if queued:
+                self.dispatch.register(conn, task_id, tenant_id, repository)
             if revision:
                 self.review_revisions.register(conn, task_id, tenant_id, repository, pull_request, revision)
             return True
 
     def transition(self, task_id: str, event: TraceEvent) -> None:
         with self._lock, self._connection() as conn:
+            self.dispatch.guard(conn, task_id)
             conn.execute(
                 "UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?",
                 (event.state.value, event.created_at, task_id),
@@ -366,6 +372,7 @@ class TaskStore:
 
     def succeed(self, task_id: str, report: ReviewReport, event: TraceEvent, *, publication=None, finding_head=None) -> None:
         with self._lock, self._connection() as conn:
+            self.dispatch.guard(conn, task_id, finish=True)
             if finding_head is not None and report.pull_request is not None:
                 self.finding_states.record_report(conn, task_id, report, finding_head)
             conn.execute(
@@ -383,6 +390,7 @@ class TaskStore:
     def fail(self, task_id: str, error: str, event: TraceEvent, *, pending_only: bool = False) -> None:
         state_clause = " AND state = 'PENDING'" if pending_only else ""
         with self._lock, self._connection() as conn:
+            self.dispatch.guard(conn, task_id)
             cursor = conn.execute(
                 "UPDATE tasks SET state = ?, error = ?, updated_at = ? WHERE id = ?" + state_clause,
                 (TaskState.FAILED.value, error[:2000], event.created_at, task_id),
@@ -419,6 +427,7 @@ class TaskStore:
 
     def record_agent_message(self, task_id: str, message: Dict[str, Any]) -> None:
         with self._lock, self._connection() as conn:
+            self.dispatch.guard(conn, task_id)
             conn.execute(
                 "INSERT INTO agent_messages(task_id,sender,recipient,kind,correlation_id,"
                 "content_json,created_at) VALUES (?,?,?,?,?,?,?)",
@@ -866,6 +875,7 @@ class TaskStore:
         attempt: int = 1, error: str = "",
     ) -> None:
         with self._lock, self._connection() as conn:
+            self.dispatch.guard(conn, task_id)
             conn.execute(
                 "INSERT INTO checkpoints(task_id,node,status,attempt,state_json,error,updated_at) "
                 "VALUES (?,?,?,?,?,?,?) ON CONFLICT(task_id,node) DO UPDATE SET "
@@ -898,6 +908,7 @@ class TaskStore:
 
     def save_task_payload(self, task_id: str, diff: str, *, input_updates=None) -> None:
         with self._lock, self._connection() as conn:
+            self.dispatch.guard(conn, task_id)
             written = write_task_payload(
                 conn, task_id, diff, utc_now(), "?", keep_existing=input_updates is not None,
             )
@@ -906,6 +917,7 @@ class TaskStore:
 
     def update_task_input(self, task_id: str, updates: Dict[str, Any]) -> None:
         with self._lock, self._connection() as conn:
+            self.dispatch.guard(conn, task_id)
             self._update_task_input(conn, task_id, updates)
 
     @staticmethod
@@ -946,6 +958,7 @@ class TaskStore:
 
     def cancel(self, task_id: str, event: TraceEvent) -> None:
         with self._lock, self._connection() as conn:
+            self.dispatch.guard(conn, task_id, finish=True)
             conn.execute(
                 "UPDATE tasks SET state=?,updated_at=? WHERE id=?",
                 (TaskState.CANCELLED.value, event.created_at, task_id),

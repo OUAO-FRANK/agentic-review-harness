@@ -3,7 +3,7 @@ import sqlite3
 import tempfile
 import unittest
 from dataclasses import replace
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 from evoagent.config import Settings
 from evoagent.service import ReviewService
@@ -113,8 +113,8 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(5, result["report"]["execution"]["llm_calls"])
         self.assertEqual("normal", result["report"]["collaboration"]["risk_level"])
         role_calls = {}
-        for call in result["report"]["execution"]["model_call_log"]:
-            role_calls[call["role"]] = role_calls.get(call["role"], 0) + 1
+        for entry in result["report"]["execution"]["model_call_log"]:
+            role_calls[entry["role"]] = role_calls.get(entry["role"], 0) + 1
         self.assertEqual({
             "lead": 2, "security": 1,
             "correctness-reliability": 1, "critic": 1,
@@ -203,6 +203,22 @@ class ServiceTests(unittest.TestCase):
                 "SELECT installation_id,status FROM publication_outbox WHERE task_id=?", (task_id,),
             ).fetchone()
         self.assertEqual((17, "PENDING"), tuple(row))
+
+    def test_process_loss_between_commit_and_queue_is_reconciled_without_manual_resume(self):
+        service = enable_agentic_service(ReviewService(self.settings))
+        self.addCleanup(service.close)
+        with patch.object(service, "_enqueue_task", side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                service.enqueue_review("org/repo", FINDING_DIFF)
+        [pending] = service.store.list_tasks()
+        restarted = enable_agentic_service(ReviewService(self.settings))
+        self.addCleanup(restarted.close)
+        restarted.queue.submit = Mock()
+        self.assertTrue(restarted.dispatcher.send())
+        payload = restarted.queue.submit.call_args.args[0]
+        restarted._process_queued(payload)
+        self.assertFalse(restarted.dispatcher.send())
+        self.assertEqual(restarted.store.get(pending["id"])["state"], "SUCCESS")
 
     def test_failed_submission_keeps_a_resumable_task(self):
         service = enable_agentic_service(ReviewService(self.settings))

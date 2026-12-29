@@ -241,6 +241,9 @@ def main(
     for command in (review, plan):
         command.add_argument("source", nargs="?", default="-",
                              help="UTF-8 diff file, or - / omitted to read stdin")
+    review.add_argument("--detailed", action="store_true", help="include revision identity and coverage")
+    review.add_argument("--base-sha", type=_commit_sha)
+    review.add_argument("--head-sha", type=_commit_sha)
     plan.add_argument("--base-sha", required=True, type=_commit_sha, help="base commit of the diff")
     plan.add_argument("--head-sha", required=True, type=_commit_sha, help="head commit of the diff")
     defaults = ChangePlanner()
@@ -270,6 +273,19 @@ def main(
                            getattr(args, "format", "json"), output, error)
     if args.command == "plan":
         return _plan(diff, args, output, error)
+    if args.detailed:
+        from evoagent.review.coverage import inventory, local_report
+        from evoagent.report import to_markdown
+
+        if not inventory(diff) or bool(args.base_sha) != bool(args.head_sha):
+            return _diff_error("review", "invalid-diff", "Supply a unified diff and either both revisions or neither",
+                               args.format, output, error)
+        report = local_report(diff, vars(args)).to_dict()
+        if args.format == "json":
+            _json_output(report, output)
+        else:
+            print(to_markdown(report), file=output)
+        return 0
     return _review(diff, args.format, output, error)
 
 

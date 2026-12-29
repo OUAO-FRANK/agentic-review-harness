@@ -38,7 +38,7 @@ class TaskQueue:
     def __init__(
         self, handler: Callable[[dict[str, Any]], None], workers: int = 2,
         redis_url: str = "", max_attempts: int = 3, lease_seconds: int = 60,
-        on_dead_letter: Callable[[dict[str, Any], str], None] | None = None,
+        on_dead_letter: Callable[[dict[str, Any], str], None] | None = None, *, start_workers=True,
     ):
         if lease_seconds <= 0:
             raise ValueError("queue lease must be positive")
@@ -67,12 +67,26 @@ class TaskQueue:
             except redis.ResponseError as exc:
                 if "BUSYGROUP" not in str(exc):
                     raise
-            for index in range(workers):
+        self._worker_count = workers
+        self._started = False
+        if start_workers:
+            self.start()
+
+    def start(self):
+        if self._redis and not self._started:
+            self._started = True
+            for index in range(self._worker_count):
                 self._executor.submit(self._redis_worker, f"{self.consumer}-{index}")
 
     @property
     def backend(self) -> str:
         return "redis-streams" if self._redis else "memory-acked"
+
+    def probe(self):
+        if self._stop.is_set():
+            raise RuntimeError("Queue shutting down")
+        if self._redis is not None:
+            self._redis.ping()
 
     def submit(self, payload: dict[str, Any], message_id: str = "") -> str:
         envelope = {
@@ -243,3 +257,5 @@ class TaskQueue:
     def close(self, *, wait: bool = False) -> None:
         self._stop.set()
         self._executor.shutdown(wait=wait)
+        if self._redis is not None and wait:
+            self._redis.close()

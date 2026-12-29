@@ -8,6 +8,7 @@ import hashlib
 import json
 from typing import Any, Dict, Optional
 
+from .dispatch import DispatchStore
 from .finding_state_store import FindingStateStore
 from .models import ReviewReport, TaskState, TraceEvent
 from .outbox_store import PublicationOutbox
@@ -29,6 +30,7 @@ class PostgresTaskStore:
             check=ConnectionPool.check_connection,
         )
         self.finding_states = FindingStateStore(self._connect, "%s")
+        self.dispatch = DispatchStore(self._connect, "%s")
         self.publications = PublicationOutbox(self._connect, "%s")
         self.review_revisions = ReviewRevisionStore(self._connect, "%s")
         try:
@@ -146,11 +148,12 @@ class PostgresTaskStore:
             initialize_task_history_indexes(conn)
             self.finding_states.initialize(conn)
             self.publications.initialize(conn)
+            self.dispatch.initialize(conn)
             self.review_revisions.initialize(conn)
 
     def create(
         self, task_id: str, repository: str, pull_request: Optional[int],
-        payload: Dict[str, Any], tenant_id: str = "default", *, revision=None, diff: str | None = None,
+        payload: Dict[str, Any], tenant_id: str = "default", *, revision=None, diff: str | None = None, queued: bool = False,
     ) -> bool:
         now = utc_now()
         conflict = " ON CONFLICT(id) DO NOTHING" if revision else ""
@@ -166,12 +169,15 @@ class PostgresTaskStore:
                 return False
             if diff is not None:
                 write_task_payload(conn, task_id, diff, now, "%s")
+            if queued:
+                self.dispatch.register(conn, task_id, tenant_id, repository)
             if revision:
                 self.review_revisions.register(conn, task_id, tenant_id, repository, pull_request, revision)
             return True
 
     def transition(self, task_id: str, event: TraceEvent) -> None:
         with self._connect() as conn:
+            self.dispatch.guard(conn, task_id)
             conn.execute("UPDATE tasks SET state=%s,updated_at=%s WHERE id=%s", (event.state.value, event.created_at, task_id))
             conn.execute(
                 "INSERT INTO trace_events(task_id,step,state,message,created_at) VALUES (%s,%s,%s,%s,%s)",
@@ -180,6 +186,7 @@ class PostgresTaskStore:
 
     def succeed(self, task_id: str, report: ReviewReport, event: TraceEvent, *, publication=None, finding_head=None) -> None:
         with self._connect() as conn:
+            self.dispatch.guard(conn, task_id, finish=True)
             if finding_head is not None and report.pull_request is not None:
                 self.finding_states.record_report(conn, task_id, report, finding_head)
             conn.execute(
@@ -197,6 +204,7 @@ class PostgresTaskStore:
     def fail(self, task_id: str, error: str, event: TraceEvent, *, pending_only: bool = False) -> None:
         state_clause = " AND state = 'PENDING'" if pending_only else ""
         with self._connect() as conn:
+            self.dispatch.guard(conn, task_id)
             cursor = conn.execute(
                 "UPDATE tasks SET state=%s,error=%s,updated_at=%s WHERE id=%s" + state_clause,
                 (TaskState.FAILED.value, error[:2000], event.created_at, task_id),
@@ -237,6 +245,7 @@ class PostgresTaskStore:
 
     def record_agent_message(self, task_id: str, message: Dict[str, Any]) -> None:
         with self._connect() as conn:
+            self.dispatch.guard(conn, task_id)
             conn.execute(
                 "INSERT INTO agent_messages(task_id,sender,recipient,kind,correlation_id,"
                 "content_json,created_at) VALUES (%s,%s,%s,%s,%s,%s::jsonb,%s)",
@@ -649,6 +658,7 @@ class PostgresTaskStore:
 
     def save_task_payload(self, task_id: str, diff: str, *, input_updates=None) -> None:
         with self._connect() as conn:
+            self.dispatch.guard(conn, task_id)
             written = write_task_payload(
                 conn, task_id, diff, utc_now(), "%s", keep_existing=input_updates is not None,
             )
@@ -657,6 +667,7 @@ class PostgresTaskStore:
 
     def update_task_input(self, task_id: str, updates: Dict[str, Any]) -> None:
         with self._connect() as conn:
+            self.dispatch.guard(conn, task_id)
             self._update_task_input(conn, task_id, updates)
 
     @staticmethod
@@ -683,6 +694,7 @@ class PostgresTaskStore:
         attempt: int = 1, error: str = "",
     ) -> None:
         with self._connect() as conn:
+            self.dispatch.guard(conn, task_id)
             conn.execute(
                 "INSERT INTO checkpoints(task_id,node,status,attempt,state_json,error,updated_at) "
                 "VALUES (%s,%s,%s,%s,%s::jsonb,%s,%s) ON CONFLICT(task_id,node) DO UPDATE SET "
@@ -733,6 +745,7 @@ class PostgresTaskStore:
 
     def cancel(self, task_id: str, event: TraceEvent) -> None:
         with self._connect() as conn:
+            self.dispatch.guard(conn, task_id, finish=True)
             conn.execute(
                 "UPDATE tasks SET state=%s,updated_at=%s WHERE id=%s",
                 (TaskState.CANCELLED.value, event.created_at, task_id),
@@ -975,7 +988,10 @@ class PostgresTaskStore:
 
 
 def create_store(database_url: str, sqlite_path: str):
-    if database_url.startswith(("postgres://", "postgresql://")):
+    if database_url:
+        # psycopg accepts both connection URIs and libpq keyword DSNs.
+        from psycopg.conninfo import conninfo_to_dict
+        conninfo_to_dict(database_url)
         return PostgresTaskStore(database_url)
     from .store import TaskStore
     return TaskStore(sqlite_path)

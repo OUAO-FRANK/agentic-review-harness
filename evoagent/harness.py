@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional, TypedDict
 from .diff_parser import ParsedDiff, parse_unified_diff
 from .models import ChangedLine, Finding, ReviewReport, Severity, TaskState, TraceEvent
 from .reviewer import Reviewer
+from .review.coverage import describe, inventory
 from .runtime import (
     AgentRuntime, RuntimeBudgetExceeded, RuntimeCancelled, RuntimeNode,
 )
@@ -74,10 +75,11 @@ class ReviewHarness:
         if checkpoints.get("reviewing", {}).get("status") == "completed":
             self._ctx.state = TaskState.REVIEWING
         try:
-            if scope and not parse_unified_diff(diff).added_lines:
+            if not parse_unified_diff(diff).added_lines and (scope or inventory(diff)):
                 if self.store.is_cancelled(task_id):
                     raise TaskCancelled("Review cancelled")
-                report = ReviewReport(repository, pull_request, "No added lines in the review range.", "low")
+                report = ReviewReport(repository, pull_request, "No added lines in the review range.", "low",
+                                      reviewer=self.reviewer.name)
             else:
                 result = self.runtime.execute(
                     state,
@@ -91,6 +93,10 @@ class ReviewHarness:
                     span_factory=self._span,
                 )
                 report = self._report_from_dict(result["report"])
+            if diff:
+                describe(report, diff, (task or {}).get("input", {}))
+                if report.execution["coverage"]["status"] != "complete":
+                    finding_head = None
             if scope:
                 report.collaboration["review_scope"] = scope
             self._ctx.step += 1
