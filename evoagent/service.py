@@ -38,6 +38,7 @@ from .skill_evolution import AgentSkillReplayReviewer, SkillEvolutionEngine, val
 from .store import utc_now
 from .task_queue import PermanentTaskError, TaskQueue
 from .rollout import ReleaseManager
+from .runtime import RuntimeCancelled
 
 
 log = logging.getLogger(__name__)
@@ -434,13 +435,14 @@ class ReviewService:
         task = self.store.get(task_id, payload.get("tenant_id"))
         if task is None:
             raise PermanentTaskError("task record no longer exists")
-        if task["state"] == TaskState.SUCCESS.value:
+        if task["state"] in (TaskState.SUCCESS.value, TaskState.CANCELLED.value):
             return
 
         if not self.store.dispatch.get(task_id):
             return self._run_queued(task, payload)
         job = self.store.dispatch.acquire(task_id, task["tenant_id"], self.settings.queue_lease_seconds,
-                                          require_reservation=any(self.dispatcher.limits.values()))
+                                          require_reservation=any(self.dispatcher.limits.values()),
+                                          generation=payload.get("execution_generation"))
         if not job:
             return
         metrics.observe("queue_wait", max(0, job["started"] - job["created"]))
@@ -503,6 +505,8 @@ class ReviewService:
                     task_id, repository, pull_request, diff, tenant_id,
                     publication=publication, finding_head=finding_head, workspace=workspace,
                 )
+        except (ObsoleteExecution, RuntimeCancelled):
+            raise
         except Exception:
             metrics.inc("reviews_failed_total")
             self._observe_review(task, failed=True)
@@ -757,6 +761,8 @@ class ReviewService:
             raise ValueError("review expired, request a new review")
         if task["state"] == "SUCCESS":
             return {"task_id": task_id, "state": "SUCCESS", "report": task["report"]}
+        if task["state"] == "CANCELLED" or task.get("cancel_requested"):
+            raise ValueError("review cancelled, request a new review")
         if not task["input"].get("diff_url") and self.store.get_task_payload(task_id) is None:
             raise ValueError("task payload is no longer available")
         self._enqueue_task(task_id, task["tenant_id"])

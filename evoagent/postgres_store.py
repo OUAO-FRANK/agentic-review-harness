@@ -707,14 +707,7 @@ class PostgresTaskStore:
         self.finding_states.save(tenant_id, repository, pull_request, state)
 
     def request_cancel(self, task_id: str, tenant_id: Optional[str] = None) -> bool:
-        query = "UPDATE tasks SET cancel_requested=TRUE,updated_at=%s WHERE id=%s AND state NOT IN ('SUCCESS','CANCELLED')"
-        params = [utc_now(), task_id]
-        if tenant_id is not None:
-            query += " AND tenant_id=%s"
-            params.append(tenant_id)
-        with self._connect() as conn:
-            cursor = conn.execute(query, params)
-            return cursor.rowcount > 0
+        return self.dispatch.request_cancel(task_id, tenant_id, utc_now())
 
     def is_cancelled(self, task_id: str) -> bool:
         with self._connect() as conn:

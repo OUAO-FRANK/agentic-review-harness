@@ -148,15 +148,40 @@ class DispatchStore(Records):
             return dict(dict(row), generation=row["generation"] + 1, status="sending",
                         deliveries=row["deliveries"] + 1, due=now + seconds)
 
-    def acquire(self, task_id, tenant_id, seconds, *, now=None, require_reservation=False):
+    def acquire(self, task_id, tenant_id, seconds, *, now=None, require_reservation=False, generation=None):
         now = time.time() if now is None else now
+        args = [now + seconds, now, task_id, tenant_id, now]
+        if generation is not None or require_reservation:
+            condition = "status IN ('sending','sent') AND due>?"
+            if generation is not None:
+                condition += " AND generation=?"
+                args.append(generation)
+        else:
+            # Legacy unversioned queue entries still need an atomic claim.
+            condition = "status NOT IN ('done','dead') AND (status!='running' OR due<=?)"
         with self.connect() as conn:
-            row = self._sql(conn, """UPDATE review_dispatch SET status='running',
+            row = self._sql(conn, f"""UPDATE review_dispatch SET status='running',
                 generation=generation+1, due=?, started=?, attempts=attempts+1
-                WHERE task_id=? AND tenant_id=? AND status NOT IN ('done','dead')
-                    AND (status!='running' OR due<=?) AND (status!='ready' OR ?=0)
-                RETURNING *""", (now + seconds, now, task_id, tenant_id, now, int(require_reservation))).fetchone()
+                WHERE task_id=? AND tenant_id=? AND {condition} RETURNING *""", args).fetchone()
             return dict(row) if row else None
+
+    def request_cancel(self, task_id, tenant, timestamp):
+        """Invalidate queued work immediately. Synchronous runs cancel cooperatively."""
+        scope = "" if tenant is None else " AND tenant_id=?"
+        params = (task_id,) if tenant is None else (task_id, tenant)
+        with self.connect() as conn:
+            # Lock in the same order as completion, including when a worker is running.
+            queued = self._sql(conn, f"""UPDATE review_dispatch SET status='done',generation=generation+1
+                WHERE task_id=?{scope} AND status NOT IN ('done','dead')""", params).rowcount
+            state = ",state='CANCELLED'" if queued else ""
+            changed = self._sql(conn, f"""UPDATE tasks SET cancel_requested=TRUE,updated_at=?{state}
+                WHERE id=?{scope} AND NOT cancel_requested
+                AND state NOT IN ('SUCCESS','CANCELLED')""", (timestamp, *params)).rowcount
+            if queued and changed:
+                self._sql(conn, """INSERT INTO trace_events(task_id,step,state,message,created_at)
+                    SELECT ?,COALESCE(MAX(step),0)+1,'CANCELLED','Review cancelled',?
+                    FROM trace_events WHERE task_id=?""", (task_id, timestamp, task_id))
+            return bool(changed)
 
     def _change(self, job, previous, status, seconds, error=None):
         with self.connect() as conn:
@@ -221,7 +246,8 @@ class Dispatcher:
         job = self.store.reserve(self.lease, task_id=task_id, resume=resume, **self.limits)
         if not job:
             return False
-        payload = {"task_id": job["task_id"], "tenant_id": job["tenant_id"]}
+        payload = {"task_id": job["task_id"], "tenant_id": job["tenant_id"],
+                   "execution_generation": job["generation"]}
         try:
             self.queue.submit(payload, message_id=job["task_id"])
         except Exception as exc:

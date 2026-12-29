@@ -205,6 +205,39 @@ class ReviewStorageContract:
         self.assertFalse(delivery.sent(leased, 10))
         self.assertTrue(delivery.sent(retry, 10))
 
+    def test_queued_cancellation_is_an_atomic_terminal_transition(self):
+        from evoagent.dispatch import ObsoleteExecution
+        self.store.create("queued", REPOSITORY, 1, {}, TENANT, queued=True)
+        job = self.store.dispatch.acquire("queued", TENANT, 10)
+        peer = self.open_store()
+        with self.store.dispatch.executing(job):
+            self.store.transition("queued", TraceEvent(4, TaskState.EXECUTING, "running", utc_now()))
+            self.assertFalse(peer.request_cancel("queued", "wrong"))
+            self.assertTrue(peer.request_cancel("queued", TENANT))
+            self.assertFalse(self.store.dispatch.renew(job, 10))
+            with self.assertRaises(ObsoleteExecution):
+                self.store.save_checkpoint("queued", "execution", {"late": True})
+            with self.assertRaises(ObsoleteExecution):
+                self.store.succeed("queued", ReviewReport(REPOSITORY, 1, "late", "low"),
+                                   TraceEvent(5, TaskState.SUCCESS, "done", utc_now()),
+                                   publication={"installation_id": 3})
+        task = peer.get("queued", TENANT)
+        self.assertEqual(task["state"], "CANCELLED")
+        self.assertEqual([(e["step"], e["state"]) for e in task["trace"]][-1], (5, "CANCELLED"))
+        self.assertEqual(peer.dispatch.get("queued")["status"], "done")
+        self.assertIsNone(peer.publications.get("queued"))
+        self.assertFalse(peer.request_cancel("queued", TENANT))
+
+    def test_expired_notification_must_reenter_admission_control(self):
+        self.store.create("first", REPOSITORY, 2, {}, TENANT, queued=True)
+        self.store.create("second", REPOSITORY, 3, {}, TENANT, queued=True)
+        d = self.store.dispatch
+        start = 10**10
+        self.assertTrue(d.reserve(5, task_id="first", tenant_limit=1, now=start))
+        self.assertTrue(d.reserve(5, task_id="second", tenant_limit=1, now=start+6))
+        self.assertIsNone(d.acquire("first", TENANT, 5, require_reservation=True, now=start+7))
+        self.assertTrue(d.acquire("second", TENANT, 5, require_reservation=True, now=start+7))
+
     def test_displaced_worker_cannot_store_a_checkpoint_result_or_publication(self):
         from evoagent.dispatch import ObsoleteExecution
         self.store.create("task", REPOSITORY, 42, {}, TENANT, queued=True)

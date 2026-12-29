@@ -922,14 +922,7 @@ class TaskStore:
         return str(row["diff"]) if row else None
 
     def request_cancel(self, task_id: str, tenant_id: Optional[str] = None) -> bool:
-        query = "UPDATE tasks SET cancel_requested=1,updated_at=? WHERE id=? AND state NOT IN ('SUCCESS','CANCELLED')"
-        params = [utc_now(), task_id]
-        if tenant_id is not None:
-            query += " AND tenant_id=?"
-            params.append(tenant_id)
-        with self._lock, self._connection() as conn:
-            cursor = conn.execute(query, params)
-            return cursor.rowcount > 0
+        return self.dispatch.request_cancel(task_id, tenant_id, utc_now())
 
     def is_cancelled(self, task_id: str) -> bool:
         with self._connection() as conn:

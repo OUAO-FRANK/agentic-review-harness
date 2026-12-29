@@ -103,3 +103,21 @@ class SplitPlatformTests(unittest.TestCase):
             self.assertEqual(task["report"]["execution"]["coverage"]["status"], "complete")
             self.assertEqual(store.dispatch.get(task_id)["status"], "done")
         self.assertFalse(worker.queue.dead_letters())
+
+    def test_cancel_and_reissue_before_worker_start_ignore_the_old_stream_entries(self):
+        api = self.service("api")
+        api.start()
+        cancelled = api.enqueue_review("org/app", DIFF, 5)["task_id"]
+        active = api.enqueue_review("org/app", DIFF, 6)["task_id"]
+        self.assertTrue(api.cancel_task(cancelled, "default"))
+        api.resume_task(active, "default")
+        self.assertEqual(api.store.dispatch.get(active)["deliveries"], 2)
+        api.close()
+
+        worker = self.service("worker")
+        worker.start()
+        self.wait_until(lambda: worker.store.get(active)["state"] == "SUCCESS")
+        self.assertEqual(worker.store.get(cancelled)["state"], "CANCELLED")
+        self.assertEqual(worker.store.dispatch.get(cancelled)["attempts"], 0)
+        self.assertEqual(worker.store.dispatch.get(active)["attempts"], 1)
+        self.assertFalse(worker.queue.dead_letters())
