@@ -27,7 +27,7 @@ function witness(decision) {
   return `<div class="proof">
     <div class="panel-head"><b>${esc(w.symbol)}(${esc((w.args || []).map(v => JSON.stringify(v)).join(", "))})</b>
       ${badge(decision.status, decision.status === "confirmed" ? "alert" : "warn")}</div>
-    <code>${location(w.caller)} → ${location(w.change)}</code>
+    <code>${[w.caller, ...(w.via || []), w.change].map(location).join(" → ")}</code>
     <div class="pair">
       <div><small>变更前 · ${short(w.before?.sha)}</small><strong>${esc(result(w.before))}</strong></div>
       <div><small>变更后 · ${short(w.after?.sha)}</small><strong>${esc(result(w.after))}</strong></div>

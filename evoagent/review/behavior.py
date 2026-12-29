@@ -62,6 +62,9 @@ def _compare(snapshot, path, name, anchor, old, new, call):
     location = {"path": call["path"], "line": call["line"], "import_line": call["import_line"],
                 "sha": snapshot.head_sha, "side": "head"}
     proof = {"symbol": name, "change": anchor, "caller": location, "args": call["args"]}
+    if call.get("via"):
+        proof["entry_args"] = call["entry_args"]
+        proof["via"] = [dict(hop, sha=snapshot.head_sha, side="head") for hop in call["via"]]
     if call["blocker"]:
         proof["blocker"] = call["blocker"]
         return decide(proof)
@@ -118,13 +121,17 @@ def inspect_change(snapshot, diff, *, limit=64):
             break
         if not any(c["test"] for c in calls["items"]):
             after.lookup(candidate, path, name, "tests")
+        baseline_calls = before.calls.get((path, name), ())
+        if any(c.get("via") for c in calls["items"]):
+            before.limit = limit - len(after.cache)
+            baseline_calls = before.lookup(candidate, path, name, "callers")["items"]
         for call in calls["items"]:
             if len(decisions) >= 128:
                 after.gaps.add("decision-limit")
                 break
             caller = call["path"]
-            if (snapshot.base.get(caller) != snapshot.head.get(caller)
-                    or call not in before.calls.get((path, name), ())):
+            sources = [caller, *(hop["path"] for hop in call.get("via", ()))]
+            if call not in baseline_calls or any(snapshot.base.get(p) != snapshot.head.get(p) for p in sources):
                 continue
             decision = _compare(snapshot, path, name, anchor, old_function, new_function, call)
             decision["candidate"] = f"{candidate}@{caller}:{call['line']}"
@@ -160,7 +167,7 @@ def confirmed_findings(result, snapshot):
             anchor["path"], anchor["line"], line[:400],
             "Preserve the caller's expected result or update the caller and its contract together.",
             f"Add a regression case for the invocation at {caller['path']}:{caller['line']}.",
-            confidence=1.0, source="behavior", call_chain=[caller, after],
+            confidence=1.0, source="behavior", call_chain=[caller, *proof.get("via", ()), after],
             evidence_refs=[{"tool": "behavior", "evidence_id": decision["candidate"],
                             "before": before, "after": after}],
             gate={"side": anchor["side"], "passed": True, "reason": decision["reason"]},

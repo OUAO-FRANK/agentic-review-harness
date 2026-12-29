@@ -105,6 +105,29 @@ class RepairFlow(unittest.TestCase):
         for name in ("create_branch", "update_file", "create_review", "download_repo_archive"):
             getattr(self.service.github, name).assert_not_called()
 
+    def test_repair_must_preserve_independent_passing_calls_through_other_files(self):
+        self.store.grant_repository("team", "org/app", True)
+        base = self.git.commit(**{
+            "app/items.py": BEFORE,
+            "app/service.py": "from .items import first\ndef load(items):\n    return first(items)\n",
+            "app/test_service.py": "from .service import load\ndef test_full():\n    assert load([7]) == 7\n",
+        })
+        head = self.git.commit(**{"app/items.py": AFTER})
+        review = self.service.create_review("org/app", self.git.diff(base, head), 13, tenant_id="team",
+                                            base_sha=base, head_sha=head)
+        self.task_id = review["task_id"]
+        self.finding_id = review["report"]["findings"][0]["gate"]["finding_id"]
+        original = self.preview()
+        broken = self.preview(original["patch"].replace("if not items:", "if True:"))
+        failed = self.approve(broken)
+        self.assertEqual(failed["state"], "failed")
+        self.assertEqual(failed["checks"]["reason"], "existing-contract-broken")
+        self.assertFalse(failed["written"])
+        success = self.approve(original)
+        self.assertEqual(success["state"], "verified")
+        self.assertEqual(success["checks"]["witnesses"], 2)
+        self.assertFalse(success["written"])
+
     def test_cross_function_edit_fails_even_when_triggering_input_is_restored(self):
         self.store.grant_repository("team", "org/app", True)
         patch = self.preview()["patch"] + "@@ -2,0 +4 @@\n+another = 1\n"

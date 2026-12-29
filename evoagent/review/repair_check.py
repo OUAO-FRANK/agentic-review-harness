@@ -37,6 +37,12 @@ def replay(base, original, patched, proofs):
         if not all(all(record.get(k) == v for k, v in actual.items())
                    for record, actual in [(proof["before"], baseline), (proof["after"], broken)]):
             return "inconsistent-evidence"
+        if proof.get("preserve"):
+            if ("value" not in broken or broken["value"] != proof["expected"]
+                    or "value" not in result or type(result["value"]) is not type(broken["value"])
+                    or result["value"] != broken["value"]):
+                return "existing-contract-broken"
+            continue
         if "value" not in baseline or ("value" in broken and broken["value"] == baseline["value"]):
             return "no-observed-regression"
         if ("value" not in result or type(result["value"]) is not type(baseline["value"])

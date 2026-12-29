@@ -65,6 +65,98 @@ class BehaviorTests(unittest.TestCase):
         self.assertFalse(any(d["status"] == "confirmed" for d in
                              inspect_change(changed_caller, DIFF)["decisions"]))
 
+    def test_forwarded_values_and_guard_edges_survive_a_four_file_path(self):
+        from evoagent.review.behavior import confirmed_findings
+
+        main = "from .api import process as run\nassert run([[]]) == None\n"
+        files = {
+            "app/api.py": "from . import service as inner\n\ndef process(batch):\n"
+                          "    if not batch: return None\n    selected = batch[0]\n"
+                          "    return inner.load(selected)\n",
+            "app/service.py": "from .items import first as pick\n\ndef load(value):\n    return pick(value)\n",
+        }
+        source = example(main, other=files)
+        result = inspect_change(source, DIFF)
+        proof, = [d["witness"] for d in result["decisions"] if d["status"] == "confirmed"]
+        self.assertEqual(proof["args"], [[]])
+        self.assertEqual(proof["entry_args"], [[[]]])
+        self.assertEqual(proof["caller"]["path"], "app/main.py")
+        self.assertEqual([(h["path"], h["line"]) for h in proof["via"]],
+                         [("app/api.py", 6), ("app/service.py", 4)])
+        self.assertEqual(proof["via"][0]["branches"], [{"line": 4, "taken": False}])
+        finding, = confirmed_findings(result, source)
+        self.assertEqual([p["path"] for p in finding.call_chain],
+                         ["app/main.py", "app/api.py", "app/service.py", "app/items.py"])
+        self.assertTrue(any(row["operation"] == "forward" and row["status"] == "found"
+                            for row in result["queries"]))
+        self.assertFalse(inspect_change(example(main.replace("[[]]", "[]"), other=files), DIFF)["decisions"])
+        source.base["app/service.py"] += "# not the same intermediate\n"
+        self.assertFalse(inspect_change(source, DIFF)["decisions"])
+
+    def test_alias_and_forwarding_require_unique_unshadowed_effect_free_calls(self):
+        main = "import app.service as api\nvalue = api.load([])\n"
+        wrapper = "from .items import first\n\ndef load(value):\n    return first(value)\n"
+        valid = example(main, other={"app/service.py": wrapper})
+        self.assertEqual(inspect_change(valid, DIFF)["decisions"][0]["status"], "confirmed")
+        for unsupported in [
+            wrapper + "load = other\n",
+            wrapper.replace("return first(value)", "return first(other(value))"),
+            wrapper.replace("return first(value)", "first = value\n    return first([])"),
+            wrapper.replace("load(value)", "load(first)").replace("first(value)", "first([])"),
+            wrapper.replace("def load", "@cached\ndef load"),
+            wrapper.replace("return first(value)", "try: return first(value)\n    except IndexError: return None"),
+            wrapper + "def load(value):\n    return None\n",
+            wrapper.replace("return first(value)", "return first(value)\n    yield 123"),
+        ]:
+            snapshot = example(main, other={"app/service.py": unsupported})
+            self.assertFalse(inspect_change(snapshot, DIFF)["decisions"], unsupported)
+        blocked = inspect_change(valid, DIFF, limit=3)
+        self.assertIn("query-budget", blocked["gaps"])
+        self.assertFalse(blocked["decisions"])
+
+    def test_forwarding_tracks_transformed_arguments_but_does_not_invent_an_assertion(self):
+        before = "def adjust(amount):\n    return amount + 1\n"
+        after = before.replace("+", "-")
+        diff = "--- a/app/items.py\n+++ b/app/items.py\n@@ -2 +2 @@\n-    return amount + 1\n+    return amount - 1\n"
+        adapter = "from .items import adjust as convert\n\ndef bill(n):\n    return convert(n * 2)\n"
+        for expression, expected in [("assert bill(3) == 7", "confirmed"),
+                                     ("assert bill(3) == 5", "needs-review"),
+                                     ("value = bill(3)", "needs-review")]:
+            source = example("from .service import bill\n" + expression + "\n", old=before, new=after,
+                             other={"app/service.py": adapter})
+            decision, = inspect_change(source, diff)["decisions"]
+            self.assertEqual(decision["status"], expected)
+            self.assertEqual(decision["witness"]["args"], [6])
+
+    def test_unreachable_generators_and_rebound_names_never_establish_a_caller(self):
+        generator = AFTER + "    yield 3\n"
+        self.assertFalse(any(d["status"] == "confirmed" for d in
+                             inspect_change(example(new=generator), DIFF)["decisions"]))
+        source = example("", other={"app/test_main.py": "from .items import first\n"
+                                    "def test_pick():\n    assert first([]) == None\n    first = other\n"})
+        self.assertFalse(inspect_change(source, DIFF)["decisions"])
+
+    def test_forwarding_is_bounded_and_module_rebinding_invalidates_the_test(self):
+        source = example("", other={"app/test_caller.py": (
+            "from .items import first\n"
+            "def test_first():\n    assert first([]) == None\n"
+            "first = replacement\n"
+        )})
+        self.assertFalse(inspect_change(source, DIFF)["decisions"])
+        wrappers = {}
+        target, name = "items", "first"
+        for i in range(5):
+            wrapper = f"proxy_{i}"
+            wrappers[f"app/{wrapper}.py"] = (
+                f"from .{target} import {name} as invoke\n"
+                "def proxy(value):\n    return invoke(value)\n"
+            )
+            target, name = wrapper, "proxy"
+        main = f"from .{target} import proxy\nresult = proxy([])\n"
+        limited = inspect_change(example(main, other=wrappers), DIFF)
+        self.assertIn("call-chain-limit", limited["gaps"])
+        self.assertFalse(limited["decisions"])
+
     def test_query_cache_budget_ambiguity_and_missing_target_are_distinct(self):
         index = SourceQueries(example().head, limit=2)
         for who in ["one", "two"]:

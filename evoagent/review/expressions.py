@@ -59,10 +59,12 @@ def literal(node, env, depth=0):
     raise Unknown
 
 
-def python_result(function, args):
+def python_return(function, args):
+    """Follow an observed path up to the return expression without invoking any code."""
     params = function.args
     if (function.decorator_list or params.kwonlyargs or params.kwarg or params.vararg
-            or params.defaults or params.posonlyargs or len(params.args) != len(args)):
+            or params.defaults or params.posonlyargs or len(params.args) != len(args)
+            or any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(function))):
         raise Unknown
     env = dict(zip((arg.arg for arg in params.args), args, strict=True))
     branches = []
@@ -73,8 +75,7 @@ def python_result(function, args):
             node = statements.pop()
             line = node.lineno
             if isinstance(node, ast.Return):
-                value = literal(node.value, env) if node.value else None
-                return {"value": value, "line": line, "branches": branches}
+                return node.value, env, {"line": line, "branches": branches}
             if isinstance(node, ast.If):
                 taken = bool(literal(node.test, env))
                 branches.append({"line": line, "taken": taken})
@@ -84,8 +85,18 @@ def python_result(function, args):
             elif not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)):
                 raise Unknown
     except IndexError:
-        return {"error": "IndexError", "line": line, "branches": branches}
-    return {"value": None, "line": line, "branches": branches}
+        return None, env, {"error": "IndexError", "line": line, "branches": branches}
+    return None, env, {"line": line, "branches": branches}
+
+
+def python_result(function, args):
+    node, env, outcome = python_return(function, args)
+    if "error" not in outcome:
+        try:
+            outcome["value"] = literal(node, env) if node else None
+        except IndexError:
+            outcome["error"] = "IndexError"
+    return outcome
 
 
 def js_integer(node):

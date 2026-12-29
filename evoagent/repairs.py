@@ -131,8 +131,15 @@ def _source(service, tenant, task_id, finding_id):
     if not proofs or any(p["change"]["path"] != path or p["after"]["sha"] != head for p in proofs):
         raise ValueError("repair evidence mismatch")
     symbol = proofs[0]["symbol"]
-    witnesses = [d["witness"] for d in decisions if d["status"] == "confirmed"
-                 and d["witness"]["symbol"] == symbol and d["witness"]["change"]["path"] == path]
+    witnesses = []
+    for decision in decisions:
+        proof = decision["witness"]
+        if proof["symbol"] != symbol or proof["change"]["path"] != path:
+            continue
+        if decision["status"] == "confirmed":
+            witnesses.append(proof)
+        elif decision["reason"] == "assertion-still-holds":
+            witnesses.append(dict(proof, preserve=True))
     _check_remote(service, task)
     return task, policy, path, source.base[path], source.head[path], witnesses
 
