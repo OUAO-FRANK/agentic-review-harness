@@ -135,6 +135,22 @@ class ReviewStorageContract:
         prior = other.release_store.rollback(TENANT, "llm-review", deployment["generation"])
         self.assertEqual(prior["stable"], config["stable"])
 
+    def test_unaudited_deployment_or_rollback_cannot_commit(self):
+        from evoagent.rollout import ReleaseManager
+
+        admin = ReleaseManager(self.store)
+        db = self.store.release_store
+        spec = {"candidate_version": 2, "candidate": {"profile": "local"}}
+        with patch.object(db, "write_audit", side_effect=RuntimeError("audit down")):
+            with self.assertRaisesRegex(RuntimeError, "audit down"):
+                admin.configure(TENANT, "llm-review", spec, actor="owner")
+        self.assertIsNone(db.get(TENANT, "llm-review"))
+        running = admin.configure(TENANT, "llm-review", spec, actor="owner")
+        with patch.object(db, "write_audit", side_effect=RuntimeError("audit down")):
+            with self.assertRaisesRegex(RuntimeError, "audit down"):
+                db.rollback(TENANT, "llm-review", running["generation"], actor="owner")
+        self.assertEqual(self.open_store().release_store.get(TENANT, "llm-review"), running)
+
     def test_github_check_outbox_is_transactional_and_visible_after_restart(self):
         self.store.create("task", REPOSITORY, 1, {}, TENANT)
         self.store.succeed("task", ReviewReport(REPOSITORY, 1, "Ready", "low"),

@@ -104,7 +104,7 @@ class ReviewService:
             settings.bootstrap_admin_username, settings.bootstrap_admin_password,
             settings.default_tenant_id,
         )
-        self.releases = ReleaseManager(self.store)
+        self.releases = ReleaseManager(self.store, local_only=settings.review_engine == "local")
         self.alerts = AlertManager(
             self.store, settings.alert_failure_rate, settings.alert_min_samples, settings.alert_window_seconds
         )

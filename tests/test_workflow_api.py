@@ -73,6 +73,43 @@ class WorkflowHTTP(unittest.TestCase):
             self.assertIsNotNone(self.service.store.get(created["task_id"], "team"))
             self.assertTrue(receive(event, "id", "digest")["duplicate"])
 
+    def test_release_observations_report_comparability_without_source(self):
+        from unittest.mock import patch
+        from evoagent.auth import Principal
+
+        endpoint = "/api/deployments/llm-review/observations"
+        config = {"stable_version": 1, "candidate_version": 2, "candidate": {"profile": "local"},
+                  "shadow_percent": 100, "min_samples": 10}
+        generation = self.request("/v1/deployments/llm-review", config, 201)["generation"]
+        task = self.request("/v1/reviews", {"repository": "team/app", "diff": DIFF}, 201)
+        child = self.service.store.get(task["task_id"])["input"]["shadow_task_id"]
+        self.service._process_queued({"task_id": child, "tenant_id": "default"})
+        row, = self.request(endpoint)["observations"]
+        self.assertEqual(row["generation"], generation)
+        self.assertEqual(row["task_id"], child)
+        self.assertTrue(row["comparable"])
+        self.assertEqual(row["disagreement"], 0)
+        self.assertNotIn("calculate()", str(row))
+        self.assertNotIn("finding_keys", str(row))
+        for tenant, role, code in (("another", "auditor", 200), ("default", "developer", 403)):
+            with patch.object(ApiHandler, "_principal", return_value=Principal("u", "alice", tenant, role)):
+                self.assertNotIn(child, str(self.request(endpoint, status=code)))
+
+    def test_local_deployments_validate_engine_and_bind_the_audit_generation(self):
+        path = "/v1/deployments/llm-review"
+        config = {"candidate_version": 2, "candidate": {"profile": "local"}, "shadow_percent": 20}
+        for invalid in ({"candidate": {"profile": "classic"}}, {"shadow_percent": None}):
+            self.request(path, {**config, **invalid}, 400)
+        self.assertIsNone(self.request("/api/deployments/llm-review")["deployment"])
+        self.assertFalse(self.service.store.list_audit("default"))
+        deployment = self.request(path, config, 201)
+        generation = deployment["generation"]
+        self.request(path + "/rollback", {"generation": "older"}, 400)
+        self.assertEqual(self.request(path + "/rollback", {"generation": generation})["status"], "rolled_back")
+        events = self.service.store.list_audit("default")
+        self.assertEqual([e["action"] for e in events], ["deployment.rollback", "deployment.configure"])
+        self.assertEqual([e["detail"]["generation"] for e in events], [generation, generation])
+
     def test_dashboard_and_actions_follow_role_coverage_and_retention(self):
         from unittest.mock import patch
         from evoagent.auth import Principal

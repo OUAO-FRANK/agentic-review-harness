@@ -251,6 +251,12 @@ class ApiHandler(BaseHTTPRequestHandler):
                 principal.tenant_id, "llm-review"
             )})
             return
+        if path == "/api/deployments/llm-review/observations":
+            if not principal.can("audit"):
+                self._send_json(403, {"error": "permission denied"})
+                return
+            self._send_json(200, {"observations": self.service.releases.recent_comparisons(principal.tenant_id)})
+            return
         if path == "/api/queue/dead-letters":
             if not principal.can("manage"):
                 self._send_json(403, {"error": "permission denied"})
@@ -547,20 +553,16 @@ class ApiHandler(BaseHTTPRequestHandler):
             if path == "/v1/deployments/llm-review/rollback":
                 principal = self._principal("manage")
                 generation = self._read_json(body).get("generation")
-                result = self.service.store.release_store.rollback(principal.tenant_id, "llm-review", generation)
-                self.service.store.audit(principal.tenant_id, principal.username, "deployment.rollback",
-                                         "llm-review", {"generation": generation})
+                result = self.service.store.release_store.rollback(
+                    principal.tenant_id, "llm-review", generation, actor=principal.username
+                )
                 self._send_json(200, result)
                 return
             if path == "/v1/deployments/llm-review":
                 principal = self._principal("manage")
                 payload = self._read_json(body)
                 result = self.service.releases.configure(
-                    principal.tenant_id, "llm-review", payload
-                )
-                self.service.store.audit(
-                    principal.tenant_id, principal.username, "deployment.configure",
-                    "llm-review", payload,
+                    principal.tenant_id, "llm-review", payload, actor=principal.username
                 )
                 self._send_json(201, result)
                 return

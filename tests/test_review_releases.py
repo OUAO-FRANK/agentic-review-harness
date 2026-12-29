@@ -35,6 +35,42 @@ class ReviewReleaseTests(unittest.TestCase):
         self.service._process_queued({"task_id": child_id, "tenant_id": "default"})
         return self.store.get(child_id)
 
+    def test_invalid_release_input_preserves_the_current_generation(self):
+        previous = self.configure()
+        for extra in ({"canary_percent": 80, "shadow_percent": 80}, {"shadow_percent": None},
+                      {"canary_percent": 0.3}, {"shadow_percent": True}, {"canary_percent": "5"},
+                      {"candidate": {"model": "  "}}, {"candidate": {"profile": "local", "model": "x"}}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                self.configure(candidate_version=3, **extra)
+        with self.assertRaisesRegex(ValueError, "stable_version"):
+            self.releases.configure("default", "llm-review", {"candidate_version": 3, "stable": CONFIG["stable"]})
+        self.assertEqual(self.store.get_deployment("default", "llm-review"), previous)
+
+    def test_incomplete_or_different_primary_is_kept_out_of_promotion_samples(self):
+        self.configure()
+        fetch = self.store.get
+        for index, issue in enumerate(("partial", "different")):
+            primary = self.review(17 + index)
+            damaged = fetch(primary["task_id"])
+            execution = damaged["report"]["execution"]
+            if issue == "partial":
+                execution["coverage"]["status"] = "partial"
+            else:
+                execution["revision"]["diff_sha256"] = "0"*64
+
+            def read(task_id, tenant_id=None):
+                return damaged if task_id == primary["task_id"] else fetch(task_id, tenant_id)
+
+            with patch.object(self.store, "get", side_effect=read):
+                self.run_shadow(primary)
+            state = self.store.get_deployment("default", "llm-review")
+            self.assertEqual((state["status"], state["shadow_samples"], state["samples"]), ("running", 0, 0))
+        observations = self.store.list_release_observations("default", "llm-review")
+        self.assertEqual(len(observations), 2)
+        self.assertTrue(all(row["primary"]["regressions"] for row in observations))
+        self.run_shadow(self.review(20))
+        self.assertEqual(self.store.get_deployment("default", "llm-review")["status"], "promoted")
+
     def test_shadow_is_atomic_and_cannot_touch_publication_or_human_cases(self):
         self.configure()
         primary = self.review()

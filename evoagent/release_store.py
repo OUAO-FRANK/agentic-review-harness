@@ -35,7 +35,7 @@ class ReleaseStore(Records):
                 created_at TEXT NOT NULL
             )""")
 
-    def configure(self, tenant, skill, config):
+    def configure(self, tenant, skill, config, *, actor=None, local_only=False):
         with self.connect() as conn:
             self.lock_scope(conn, f"rollout:{tenant}:{skill}")
             for lane in ("stable", "candidate"):
@@ -49,6 +49,9 @@ class ReleaseStore(Records):
                     WHERE tenant_id=? AND skill_name=? AND version=?""", (tenant, skill, version)).fetchone()
                 if lane in config and previous["manifest"] != manifest:
                     raise ValueError("a registered review version is immutable")
+                bound = json.loads(previous["manifest"])
+                if local_only and (bound.get("profile", "local") != "local" or "model" in bound):
+                    raise ValueError("a local-only service cannot activate a model")
             self._sql(conn, """INSERT INTO deployments
                 (tenant_id,skill_name,stable_version,candidate_version,canary_percent,shadow_percent,
                  max_error_rate,min_samples,status,samples,errors,updated_at,max_disagreement_rate,auto_promote)
@@ -67,6 +70,11 @@ class ReleaseStore(Records):
                 ON CONFLICT(tenant_id,skill_name) DO UPDATE SET generation=excluded.generation,
                 original_version=excluded.original_version,cost_limit=excluded.cost_limit""",
                 (tenant, skill, uuid.uuid4().hex, config.get("stable_version"), config.get("max_candidate_cost_usd")))
+            active = self._read(conn, tenant, skill)
+            if actor:
+                self.write_audit(conn, tenant, actor, "deployment.configure", skill,
+                                 {**config, "generation": active["generation"]})
+            return active
 
     def _read(self, conn, tenant, skill):
         row = self._sql(conn, """SELECT d.*,g.generation,g.original_version,g.cost_limit,
@@ -95,13 +103,15 @@ class ReleaseStore(Records):
             shadow_percent=0,updated_at=? WHERE tenant_id=? AND skill_name=?""",
             (state, version, _now(), tenant, skill))
 
-    def rollback(self, tenant, skill, generation):
+    def rollback(self, tenant, skill, generation, *, actor=None):
         with self.connect() as conn:
             self.lock_scope(conn, f"rollout:{tenant}:{skill}")
             rollout = self._read(conn, tenant, skill)
             if not rollout or not generation or generation != rollout["generation"]:
                 raise ValueError("deployment generation changed")
             self._finish(conn, tenant, skill, "rolled_back", rollout["original_version"])
+            if actor:
+                self.write_audit(conn, tenant, actor, "deployment.rollback", skill, {"generation": generation})
             return self._read(conn, tenant, skill)
 
     def observe(self, tenant, skill, failed, *, generation=None, task_id=None, comparison=None):
@@ -117,6 +127,7 @@ class ReleaseStore(Records):
                 if not new.rowcount:
                     return rollout
             difference = 0
+            comparable = False
             if comparison:
                 primary, candidate, lane, difference = comparison
                 self._sql(conn, """INSERT INTO release_observations
@@ -124,10 +135,15 @@ class ReleaseStore(Records):
                      candidate_failed,created_at) VALUES (?,?,?,?,?,?,?,?,?)""",
                     (tenant, skill, task_id, lane, json.dumps(primary), json.dumps(candidate),
                      difference, int(failed), _now()))
+                # A partial or expired baseline can neither validate nor refute a candidate.
+                # A candidate failure still counts against its own error budget.
+                comparable = not primary.get("regressions")
+                if not comparable and not failed:
+                    return rollout
             self._sql(conn, """UPDATE deployments SET samples=samples+1,errors=errors+?,
                 shadow_samples=shadow_samples+?,disagreements=disagreements+?,updated_at=?
                 WHERE tenant_id=? AND skill_name=?""",
-                (int(failed), int(bool(comparison)), int(difference > 0), _now(), tenant, skill))
+                (int(failed), int(comparable), int(comparable and difference > 0), _now(), tenant, skill))
             current = self._read(conn, tenant, skill)
             if current["samples"] < current["min_samples"]:
                 return current
