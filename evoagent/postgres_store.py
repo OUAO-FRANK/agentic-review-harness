@@ -8,6 +8,7 @@ import hashlib
 import json
 from typing import Any, Dict, Optional
 
+from . import schema
 from .dispatch import DispatchStore
 from .governance import DataPolicy
 from .repairs import RepairStore
@@ -154,6 +155,7 @@ class PostgresTaskStore:
                 ON agent_memories(tenant_id,repository,scope,created_at)""",
         ]
         with self._connect() as conn:
+            previous = schema.begin(conn, postgres=True)
             with conn.cursor() as cur:
                 for statement in statements:
                     cur.execute(statement)
@@ -168,6 +170,7 @@ class PostgresTaskStore:
             self.inbox.initialize(conn)
             self.updates.initialize(conn)
             self.review_revisions.initialize(conn)
+            schema.finish(conn, previous, postgres=True)
 
     def create(
         self, task_id: str, repository: str, pull_request: Optional[int],

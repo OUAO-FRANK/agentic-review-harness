@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, Optional
 
+from . import schema
 from .dispatch import DispatchStore
 from .governance import DataPolicy
 from .repairs import RepairStore
@@ -57,6 +58,7 @@ class TaskStore:
 
     def _init(self) -> None:
         with self._connection() as conn:
+            previous = schema.begin(conn)
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS tasks (
                     id TEXT PRIMARY KEY,
@@ -345,6 +347,7 @@ class TaskStore:
                 "CREATE INDEX IF NOT EXISTS idx_agent_memories_lookup "
                 "ON agent_memories(tenant_id, repository, scope, created_at)"
             )
+            schema.finish(conn, previous)
 
     @staticmethod
     def _ensure_column(conn: sqlite3.Connection, table: str, column: str, declaration: str) -> None:
