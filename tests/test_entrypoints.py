@@ -13,6 +13,50 @@ from test_operations import local_settings
 
 
 class EntrypointTests(unittest.TestCase):
+    def test_fresh_service_can_run_an_offline_review_with_the_documented_defaults(self):
+        from evoagent.config import Settings
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        settings = Settings.from_env({"EVOAGENT_DB_PATH": str(root / "local.db")})
+        with patch("evoagent.service.JsonChatClient", side_effect=AssertionError("network")):
+            service = ReviewService(settings)
+            self.addCleanup(service.close)
+            self.assertTrue(service.readiness()["ready"])
+            run = service.create_review("example/repo", FULL)
+            self.assertEqual(run["state"], "SUCCESS")
+            self.assertEqual(run["report"]["execution"]["profile"], "local")
+            self.assertEqual(run["report"]["execution"]["llm_calls"], 0)
+
+    def test_doctor_rejects_unrunnable_roles_missing_models_and_invalid_policy(self):
+        for values, reason in [
+            ({"EVOAGENT_REVIEW_ENGINE": "agentic"}, "configured model"),
+            ({"EVOAGENT_REVIEW_ENGINE": "other"}, "engine"),
+            ({"EVOAGENT_REVIEW_PROFILE": "unknown"}, "profile"),
+            ({"EVOAGENT_REVIEW_PROFILE": "evidence"}, "configured model"),
+            ({"EVOAGENT_PROCESS_ROLE": "worker"}, "Redis"),
+            ({"EVOAGENT_PROCESS_ROLE": "publisher"}, "auto_post_review"),
+            ({"EVOAGENT_REVIEW_POLICY": "missing-example-policy.json"}, "policy"),
+            ({"EVOAGENT_AUTH_REQUIRED": "truthy"}, "EVOAGENT_AUTH_REQUIRED"),
+            ({"EVOAGENT_LLM_INPUT_COST_PER_MILLION": "nan"}, "prices"),
+            ({"EVOAGENT_LLM_OUTPUT_COST_PER_MILLION": "inf"}, "prices"),
+        ]:
+            with self.subTest(settings=values):
+                errors = io.StringIO()
+                self.assertEqual(main(["doctor"], environ=values, stdout=io.StringIO(), stderr=errors), 1)
+                self.assertIn(reason, errors.getvalue())
+
+    def test_explicit_local_engine_ignores_remote_config_and_custom_provider_stays_agentic(self):
+        from evoagent.config import Settings
+
+        values = {"EVOAGENT_LLM_BASE_URL": "https://example.invalid",
+                  "EVOAGENT_LLM_API_KEY": "fixture", "EVOAGENT_LLM_MODEL": "offline-example"}
+        self.assertEqual(Settings.from_env(values).review_engine, "agentic")
+        values.update(EVOAGENT_REVIEW_ENGINE="local")
+        stdout = io.StringIO()
+        self.assertEqual(main(["doctor"], environ=values, stdout=stdout), 0)
+        self.assertIn("provider: local", stdout.getvalue())
+        self.assertNotIn("fixture", stdout.getvalue())
+
     def test_local_cli_preserves_size_limits_and_ignores_ambient_deployment(self):
         import os
         ambient = {**os.environ, "EVOAGENT_DATABASE_URL": "not-a-live-db", "EVOAGENT_REDIS_URL": "invalid",

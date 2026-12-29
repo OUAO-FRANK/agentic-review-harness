@@ -54,18 +54,7 @@ class ReviewService:
         self.settings = settings
         self.role = settings.process_role
         self.policies = Policies.load(settings.policy_file)
-        if self.role not in ("all", "api", "worker", "publisher"):
-            raise ValueError("Invalid process role")
-        if self.role in ("api", "worker") and not settings.redis_url:
-            raise ValueError("Split review roles require a shared Redis queue")
-        if self.role == "publisher" and not settings.auto_post_review:
-            raise ValueError("Publisher role requires auto_post_review")
-        settings.validate_evolution()
-        if settings.review_profile not in ("classic", "evidence"):
-            raise ValueError("Unknown review profile")
-        if settings.review_engine not in ("agentic", "local"):
-            raise ValueError("Unknown review engine")
-        self.llm_config = settings.resolved_llm() if settings.review_engine == "agentic" else {}
+        self.llm_config = settings.review_configuration()
         self.store = create_store(settings.database_url, settings.db_path)
         self.memory = MemoryManager(
             self.store, settings.memory_enabled, settings.memory_recall_limit,

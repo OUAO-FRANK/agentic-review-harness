@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Mapping, Optional, Sequence, TextIO
 
 from evoagent.config import Settings
+from evoagent.review.policy import Policies
 from evoagent.diff_parser import iter_diff_lines, parse_unified_diff
 from .review import ChangePlanner, ChangeSet
 
@@ -19,8 +20,11 @@ def _doctor(
 ) -> int:
     try:
         settings = Settings.from_env(environ)
-        settings.validate_evolution()
-        resolved_llm = settings.resolved_llm()
+        resolved_llm = settings.review_configuration()
+        Policies.load(settings.policy_file)
+    except OSError:
+        print("doctor: error: cannot read the configured review policy file", file=stderr)
+        return 1
     except (TypeError, ValueError) as exc:
         print("doctor: error: %s" % exc, file=stderr)
         return 1
@@ -31,6 +35,8 @@ def _doctor(
     github_ready = _github_diagnostics(settings, stdout) if github else True
     print("status: %s" % ("ok" if github_ready else "error"), file=stdout)
     print("provider: %s" % provider, file=stdout)
+    print("engine: %s" % settings.review_engine, file=stdout)
+    print("role: %s" % settings.process_role, file=stdout)
     print("database: %s" % database, file=stdout)
     print("queue: %s" % queue, file=stdout)
     return 0 if github_ready else 1

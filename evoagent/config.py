@@ -1,8 +1,8 @@
+import math
 import os
 import re
 from dataclasses import dataclass
 from typing import Dict, Iterable, Mapping, Optional
-
 
 from diffledger.resources import resource_directory
 
@@ -44,6 +44,13 @@ def load_dotenv(paths: Optional[Iterable[str]] = None, *, target=None) -> None:
             if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
                 value = value[1:-1]
             target.setdefault(key, value)
+
+
+def _provider(name, base_url, api_key, model):
+    provider = name.strip().lower()
+    if provider in {"", "local", "none"}:
+        return "custom" if base_url or api_key or model else "local"
+    return provider
 
 
 @dataclass(frozen=True)
@@ -126,12 +133,9 @@ class Settings:
 
     def resolved_llm(self) -> Dict[str, object]:
         """Resolve a named provider to the existing OpenAI-compatible transport."""
-        provider = self.llm_provider.strip().lower()
-        if provider in {"", "local", "none"}:
-            if self.llm_base_url or self.llm_api_key or self.llm_model:
-                provider = "custom"
-            else:
-                return {}
+        provider = _provider(self.llm_provider, self.llm_base_url, self.llm_api_key, self.llm_model)
+        if provider == "local":
+            return {}
 
         if provider == "deepseek":
             api_key = self.deepseek_api_key or self.llm_api_key
@@ -194,6 +198,21 @@ class Settings:
             }
         raise ValueError("unsupported EVOAGENT_LLM_PROVIDER: %s" % self.llm_provider)
 
+    def review_configuration(self) -> Dict[str, object]:
+        """Check the same deployment assumptions at startup and in doctor."""
+        self.validate_evolution()
+        if self.process_role not in ("all", "api", "worker", "publisher"):
+            raise ValueError("Invalid process role")
+        if self.process_role in ("api", "worker") and not self.redis_url:
+            raise ValueError("Split review roles require a shared Redis queue")
+        if self.process_role == "publisher" and not self.auto_post_review:
+            raise ValueError("Publisher role requires auto_post_review")
+        if self.review_profile not in ("classic", "evidence"):
+            raise ValueError("Unknown review profile")
+        if self.review_engine not in ("agentic", "local"):
+            raise ValueError("Unknown review engine")
+        return self.resolved_llm() if self.review_engine == "agentic" else {}
+
     def validate_evolution(self) -> None:
         if self.eval_min_cases > self.eval_max_cases:
             raise ValueError("EVOAGENT_EVAL_MIN_CASES cannot exceed EVOAGENT_EVAL_MAX_CASES")
@@ -211,8 +230,9 @@ class Settings:
             raise ValueError("bootstrap admin username and password must be configured together")
         if not 0.0 <= self.alert_failure_rate <= 1.0:
             raise ValueError("EVOAGENT_ALERT_FAILURE_RATE must be between 0 and 1")
-        if self.llm_input_cost_per_million < 0 or self.llm_output_cost_per_million < 0:
-            raise ValueError("LLM token prices cannot be negative")
+        prices = self.llm_input_cost_per_million, self.llm_output_cost_per_million
+        if not all(math.isfinite(price) and price >= 0 for price in prices):
+            raise ValueError("LLM token prices must be finite and non-negative")
         if self.evaluation_min_public_prs < 300:
             raise ValueError("EVOAGENT_EVALUATION_MIN_PUBLIC_PRS must be at least 300")
 
@@ -230,13 +250,28 @@ class Settings:
             return value
 
         def _bool(name: str, default: bool = False) -> bool:
-            return get(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
+            value = get(name, str(default)).strip().lower()
+            if value in {"1", "true", "yes", "on"}:
+                return True
+            if value in {"0", "false", "no", "off"}:
+                return False
+            raise ValueError(f"{name} must be a boolean")
 
         def _non_negative_int(name: str, default: int) -> int:
             value = int(get(name, str(default)))
             if value < 0:
                 raise ValueError("%s must be non-negative" % name)
             return value
+
+        provider = get("EVOAGENT_LLM_PROVIDER", "local")
+        profile = get("EVOAGENT_REVIEW_PROFILE", "classic")
+        base_url = get("EVOAGENT_LLM_BASE_URL", "").rstrip("/")
+        api_key = get("EVOAGENT_LLM_API_KEY", "")
+        model = get("EVOAGENT_LLM_MODEL", "")
+        local = _provider(provider, base_url, api_key, model) == "local"
+        engine = get("EVOAGENT_REVIEW_ENGINE", "local" if local and profile != "evidence" else "agentic")
+        if engine == "agentic" and local:
+            raise ValueError("agentic review requires a configured model")
 
         return cls(
             host=get("EVOAGENT_HOST", "127.0.0.1"),
@@ -245,9 +280,9 @@ class Settings:
             max_diff_bytes=_int("EVOAGENT_MAX_DIFF_BYTES", 1024 * 1024),
             max_steps=_int("EVOAGENT_MAX_STEPS", 8),
             timeout_seconds=_int("EVOAGENT_TIMEOUT_SECONDS", 120),
-            llm_base_url=get("EVOAGENT_LLM_BASE_URL", "").rstrip("/"),
-            llm_api_key=get("EVOAGENT_LLM_API_KEY", ""),
-            llm_model=get("EVOAGENT_LLM_MODEL", ""),
+            llm_base_url=base_url,
+            llm_api_key=api_key,
+            llm_model=model,
             github_webhook_secret=get("EVOAGENT_GITHUB_WEBHOOK_SECRET", ""),
             github_token=get("EVOAGENT_GITHUB_TOKEN", ""),
             auto_post_review=_bool("EVOAGENT_AUTO_POST_REVIEW"),
@@ -264,7 +299,7 @@ class Settings:
             github_app_slug=get("EVOAGENT_GITHUB_APP_SLUG", ""),
             github_private_key_path=get("EVOAGENT_GITHUB_PRIVATE_KEY_PATH", ""),
             public_base_url=get("EVOAGENT_PUBLIC_BASE_URL", "http://127.0.0.1:8080").rstrip("/"),
-            llm_provider=get("EVOAGENT_LLM_PROVIDER", "local"),
+            llm_provider=provider,
             deepseek_api_key=get("EVOAGENT_DEEPSEEK_API_KEY", ""),
             openrouter_api_key=get("EVOAGENT_OPENROUTER_API_KEY", ""),
             openrouter_site_url=get("EVOAGENT_OPENROUTER_SITE_URL", ""),
@@ -284,8 +319,8 @@ class Settings:
             session_ttl_seconds=_int("EVOAGENT_SESSION_TTL_SECONDS", 3600),
             webhook_max_age_seconds=_int("EVOAGENT_WEBHOOK_MAX_AGE_SECONDS", 600),
             queue_max_attempts=_int("EVOAGENT_QUEUE_MAX_ATTEMPTS", 3),
-            review_engine=get("EVOAGENT_REVIEW_ENGINE", "agentic"),
-            review_profile=get("EVOAGENT_REVIEW_PROFILE", "classic"),
+            review_engine=engine,
+            review_profile=profile,
             policy_file=get("EVOAGENT_REVIEW_POLICY", ""),
             github_context=_bool("EVOAGENT_GITHUB_CONTEXT", False),
             process_role=get("EVOAGENT_PROCESS_ROLE", "all"),
