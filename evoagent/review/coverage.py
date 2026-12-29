@@ -5,7 +5,7 @@ from hashlib import sha256
 import re
 
 from diffledger import __version__
-from ..diff_parser import file_header_path, iter_diff_lines, parse_unified_diff
+from ..diff_parser import decode_git_path, file_header_path, iter_diff_lines, parse_unified_diff
 from ..models import ReviewReport
 from .planner import ChangePlanner
 
@@ -51,9 +51,9 @@ def inventory(diff):
             section["removed"] += int(row.startswith("-"))
         elif kind == "metadata" and section:
             if row.startswith("rename from "):
-                section["previous"] = file_header_path("--- " + row[12:])
+                section["previous"] = decode_git_path(row[12:])
             elif row.startswith("rename to "):
-                section.update(path=file_header_path("+++ " + row[10:]), kind="rename")
+                section.update(path=decode_git_path(row[10:]), kind="rename")
             else:
                 section["kind"] = "binary"
     return entries
@@ -116,7 +116,8 @@ def describe(report, diff, options):
     }
     execution["revision"] = revision
     if report.reviewer == "local-rules":
-        report.run_mode = {"requested": "local", "effective": "local", "model_configured": False}
+        report.run_mode.setdefault("requested", "local")
+        report.run_mode.update(effective="local", model_configured=False)
         execution.update(llm_calls=0, total_tokens=0, cost_usd=0)
     failures = list(execution.get("coverage_gaps", []))
     if any(a.get("status") == "failed" for a in report.collaboration.get("worker_results", [])):
@@ -138,8 +139,16 @@ def local_report(diff, options):
     from ..harness import ReviewHarness
     from ..reviewer import LocalRuleReviewer
 
-    parsed = parse_unified_diff(diff)
-    findings = LocalRuleReviewer().review(diff, parsed)
+    from .policy import Policies
+    from .workspace import Workspace
+
+    repository = options.get("repository", "local")
+    policy = Policies.load(options.get("policy")).resolve(options.get("tenant", "default"), repository)
+    workspace = Workspace.prepare(policy, diff, options)
+    parsed = parse_unified_diff(workspace.diff)
+    findings = LocalRuleReviewer().review(workspace.diff, parsed)
     risk = ReviewHarness._risk(findings)
     summary = ReviewHarness._summary(findings, len(parsed.files), risk)
-    return describe(ReviewReport("local", None, summary, risk, findings, parsed.files), diff, options)
+    report = ReviewReport(repository, None, summary, risk, findings, parsed.files)
+    workspace.annotate(report, options)
+    return describe(report, diff, options)

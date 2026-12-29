@@ -22,14 +22,19 @@ _NO_NEWLINE = "\\ No newline at end of file"
 
 def file_header_path(header: str) -> str:
     """Return the repository path from a --- or +++ header, retaining /dev/null."""
-    value = header[4:].split("\t", 1)[0]
+    value = decode_git_path(header[4:].split("\t", 1)[0])
+    return value.removeprefix("a/" if header.startswith("--- ") else "b/")
+
+
+def decode_git_path(value: str) -> str:
+    """Decode a Git-quoted path without dropping a real directory named a or b."""
     if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
         try:
             value = codecs.escape_decode(value[1:-1].encode("utf-8"))[0].decode("utf-8")
         except (ValueError, UnicodeError):
             # Keep Git's printable spelling when the filename is not UTF-8 text.
             return value
-    return value.removeprefix("a/" if header.startswith("--- ") else "b/")
+    return value
 
 
 def iter_diff_lines(diff: str, *, strict: bool = False, metadata: bool = False) -> Iterator[tuple[str, str]]:

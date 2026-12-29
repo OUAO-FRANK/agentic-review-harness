@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -12,7 +11,7 @@ import tempfile
 import shlex
 import time
 import tokenize
-from typing import Any, Dict, Iterable, List, Optional, Set
+from typing import Any, Dict, Iterable, Optional, Set
 
 from .diff_parser import ParsedDiff
 from .runtime import AgentTool, ToolRegistry
@@ -55,9 +54,10 @@ class RepositoryToolSuite:
     def __init__(
         self, root: str, diff: str, parsed: ParsedDiff,
         ledger: Optional[ExecutionLedger] = None,
-        test_command: str = "",
+        test_command: str = "", *, sources=None,
     ):
-        candidate = os.path.abspath(root) if root else ""
+        self.sources = sources
+        candidate = os.path.abspath(root) if root and sources is None else ""
         self.root = candidate if candidate and os.path.isdir(candidate) else ""
         self.diff = diff
         self.parsed = parsed
@@ -66,7 +66,7 @@ class RepositoryToolSuite:
 
     @property
     def repository_available(self) -> bool:
-        return bool(self.root)
+        return bool(self.root or self.sources)
 
     def _safe_path(self, relative: str) -> str:
         if not self.root:
@@ -77,7 +77,16 @@ class RepositoryToolSuite:
             raise ValueError("path escapes repository root")
         return target
 
+    def _read(self, path: str) -> str:
+        if self.sources is not None:
+            if path not in self.sources:
+                raise ValueError("file unavailable in review snapshot")
+            return self.sources[path]
+        return Path(self._safe_path(path)).read_text(encoding="utf-8", errors="replace")
+
     def _files(self) -> Iterable[str]:
+        if self.sources is not None:
+            return self.sources.keys()
         if not self.root:
             return []
         values = []
@@ -108,12 +117,11 @@ class RepositoryToolSuite:
         hits = []
         for relative in self._files():
             try:
-                with open(self._safe_path(relative), "r", encoding="utf-8", errors="replace") as handle:
-                    for number, line in enumerate(handle, 1):
-                        if query.lower() in line.lower():
-                            hits.append({"path": relative, "line": number, "content": line.rstrip()[:500]})
-                            if len(hits) >= max(1, min(int(limit), 200)):
-                                return _evidence("search_repository", hits)
+                for number, line in enumerate(self._read(relative).splitlines(), 1):
+                    if query.lower() in line.lower():
+                        hits.append({"path": relative, "line": number, "content": line.rstrip()[:500]})
+                        if len(hits) >= max(1, min(int(limit), 200)):
+                            return _evidence("search_repository", hits)
             except OSError:
                 continue
         return _evidence("search_repository", hits)
@@ -132,9 +140,7 @@ class RepositoryToolSuite:
     def read_file(self, path: str, start_line: int = 1, end_line: int = 240) -> dict:
         start = max(1, int(start_line))
         end = min(max(start, int(end_line)), start + 499)
-        target = self._safe_path(path)
-        with open(target, "r", encoding="utf-8", errors="replace") as handle:
-            lines = handle.readlines()
+        lines = self._read(path).splitlines(keepends=True)
         payload = {
             "path": str(path), "start_line": start, "end_line": min(end, len(lines)),
             "content": "".join(lines[start - 1:end])[:40_000],
@@ -161,8 +167,7 @@ class RepositoryToolSuite:
             if not relative.endswith(".py"):
                 continue
             try:
-                target = self._safe_path(relative)
-                source = Path(target).read_text(encoding="utf-8", errors="replace")
+                source = self._read(relative)
                 tree = ast.parse(source, filename=relative)
             except (OSError, SyntaxError):
                 continue
@@ -214,9 +219,7 @@ class RepositoryToolSuite:
             parts = set(relative.split("/"))
             if Path(relative).name in CONFIG_NAMES or parts.intersection({".github", "config", "permissions"}):
                 try:
-                    content = Path(self._safe_path(relative)).read_text(
-                        encoding="utf-8", errors="replace"
-                    )[:20_000]
+                    content = self._read(relative)[:20_000]
                 except OSError:
                     continue
                 selected.append({"path": relative, "content": content})
@@ -225,8 +228,7 @@ class RepositoryToolSuite:
         return _evidence("read_project_controls", selected)
 
     def ast_analyze(self, path: str) -> dict:
-        target = self._safe_path(path)
-        source = Path(target).read_text(encoding="utf-8", errors="replace")
+        source = self._read(path)
         if str(path).endswith(".py"):
             try:
                 tree = ast.parse(source, filename=str(path))
@@ -256,7 +258,9 @@ class RepositoryToolSuite:
         })
 
     def git_context(self, path: str, line: int = 1) -> dict:
-        target = self._safe_path(path)
+        if self.sources is not None:
+            return _evidence("git_context", {"available": False, "path": path})
+        self._safe_path(path)
         if not os.path.isdir(os.path.join(self.root, ".git")) or not shutil.which("git"):
             return _evidence("git_context", {"available": False, "path": path})
         commands = [

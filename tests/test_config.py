@@ -15,7 +15,7 @@ class DotenvTests(unittest.TestCase):
             handle.write("invalid line\n")
             path = handle.name
         try:
-            with patch.dict(os.environ, {}, clear=True):
+            with patch.object(os, "environ", {}):
                 load_dotenv([path])
                 self.assertEqual("deepseek", os.environ["EVOAGENT_LLM_PROVIDER"])
                 self.assertEqual("test-key", os.environ["EVOAGENT_DEEPSEEK_API_KEY"])
@@ -27,8 +27,19 @@ class DotenvTests(unittest.TestCase):
             handle.write("EVOAGENT_LLM_PROVIDER=deepseek\n")
             path = handle.name
         try:
-            with patch.dict(os.environ, {"EVOAGENT_LLM_PROVIDER": "custom"}, clear=True):
+            with patch.object(os, "environ", {"EVOAGENT_LLM_PROVIDER": "custom"}):
                 load_dotenv([path])
                 self.assertEqual("custom", os.environ["EVOAGENT_LLM_PROVIDER"])
         finally:
             os.unlink(path)
+
+    def test_doctor_reads_only_the_supplied_mapping_without_mutating_the_environment(self):
+        import io
+        from diffledger.cli import main
+        from evoagent.config import Settings
+
+        isolated = Settings.from_env({"EVOAGENT_PORT": "9090", "EVOAGENT_GITHUB_CONTEXT": "true"})
+        self.assertEqual(isolated.port, 9090)
+        self.assertTrue(isolated.github_context)
+        with patch.object(os.environ, "clear", side_effect=AssertionError("global mutation")):
+            self.assertEqual(main(["doctor"], environ={}, stdout=io.StringIO()), 0)

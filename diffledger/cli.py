@@ -2,13 +2,11 @@
 
 import argparse
 import json
-import os
 import re
 import sys
-from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
-from typing import Iterator, Mapping, Optional, Sequence, TextIO
+from typing import Mapping, Optional, Sequence, TextIO
 
 from evoagent.config import Settings
 from evoagent.diff_parser import iter_diff_lines, parse_unified_diff
@@ -16,30 +14,14 @@ from .review import ChangePlanner, ChangeSet
 from evoagent.reviewer import LocalRuleReviewer
 
 
-@contextmanager
-def _environment(values: Optional[Mapping[str, str]]) -> Iterator[None]:
-    if values is None:
-        yield
-        return
-    original = dict(os.environ)
-    os.environ.clear()
-    os.environ.update(values)
-    try:
-        yield
-    finally:
-        os.environ.clear()
-        os.environ.update(original)
-
-
 def _doctor(
     environ: Optional[Mapping[str, str]], stdout: TextIO, stderr: TextIO,
     github: bool = False,
 ) -> int:
     try:
-        with _environment(environ):
-            settings = Settings.from_env()
-            settings.validate_evolution()
-            resolved_llm = settings.resolved_llm()
+        settings = Settings.from_env(environ)
+        settings.validate_evolution()
+        resolved_llm = settings.resolved_llm()
     except (TypeError, ValueError) as exc:
         print("doctor: error: %s" % exc, file=stderr)
         return 1
@@ -244,6 +226,9 @@ def main(
     review.add_argument("--detailed", action="store_true", help="include revision identity and coverage")
     review.add_argument("--base-sha", type=_commit_sha)
     review.add_argument("--head-sha", type=_commit_sha)
+    review.add_argument("--repository", default="local")
+    review.add_argument("--tenant", default="default")
+    review.add_argument("--policy", help="operator policy JSON with repository checkout bindings")
     plan.add_argument("--base-sha", required=True, type=_commit_sha, help="base commit of the diff")
     plan.add_argument("--head-sha", required=True, type=_commit_sha, help="head commit of the diff")
     defaults = ChangePlanner()
@@ -280,7 +265,10 @@ def main(
         if not inventory(diff) or bool(args.base_sha) != bool(args.head_sha):
             return _diff_error("review", "invalid-diff", "Supply a unified diff and either both revisions or neither",
                                args.format, output, error)
-        report = local_report(diff, vars(args)).to_dict()
+        try:
+            report = local_report(diff, vars(args)).to_dict()
+        except (ValueError, OSError) as exc:
+            return _diff_error("review", "invalid-policy", str(exc), args.format, output, error)
         if args.format == "json":
             _json_output(report, output)
         else:

@@ -57,3 +57,9 @@ class ReviewCoverageTests(unittest.TestCase):
                 if diff != ADDED:
                     self.assertEqual(report["risk"], "unknown")
                     self.assertNotIn("no actionable issue", report["summary"])
+
+    def test_rename_preserves_real_directories_named_a_and_b(self):
+        from evoagent.review.coverage import inventory
+        change = RENAME.replace("rename from first", "rename from a/first").replace(
+            "rename to last", "rename to b/last")
+        self.assertEqual(inventory(change), [{"kind": "rename", "previous": "a/first.py", "path": "b/last.py"}])

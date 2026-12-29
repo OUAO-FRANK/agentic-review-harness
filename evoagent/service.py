@@ -23,6 +23,8 @@ from .observability import AlertManager, Observability
 from .postgres_store import create_store
 from .publication_outbox import PublicationWorker
 from .review.incremental import StalePullRequest, normalize_sha, pull_revision, revision_task_id, select_diff
+from .review.policy import Policies
+from .review.workspace import Workspace
 from .reviewer import (
     LocalRuleReviewer, OpenAICompatibleReviewer, ReliabilityRuleReviewer, SecurityRuleReviewer,
 )
@@ -46,6 +48,7 @@ class ReviewService:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.role = settings.process_role
+        self.policies = Policies.load(settings.policy_file)
         if self.role not in ("all", "api", "worker", "publisher"):
             raise ValueError("Invalid process role")
         if self.role in ("api", "worker") and not settings.redis_url:
@@ -308,7 +311,8 @@ class ReviewService:
         else:
             RunMode.parse(mode)
         self._require_agentic_model()
-        self._validate_repository_root(repository_root)
+        if repository_root and repository_root != self.policies.resolve(tenant_id, repository).checkout:
+            raise ValueError("repository_root must be bound by operator policy")
         self._validate_enabled_agents(enabled_agents)
         self._validate_enabled_skills(enabled_skills, tenant_id)
         self._authorize_repository(tenant_id, repository)
@@ -353,6 +357,7 @@ class ReviewService:
         return self.store.create(task_id, repository, pull_request, {
             **options,
             "source": source,
+            "policy_version": self.policies.resolve(tenant_id, repository).version,
             "release_lane": assignment["lane"], "shadow": assignment["shadow"],
             "mode": self.settings.review_engine,
         }, tenant_id, revision=revision, diff=diff, queued=queued)
@@ -442,6 +447,7 @@ class ReviewService:
         diff = self.store.get_task_payload(task_id)
         if diff is None and diff_url:
             diff = self._capture_review_diff(task, diff_url, installation_id)
+            task = self.store.get(task_id, task["tenant_id"])
         if diff is None:
             raise PermanentTaskError("task payload no longer exists")
 
@@ -465,9 +471,15 @@ class ReviewService:
             with self.observability.span(
                 span_name, task_id, task_id=task_id, tenant_id=tenant_id, repository=repository,
             ), metrics.timer("review_duration"):
+                policy = self.policies.resolve(tenant_id, repository)
+                github = None
+                if self.settings.github_context and options.get("github_revision") and not policy.checkout:
+                    github = self.github_client_for_installation(options.get("installation_id"))
+                workspace = Workspace.prepare(policy, diff, options, github=github,
+                                              endpoint=self.llm_config.get("base_url", ""))
                 report = self.harness.run(
                     task_id, repository, pull_request, diff, tenant_id,
-                    publication=publication, finding_head=finding_head,
+                    publication=publication, finding_head=finding_head, workspace=workspace,
                 )
         except Exception:
             metrics.inc("reviews_failed_total")
@@ -673,14 +685,6 @@ class ReviewService:
     def _authorize_repository(self, tenant_id: str, repository: str) -> None:
         if not self.store.repository_allowed(tenant_id, repository):
             raise PermissionError("repository is not authorized for this tenant")
-
-    @staticmethod
-    def _validate_repository_root(repository_root: str) -> None:
-        if not repository_root:
-            return
-        import os
-        if not os.path.isabs(repository_root) or not os.path.isdir(repository_root):
-            raise ValueError("repository_root must be an existing absolute directory")
 
     @staticmethod
     def _validate_enabled_agents(enabled_agents: Optional[list]) -> None:

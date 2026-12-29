@@ -4,7 +4,6 @@ from dataclasses import asdict
 import ast
 import hashlib
 import json
-import os
 import textwrap
 import threading
 import time
@@ -288,14 +287,14 @@ class AgenticReviewer(Reviewer):
 
     def review_with_context(
         self, task_id: str, diff: str, parsed: ParsedDiff,
-        repository: str = "", tenant_id: str = "default",
+        repository: str = "", tenant_id: str = "default", workspace=None,
     ) -> List[Finding]:
         """Run a review while making its transient memory scope available to roles."""
         with self._memory_scope_lock:
             self._memory_scopes[task_id] = (tenant_id, repository)
         try:
             return self._review_with_context(
-                task_id, diff, parsed, repository=repository, tenant_id=tenant_id,
+                task_id, diff, parsed, repository=repository, tenant_id=tenant_id, workspace=workspace,
             )
         finally:
             # Do not leave a stale tenant/repository binding behind when setup,
@@ -306,7 +305,7 @@ class AgenticReviewer(Reviewer):
 
     def _review_with_context(
         self, task_id: str, diff: str, parsed: ParsedDiff,
-        repository: str = "", tenant_id: str = "default",
+        repository: str = "", tenant_id: str = "default", workspace=None,
     ) -> List[Finding]:
         task = self.store.get(task_id, tenant_id) or {}
         task_input = task.get("input") or {}
@@ -318,10 +317,9 @@ class AgenticReviewer(Reviewer):
             resolution.effective.value, self.input_cost_per_million,
             self.output_cost_per_million,
         )
-        root = str(task_input.get("repository_root") or "")
-        if not root and os.path.isdir(repository):
-            root = repository
-        suite = RepositoryToolSuite(root, diff, parsed, ledger, self.review_test_command)
+        root = "" if workspace else str(task_input.get("repository_root") or "")
+        sources = workspace.snapshot.head if workspace else None
+        suite = RepositoryToolSuite(root, diff, parsed, ledger, self.review_test_command, sources=sources)
         enabled = set(task_input.get("enabled_agents") or self.enabled_roles)
         scanners = self.scanners + (
             list(self.scanner_provider(tenant_id)) if self.scanner_provider else []
@@ -331,6 +329,10 @@ class AgenticReviewer(Reviewer):
             for skill in (list(self.skill_provider(tenant_id)) if self.skill_provider else [])
         }
         requested_skills = [str(value) for value in task_input.get("enabled_skills") or []]
+        if workspace:
+            requested_skills = workspace.skills(requested_skills)
+            if any(d["skills"] is not None for d in workspace.decisions.values()):
+                available_skills = {s: skill for s, skill in available_skills.items() if s in requested_skills}
         unknown_skills = set(requested_skills).difference(available_skills)
         if unknown_skills:
             raise ValueError(
@@ -340,7 +342,10 @@ class AgenticReviewer(Reviewer):
         try:
             recalled = (
                 self.memory_manager.recall(tenant_id, repository, memory_query)
-                if self.memory_manager is not None else []
+                if self.memory_manager is not None and not (
+                    workspace and (workspace.policy.paths or workspace.policy.rules.get("local_only")
+                                   or workspace.policy.rules.get("exclude"))
+                ) else []
             )
         except Exception as exc:
             recalled = []
@@ -361,7 +366,7 @@ class AgenticReviewer(Reviewer):
             if groups is not None:
                 ledger.trace("review-pipeline", "planned", groups=len(groups))
                 worker_suite = RepositoryToolSuite(
-                    root, worker_diff, worker_parsed, ledger, self.review_test_command,
+                    root, worker_diff, worker_parsed, ledger, self.review_test_command, sources=sources,
                 )
             return self._agentic(
                 task_id, worker_diff, worker_parsed, worker_suite, ledger, enabled, scanners, memory_context,
@@ -370,7 +375,7 @@ class AgenticReviewer(Reviewer):
 
         findings, collaboration, components, gated = self.pipeline.run(
             diff, parsed, run_workers, self.gate, change,
-            repository_root=root if suite.repository_available else "",
+            repository_root=root, sources=sources,
         )
         ledger.trace("evidence-gate", "completed", **gated.checks)
         self._persist_task_memory(
