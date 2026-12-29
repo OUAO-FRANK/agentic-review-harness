@@ -99,6 +99,8 @@ class ReviewHarness:
                     span_factory=self._span,
                 )
                 report = self._report_from_dict(result["report"])
+            if self.store.is_cancelled(task_id):
+                raise TaskCancelled("Review cancelled")
             if diff:
                 if workspace:
                     workspace.annotate(report, options)

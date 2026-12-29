@@ -8,9 +8,10 @@ from pathlib import Path
 
 
 _LISTS = {"skills", "exclude", "local_only", "model_endpoints"}
-_LIMITS = {"retention_days", "max_tokens", "max_calls", "max_cost_usd",
-           "tenant_cost_per_day", "repository_cost_per_day", "max_queries",
-           "tenant_concurrency", "repository_concurrency", "reviews_per_minute"}
+CAPACITY = {"tenant_concurrency", "repository_concurrency", "reviews_per_minute",
+            "repository_reviews_per_minute"}
+_LIMITS = CAPACITY | {"retention_days", "max_tokens", "max_calls", "max_cost_usd",
+           "tenant_cost_per_day", "repository_cost_per_day", "max_queries"}
 _FLAGS = {"allow_export", "allow_repair", "allow_inline", "allow_checks"}
 
 
@@ -25,6 +26,9 @@ def _rules(data):
         if key in _LISTS:
             if not isinstance(value, list) or not all(isinstance(s, str) and s.strip() for s in value):
                 raise ValueError(f"{key} must be a list of nonempty strings")
+        elif key in CAPACITY:
+            if type(value) is not int or not 0 < value <= 2**31-1:
+                raise ValueError(f"{key} must be a positive integer")
         elif key in _FLAGS:
             if type(value) is not bool:
                 raise ValueError(f"{key} must be a boolean")
@@ -91,12 +95,14 @@ class Policies:
         _check(data, {"defaults", "tenants"})
         self.defaults = data.get("defaults", {})
         _rules(self.defaults)
+        self.scoped = bool(self.defaults.keys() & CAPACITY)
         self.tenants = data.get("tenants", {})
         if not isinstance(self.tenants, dict):
             raise ValueError("tenants must be an object")
         for tenant in self.tenants.values():
             _check(tenant, {"rules", "repositories"})
             _rules(tenant.get("rules", {}))
+            self.scoped |= bool(tenant.get("rules", {}).keys() & CAPACITY)
             repositories = tenant.get("repositories", {})
             if not isinstance(repositories, dict):
                 raise ValueError("repositories must be an object")
@@ -108,6 +114,7 @@ class Policies:
                                            or not Path(repo["checkout"]).is_absolute()):
                     raise ValueError("checkout must be absolute")
                 _rules(repo.get("rules", {}))
+                self.scoped |= bool(repo.get("rules", {}).keys() & CAPACITY)
                 if not isinstance(repo.get("paths", []), list):
                     raise ValueError("paths must be a list")
                 for entry in repo.get("paths", []):

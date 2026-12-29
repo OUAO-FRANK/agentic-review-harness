@@ -149,17 +149,19 @@ class ApiHandler(BaseHTTPRequestHandler):
         if principal is None:
             return
         if path == "/metrics":
-            stats = self.service.store.dispatch.stats(principal.tenant_id, self.settings.alert_window_seconds)
+            stats = self.service.operations(principal.tenant_id)
+            stats.update(model_calls_window=stats["usage"]["calls"], unknown_usage_window=stats["usage"]["unknown"],
+                         active_alert_count=len(stats["active_alerts"]))
             gauges = "".join(
                 f"# TYPE evoagent_{name} gauge\nevoagent_{name} {stats[name]}\n"
-                for name in ("queued", "oldest_queue_seconds", "running", "pending_publications")
+                for name in ("queued", "oldest_queue_seconds", "running", "pending_publications",
+                             "model_calls_window", "unknown_usage_window", "active_alert_count", "degraded_rate")
             )
             self._send_text(200, metrics.prometheus() + gauges, "text/plain; version=0.0.4; charset=utf-8")
             return
         if path == "/api/dashboard":
             self._send_json(200, {"stats": self.service.store.dashboard_stats(principal.tenant_id),
-                                  "operations": self.service.store.dispatch.stats(
-                                      principal.tenant_id, self.settings.alert_window_seconds),
+                                  "operations": self.service.operations(principal.tenant_id),
                                   "tasks": self.service.store.list_tasks(10, principal.tenant_id),
                                   "queue": self.service.queue.backend,
                                   "orchestrator": self.service.reviewer.name,

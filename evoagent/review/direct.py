@@ -1,6 +1,7 @@
 """A single direct pass followed by specific, independently checked source questions."""
 import json
 
+from ..runtime import RuntimeBudgetExceeded
 from .pipeline import _file_patches
 from .planner import ChangePlanner
 
@@ -69,10 +70,16 @@ def direct_review(client, workspace, parsed, ledger, skills, prompt_overlay, inp
         covered.append(path)
 
     def ask(role, data):
-        response = client.complete_json(
-            role, _SYSTEM + "\n" + prompt_overlay, json.dumps(data, ensure_ascii=False),
-            ledger, max_tokens=output_limit,
-        )
+        try:
+            response = ledger.call(
+                client, role, _SYSTEM + "\n" + prompt_overlay, json.dumps(data, ensure_ascii=False),
+                max_tokens=output_limit,
+            )
+        except RuntimeBudgetExceeded as exc:
+            gaps.append(str(exc))
+            if role == "direct":
+                covered.clear()
+            return []
         items = response.get("findings")
         if not isinstance(items, list):
             gaps.append("invalid-" + role + "-response")

@@ -19,6 +19,65 @@ TENANT = "tenant-a"
 
 
 class ReviewStorageContract:
+    def test_scoped_rate_and_capacity_are_checked_in_the_same_lease_transaction(self):
+        for task, repo in (("a", "org/A"), ("b", "org/a"), ("c", "org/b")):
+            self.store.create(task, repo, None, {"capacity": {"repository_reviews_per_minute": 1,
+                                                              "repository_concurrency": 1}}, TENANT, queued=True)
+        delivery = self.store.dispatch
+        self.assertTrue(delivery.reserve(5, scoped=True, now=10**10, task_id="a"))
+        self.assertIsNone(delivery.reserve(5, scoped=True, now=10**10+10, task_id="b"))
+        self.assertTrue(delivery.reserve(5, scoped=True, now=10**10+10, task_id="c"))
+        self.assertTrue(delivery.reserve(5, scoped=True, now=10**10+70, task_id="b"))
+
+    def test_cancel_wins_over_late_completion_and_usage_remains_visible(self):
+        from evoagent.runtime import RuntimeCancelled
+        self.store.create("cancel", REPOSITORY, 2, {}, TENANT)
+        self.store.request_cancel("cancel", TENANT)
+        with self.assertRaises(RuntimeCancelled):
+            self.store.succeed("cancel", ReviewReport(REPOSITORY, 2, "none", "low"),
+                               TraceEvent(2, TaskState.SUCCESS, "done", utc_now()),
+                               publication={"installation_id": None})
+        self.assertIsNone(self.store.get("cancel")["report"])
+        self.assertEqual(self.store.dispatch.stats(TENANT, 60)["pending_publications"], 0)
+        self.store.create("normal", REPOSITORY, 3, {}, TENANT)
+        self.store.succeed("normal", ReviewReport(REPOSITORY, 3, "none", "low",
+                           execution={"coverage": {"status": "partial"}}),
+                           TraceEvent(2, TaskState.SUCCESS, "done", utc_now()))
+        self.assertFalse(self.store.request_cancel("normal", TENANT))
+        self.assertEqual(self.store.usage.window(TENANT, 0)["degraded"], 1)
+
+    def test_cost_reservation_survives_restart_and_is_scoped_per_tenant_and_repository(self):
+        from evoagent.runtime import RuntimeBudgetExceeded
+        for name, tenant, repo in (("a", TENANT, "t/One"), ("b", TENANT, "t/one"),
+                                   ("c", TENANT, "t/two"), ("d", "other", "t/One")):
+            self.store.create(name, repo, None, {}, tenant)
+        rules = {"tenant_cost_per_day": 0.03, "repository_cost_per_day": 0.02}
+        self.store.usage.reserve("a", TENANT, "direct", 1, 300, 20_000_000, rules)
+        other = self.open_store()
+        with self.assertRaisesRegex(RuntimeBudgetExceeded, "repository-cost"):
+            other.usage.reserve("b", TENANT, "direct", 1, 300, 1, rules)
+        other.usage.reserve("c", TENANT, "direct", 1, 300, 10_000_000, rules)
+        with self.assertRaisesRegex(RuntimeBudgetExceeded, "tenant-cost"):
+            other.usage.reserve("a", TENANT, "direct", 2, 300, 1, rules)
+        other.usage.reserve("d", "other", "direct", 1, 300, 20_000_000, rules)
+        self.assertEqual(self.store.usage.summary("a", TENANT)["unknown"], 1)
+
+    def test_concurrent_database_connections_share_last_budget_slot(self):
+        from evoagent.runtime import RuntimeBudgetExceeded
+        self.store.create("shared", REPOSITORY, None, {}, TENANT)
+        peer = self.open_store()
+        gate = Barrier(2)
+
+        def request(store):
+            gate.wait(10)
+            try:
+                store.usage.reserve("shared", TENANT, "direct", 1, 100, None, {"max_calls": 1})
+                return True
+            except RuntimeBudgetExceeded:
+                return False
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sum(pool.map(request, [self.store, peer])), 1)
+
     def test_queue_intent_is_atomic_and_sync_tasks_are_not_reconciled(self):
         delivery = self.store.dispatch
         self.store.create("sync", REPOSITORY, 42, {}, TENANT)

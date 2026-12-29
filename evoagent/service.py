@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import time
 import re
 import uuid
 from typing import Any, Dict, Optional
@@ -23,7 +24,7 @@ from .observability import AlertManager, Observability
 from .postgres_store import create_store
 from .publication_outbox import PublicationWorker
 from .review.incremental import StalePullRequest, normalize_sha, pull_revision, revision_task_id, select_diff
-from .review.policy import Policies
+from .review.policy import CAPACITY, Policies
 from .review.diagnostics import import_sarif
 from .review.workspace import Workspace
 from .reviewer import (
@@ -160,7 +161,7 @@ class ReviewService:
         self.dispatcher = Dispatcher(
             self.store.dispatch, self.queue, settings.queue_lease_seconds,
             tenant_limit=settings.tenant_concurrency, repository_limit=settings.repository_concurrency,
-            per_minute=settings.tenant_reviews_per_minute,
+            per_minute=settings.tenant_reviews_per_minute, scoped=self.policies.scoped,
         )
         if self.role in ("all", "worker"):
             self.queue.start()
@@ -182,6 +183,19 @@ class ReviewService:
             except Exception:
                 failures.append(name)
         return {"role": self.role, "ready": not failures, "unavailable": failures}
+
+    def operations(self, tenant_id):
+        window = self.settings.alert_window_seconds
+        stats = self.store.dispatch.stats(tenant_id, window)
+        usage = self.store.usage.window(tenant_id, time.time() - window)
+        alerts = ["unavailable-" + key for key in self.readiness()["unavailable"]]
+        if stats["oldest_queue_seconds"] > self.settings.queue_lease_seconds * 2:
+            alerts.append("queue-delay")
+        if (stats["tasks_total"] >= self.settings.alert_min_samples
+                and stats["tasks_failed"] / max(stats["tasks_total"], 1) > self.settings.alert_failure_rate):
+            alerts.append("review-failure-rate")
+        return {**stats, "usage": usage, "active_alerts": alerts,
+                "degraded_rate": usage["degraded"] / max(usage["completed"], 1)}
 
     def close(self) -> None:
         """Drain task and publication workers before releasing pooled storage."""
@@ -358,11 +372,13 @@ class ReviewService:
         self, task_id: str, repository: str, pull_request: int | None, tenant_id: str,
         source: str, options: dict, *, diff: str | None = None, revision=None, queued=False,
     ) -> bool:
+        policy = self.policies.resolve(tenant_id, repository)
         assignment = self.releases.assignment(tenant_id, "llm-review", task_id)
         return self.store.create(task_id, repository, pull_request, {
             **options,
             "source": source,
-            "policy_version": self.policies.resolve(tenant_id, repository).version,
+            "policy_version": policy.version,
+            "capacity": {key: policy.rules[key] for key in CAPACITY & policy.rules.keys()},
             "release_lane": assignment["lane"], "shadow": assignment["shadow"],
             "mode": self.settings.review_engine,
             "review_profile": self.settings.review_profile,

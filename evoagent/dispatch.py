@@ -7,18 +7,21 @@ import logging
 import threading
 import time
 
+from .records import Records
+
 log = logging.getLogger(__name__)
 _owner = ContextVar("review_execution", default=None)
+
+
+def current_execution():
+    return _owner.get()
 
 
 class ObsoleteExecution(RuntimeError):
     """A newer execution owns the task. Do not retry or record this outcome."""
 
 
-class DispatchStore:
-    def __init__(self, connect, placeholder="?"):
-        self.connect = connect
-        self.placeholder = placeholder
+class DispatchStore(Records):
 
     @staticmethod
     def initialize(conn):
@@ -33,16 +36,23 @@ class DispatchStore:
                 dispatched DOUBLE PRECISION, first_sent DOUBLE PRECISION
             )
         """)
+        conn.execute("""CREATE TABLE IF NOT EXISTS review_capacity (
+            quota_task TEXT PRIMARY KEY REFERENCES review_dispatch(task_id),
+            tenant_slots INTEGER, repo_slots INTEGER, tenant_rate INTEGER, repo_rate INTEGER
+        )""")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_review_due ON review_dispatch(status,due)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_review_capacity ON review_dispatch(tenant_id,status,repository)")
 
-    def _sql(self, conn, query, args=()):
-        return conn.execute(query.replace("?", self.placeholder), args)
-
-    def register(self, conn, task_id, tenant_id, repository):
+    def register(self, conn, task_id, tenant_id, repository, capacity=None):
         now = time.time()
         self._sql(conn, """INSERT INTO review_dispatch(task_id, tenant_id, repository, status, created, due)
                     VALUES (?,?,?,'ready',?,?)""", (task_id, tenant_id, repository.lower(), now, now))
+
+        if capacity:
+            self._sql(conn, """INSERT INTO review_capacity
+                (quota_task,tenant_slots,repo_slots,tenant_rate,repo_rate) VALUES (?,?,?,?,?)""",
+                (task_id, capacity.get("tenant_concurrency"), capacity.get("repository_concurrency"),
+                 capacity.get("reviews_per_minute"), capacity.get("repository_reviews_per_minute")))
 
     def probe(self):
         with self.connect() as conn:
@@ -78,7 +88,7 @@ class DispatchStore:
             return dict(row) if row else None
 
     def reserve(self, seconds, *, task_id=None, resume=False, now=None,
-                tenant_limit=0, repository_limit=0, per_minute=0):
+                tenant_limit=0, repository_limit=0, per_minute=0, scoped=False):
         """Lease before queue I/O. A lost queue receipt is recoverable after the lease."""
         now = time.time() if now is None else now
         if resume and not task_id:
@@ -95,7 +105,18 @@ class DispatchStore:
             args.append(task_id)
         # Count slots before handing work to the broker. Shared limits are enforced
         # in the short reservation transaction, never across network calls.
-        limits = tenant_limit or repository_limit or per_minute
+        limits = tenant_limit or repository_limit or per_minute or scoped
+        join = ""
+        if scoped:
+            join = " LEFT JOIN review_capacity q ON q.quota_task=d.task_id"
+            for prefix, scope in (("tenant", ""), ("repo", "AND a.repository=d.repository")):
+                condition += f""" AND (q.{prefix}_slots IS NULL OR (SELECT COUNT(*) FROM review_dispatch a
+                    WHERE a.tenant_id=d.tenant_id {scope} AND a.task_id<>d.task_id
+                    AND a.status IN ('running','sending','sent') AND a.due>?) < q.{prefix}_slots)
+                    AND (q.{prefix}_rate IS NULL OR first_sent IS NOT NULL OR
+                        (SELECT COUNT(*) FROM review_dispatch a WHERE a.tenant_id=d.tenant_id {scope}
+                         AND a.first_sent>?) < q.{prefix}_rate)"""
+                args.extend((now, now - 60))
         for limit, scope in ((tenant_limit, ""), (repository_limit, "AND a.repository=d.repository")):
             if limit:
                 condition += f""" AND (SELECT COUNT(*) FROM review_dispatch a
@@ -116,7 +137,7 @@ class DispatchStore:
             elif limits:
                 conn.execute("SELECT pg_advisory_xact_lock(2147483017)")
             lock = "" if self.placeholder == "?" else " FOR UPDATE OF d SKIP LOCKED"
-            row = self._sql(conn, f"""SELECT * FROM review_dispatch d WHERE {condition}
+            row = self._sql(conn, f"""SELECT d.* FROM review_dispatch d{join} WHERE {condition}
                 ORDER BY {order} LIMIT 1{lock}""", args).fetchone()
             if not row:
                 return None

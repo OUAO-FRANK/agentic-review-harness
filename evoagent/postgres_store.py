@@ -9,6 +9,7 @@ import json
 from typing import Any, Dict, Optional
 
 from .dispatch import DispatchStore
+from .usage import UsageStore
 from .finding_state_store import FindingStateStore
 from .models import ReviewReport, TaskState, TraceEvent
 from .outbox_store import PublicationOutbox
@@ -31,6 +32,7 @@ class PostgresTaskStore:
         )
         self.finding_states = FindingStateStore(self._connect, "%s")
         self.dispatch = DispatchStore(self._connect, "%s")
+        self.usage = UsageStore(self._connect, "%s")
         self.publications = PublicationOutbox(self._connect, "%s")
         self.review_revisions = ReviewRevisionStore(self._connect, "%s")
         try:
@@ -149,6 +151,7 @@ class PostgresTaskStore:
             self.finding_states.initialize(conn)
             self.publications.initialize(conn)
             self.dispatch.initialize(conn)
+            self.usage.initialize(conn)
             self.review_revisions.initialize(conn)
 
     def create(
@@ -170,7 +173,7 @@ class PostgresTaskStore:
             if diff is not None:
                 write_task_payload(conn, task_id, diff, now, "%s")
             if queued:
-                self.dispatch.register(conn, task_id, tenant_id, repository)
+                self.dispatch.register(conn, task_id, tenant_id, repository, payload.get("capacity"))
             if revision:
                 self.review_revisions.register(conn, task_id, tenant_id, repository, pull_request, revision)
             return True
@@ -198,6 +201,7 @@ class PostgresTaskStore:
                 (task_id, event.step, event.state.value, event.message, event.created_at),
             )
 
+            self.usage.complete(conn, task_id, report)
             if publication is not None:
                 self.publications.enqueue(conn, task_id, publication["installation_id"], event.created_at)
 
@@ -727,7 +731,7 @@ class PostgresTaskStore:
         self.finding_states.save(tenant_id, repository, pull_request, state)
 
     def request_cancel(self, task_id: str, tenant_id: Optional[str] = None) -> bool:
-        query = "UPDATE tasks SET cancel_requested=TRUE,updated_at=%s WHERE id=%s"
+        query = "UPDATE tasks SET cancel_requested=TRUE,updated_at=%s WHERE id=%s AND state NOT IN ('SUCCESS','CANCELLED')"
         params = [utc_now(), task_id]
         if tenant_id is not None:
             query += " AND tenant_id=%s"

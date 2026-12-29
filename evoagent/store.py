@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, Optional
 
 from .dispatch import DispatchStore
+from .usage import UsageStore
 from .finding_state_store import FindingStateStore
 from .models import ReviewReport, TaskState, TraceEvent
 from .outbox_store import PublicationOutbox
@@ -25,6 +26,7 @@ class TaskStore:
         self._lock = threading.Lock()
         self.finding_states = FindingStateStore(self._connection)
         self.dispatch = DispatchStore(self._connection)
+        self.usage = UsageStore(self._connection)
         self.publications = PublicationOutbox(self._connection)
         self.review_revisions = ReviewRevisionStore(self._connection)
         self._init()
@@ -163,6 +165,7 @@ class TaskStore:
             self.finding_states.initialize(conn)
             self.publications.initialize(conn)
             self.dispatch.initialize(conn)
+            self.usage.initialize(conn)
             self.review_revisions.initialize(conn)
             self._ensure_column(conn, "tasks", "cancel_requested", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column(conn, "installations", "tenant_id", "TEXT NOT NULL DEFAULT 'default'")
@@ -353,7 +356,7 @@ class TaskStore:
             if diff is not None:
                 write_task_payload(conn, task_id, diff, now, "?")
             if queued:
-                self.dispatch.register(conn, task_id, tenant_id, repository)
+                self.dispatch.register(conn, task_id, tenant_id, repository, payload.get("capacity"))
             if revision:
                 self.review_revisions.register(conn, task_id, tenant_id, repository, pull_request, revision)
             return True
@@ -384,6 +387,7 @@ class TaskStore:
                 (task_id, event.step, event.state.value, event.message, event.created_at),
             )
 
+            self.usage.complete(conn, task_id, report)
             if publication is not None:
                 self.publications.enqueue(conn, task_id, publication["installation_id"], event.created_at)
 
@@ -942,7 +946,7 @@ class TaskStore:
         return str(row["diff"]) if row else None
 
     def request_cancel(self, task_id: str, tenant_id: Optional[str] = None) -> bool:
-        query = "UPDATE tasks SET cancel_requested=1,updated_at=? WHERE id=?"
+        query = "UPDATE tasks SET cancel_requested=1,updated_at=? WHERE id=? AND state NOT IN ('SUCCESS','CANCELLED')"
         params = [utc_now(), task_id]
         if tenant_id is not None:
             query += " AND tenant_id=?"

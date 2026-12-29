@@ -168,10 +168,10 @@ class BoundedRole:
                 observations_summarized=context_stats["observations"]["summarized"],
                 observations_dropped=context_stats["observations"]["dropped"],
             )
-            action = self.client.complete_json(
-                self.name, self.prompt,
+            action = ledger.call(
+                self.client, self.name, self.prompt,
                 json.dumps(managed, ensure_ascii=False, default=str),
-                ledger, max_tokens=output_allowance,
+                max_tokens=output_allowance,
             )
             # Some OpenAI-compatible models return the role's final payload
             # without the protocol marker. Normalize only known role schemas;
@@ -318,6 +318,8 @@ class AgenticReviewer(Reviewer):
             resolution.effective.value, self.input_cost_per_million,
             self.output_cost_per_million,
         )
+        if workspace and hasattr(self.store, "usage"):
+            ledger.budget = self.store.usage.bind(task_id, tenant_id, workspace.policy.rules, self.default_time_budget)
         root = "" if workspace else str(task_input.get("repository_root") or "")
         sources = workspace.snapshot.head if workspace else None
         suite = RepositoryToolSuite(root, diff, parsed, ledger, self.review_test_command, sources=sources)
@@ -392,10 +394,27 @@ class AgenticReviewer(Reviewer):
                 available_skills, requested_skills, groups=groups,
             )
 
-        findings, collaboration, components, gated = self.pipeline.run(
-            diff, parsed, run_workers, self.gate, change,
-            repository_root=root, sources=sources,
-        )
+        try:
+            findings, collaboration, components, gated = self.pipeline.run(
+                diff, parsed, run_workers, self.gate, change,
+                repository_root=root, sources=sources,
+            )
+        except RuntimeBudgetExceeded as exc:
+            if not workspace:
+                raise
+            checkpoint = self.store.load_checkpoints(task_id).get("agentic-lead-session", {})
+            session = checkpoint.get("state", {}).get("session", {})
+            partial = list(session.get("worker_results", {}).values())
+            candidates = [{"raw": f, "status": "needs-review", "reason": "interrupted-review",
+                           "missing": ["verification"]}
+                          for outcome in partial for f in outcome.get("findings", [])]
+            self._save_summary(task_id, {
+                "run_mode": resolution.to_dict(),
+                "collaboration": {"protocol": "lead-workers", "worker_results": partial},
+                "execution": {**ledger.summary(), "coverage_gaps": [str(exc)],
+                              "covered_paths": [], "candidates": candidates},
+            })
+            return []
         ledger.trace("evidence-gate", "completed", **gated.checks)
         self._persist_task_memory(
             task_id, tenant_id, repository, findings, gated,
@@ -1004,6 +1023,8 @@ class AgenticReviewer(Reviewer):
                     run(assignment, scope), parsed if scope is None else scope.parsed, assignment["worker"],
                 )
                 result.update(status="completed", findings=[item.to_dict() for item in findings], error="")
+            except RuntimeBudgetExceeded as exc:
+                result.update(status="failed", findings=[], error=str(exc), exhausted=True)
             except Exception as exc:
                 result.update(status="failed", findings=[], error=str(exc)[:1000])
             return result
@@ -1042,6 +1063,9 @@ class AgenticReviewer(Reviewer):
                         "completed" if complete else "failed", max(1, len(ledger.model_calls)),
                     )
             # Drain all groups and persist successes before the runtime retries this stage.
+            for run_id in failed:
+                if session["worker_results"][run_id].get("exhausted"):
+                    raise RuntimeBudgetExceeded(session["worker_results"][run_id]["error"])
             if groups and failed:
                 raise RuntimeError("incomplete group review: " + ", ".join(failed))
 
