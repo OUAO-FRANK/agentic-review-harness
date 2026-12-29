@@ -5,21 +5,59 @@ Only use dedicated test services. Nothing is sent to an external model or reposi
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import hmac
+from http.server import ThreadingHTTPServer
+import json
+import multiprocessing
 import os
 from pathlib import Path
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 from uuid import uuid4
 
+from evoagent.api import ApiHandler
 from evoagent.service import ReviewService
+from scripts.benchmark_delivery import CRASH_CODE, LoopbackReviews, Receiver
 from evoagent.task_queue import TaskQueue
 from test_operations import local_settings
 
 DSN = os.environ.get("DIFFLEDGER_TEST_POSTGRES_DSN")
 REDIS = os.environ.get("DIFFLEDGER_TEST_REDIS_URL")
 DIFF = "--- a/item.py\n+++ b/item.py\n@@ -1 +1 @@\n-size = 2\n+size = 3\n"
+
+
+def _serve_role(settings, stream, receiver, ready, stop, crash):
+    """Spawned process only. The two crash points leave no opportunity for graceful cleanup."""
+    TaskQueue.STREAM, TaskQueue.DLQ = stream, stream + ":dead"
+    client = LoopbackReviews(receiver, crash=crash == "reply")
+    client.ensure_repository_access = lambda repo: None
+
+    class LocalDelivery(ReviewService):
+        def github_client_for_installation(self, installation_id=None):
+            return client
+
+        def _capture_review_diff(self, *args):
+            diff = super()._capture_review_diff(*args)
+            if crash == "captured":
+                os._exit(CRASH_CODE)
+            return diff
+
+    service = LocalDelivery(settings)
+    handler = type("SplitRole", (ApiHandler,), {"service": service, "settings": settings})
+    try:
+        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            server.timeout = .1
+            ready.send(server.server_port)
+            service.start()
+            while not stop.is_set():
+                server.handle_request()
+    finally:
+        service.close()
 
 
 @unittest.skipUnless(DSN and REDIS, "set test PostgreSQL DSN and Redis URL")
@@ -121,3 +159,80 @@ class SplitPlatformTests(unittest.TestCase):
         self.assertEqual(worker.store.dispatch.get(cancelled)["attempts"], 0)
         self.assertEqual(worker.store.dispatch.get(active)["attempts"], 1)
         self.assertFalse(worker.queue.dead_letters())
+
+    def test_signed_webhook_survives_worker_and_publisher_process_loss(self):
+        receiver = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Receiver))
+        receiver.receipts = {}
+        thread = threading.Thread(target=receiver.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(receiver.shutdown)
+        ctx = multiprocessing.get_context("spawn")
+        store = self.service("api").store
+        signing = uuid4().hex
+
+        def role(name, crash=None):
+            options = replace(self.settings, process_role=name, github_webhook_secret=signing)
+            read, write = ctx.Pipe(duplex=False)
+            stop = ctx.Event()
+            child = ctx.Process(target=_serve_role, args=(
+                options, TaskQueue.STREAM, receiver.server_port, write, stop, crash,
+            ))
+            child.start()
+            write.close()
+
+            def finish():
+                stop.set()
+                child.join(10)
+                if child.is_alive():
+                    child.terminate()
+                    child.join(5)
+                    self.fail(f"{name} did not stop")
+                self.assertEqual(child.exitcode, CRASH_CODE if crash else 0)
+
+            self.addCleanup(finish)
+            if crash:
+                child.join(30)
+                self.assertEqual(child.exitcode, CRASH_CODE)
+                read.close()
+                return
+            with read:
+                self.assertTrue(read.poll(20))
+                endpoint = f"http://127.0.0.1:{read.recv()}"
+            with urlopen(endpoint + "/ready", timeout=10) as response:
+                self.assertEqual(json.load(response)["role"], name)
+            return endpoint
+
+        api = role("api")
+        body = json.dumps({"action": "opened", "number": 42, "repository": {"full_name": "org/app"},
+                           "pull_request": {"diff_url": "loopback", "issue_url": "loopback",
+                                            "base": {"sha": "a"*40}, "head": {"sha": "b"*40}}}).encode()
+        headers = {"Content-Type": "application/json", "X-GitHub-Event": "pull_request",
+                   "X-Hub-Signature-256": "sha256=" + hmac.digest(signing.encode(), body, "sha256").hex()}
+
+        def notify(_):
+            request = Request(api + "/webhooks/github", data=body,
+                              headers={**headers, "X-GitHub-Delivery": "delivery-42"})
+            with urlopen(request, timeout=10) as response:
+                return json.load(response)["task_id"]
+
+        with ThreadPoolExecutor(4) as pool:
+            task_id, = set(pool.map(notify, range(4)))
+        self.assertTrue(task_id)
+        role("worker", "captured")
+        self.assertTrue(store.get_task_payload(task_id))
+        self.assertEqual(store.dispatch.get(task_id)["status"], "running")
+        worker = role("worker")
+        self.wait_until(lambda: store.get(task_id)["state"] == "SUCCESS")
+        self.assertEqual(store.dispatch.get(task_id)["attempts"], 2)
+        role("publisher", "reply")
+        self.assertEqual(store.publications.get(task_id)["status"], "SENDING")
+        publisher = role("publisher")
+        self.wait_until(lambda: store.publications.get(task_id)["status"] == "PUBLISHED")
+        self.assertEqual(len(receiver.receipts[42]), 1)
+        self.assertEqual(notify(0), task_id)
+        for url in (worker, publisher):
+            with self.assertRaises(HTTPError) as ctx_error:
+                urlopen(url + "/v1/tasks", timeout=5)
+            self.assertEqual(ctx_error.exception.code, 404)
+            ctx_error.exception.close()

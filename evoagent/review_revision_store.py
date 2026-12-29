@@ -1,13 +1,13 @@
 """Persistence for reusable GitHub review snapshots."""
 import json
 
+from .records import Records
 
-class ReviewRevisionStore:
-    def __init__(self, connect, placeholder="?"):
-        self.connect = connect
-        self.placeholder = placeholder
 
-    def initialize(self, conn):
+class ReviewRevisionStore(Records):
+
+    @staticmethod
+    def initialize(conn):
         conn.execute("""
             CREATE TABLE IF NOT EXISTS review_revisions (
                 task_id TEXT PRIMARY KEY REFERENCES tasks(id),
@@ -16,6 +16,26 @@ class ReviewRevisionStore:
                 UNIQUE (tenant_id,repository,pull_request,base_sha,head_sha)
             )
         """)
+
+    def bind_delivery(self, conn, delivery_id, tenant, event_type, digest, received, task_id=None):
+        """Bind the webhook in the task transaction, ahead of any broker I/O."""
+        if not delivery_id:
+            raise ValueError("X-GitHub-Delivery is required")
+        created = self._sql(conn, """INSERT INTO webhook_deliveries
+            (delivery_id,tenant_id,event_type,payload_sha256,received_at,task_id)
+            VALUES (?,?,?,?,?,?) ON CONFLICT(delivery_id) DO NOTHING""",
+            (delivery_id, tenant, event_type, digest, received, task_id))
+        if created.rowcount:
+            return True
+        row = self._sql(conn, """SELECT tenant_id,event_type,payload_sha256,task_id
+            FROM webhook_deliveries WHERE delivery_id=?""", (delivery_id,)).fetchone()
+        if (row["tenant_id"], row["event_type"], row["payload_sha256"]) != (tenant, event_type, digest):
+            raise ValueError("delivery id was already used with a different payload or tenant")
+        if row["task_id"] or not task_id:
+            return False
+        # Legacy services claimed the delivery before creating any task.
+        return bool(self._sql(conn, """UPDATE webhook_deliveries SET task_id=?
+            WHERE delivery_id=? AND task_id IS NULL""", (task_id, delivery_id)).rowcount)
 
     def register(self, conn, task_id, tenant, repository, number, revision):
         params = (task_id, tenant, repository.lower(), number, *revision)

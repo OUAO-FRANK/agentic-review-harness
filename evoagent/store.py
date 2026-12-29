@@ -357,11 +357,12 @@ class TaskStore:
 
     def create(
         self, task_id: str, repository: str, pull_request: Optional[int],
-        payload: Dict[str, Any], tenant_id: str = "default", *, revision=None, diff: str | None = None, queued: bool = False,
+        payload: Dict[str, Any], tenant_id: str = "default", *, revision=None, diff: str | None = None,
+        queued: bool = False, delivery=None,
     ) -> bool:
         with self._lock, self._connection() as conn:
             return insert_review(self, conn, task_id, repository, pull_request, payload, tenant_id,
-                                 utc_now(), diff=diff, revision=revision, queued=queued)
+                                 utc_now(), diff=diff, revision=revision, queued=queued, delivery=delivery)
 
     def transition(self, task_id: str, event: TraceEvent) -> None:
         with self._lock, self._connection() as conn:
@@ -944,30 +945,9 @@ class TaskStore:
     def claim_webhook(
         self, delivery_id: str, tenant_id: str, event_type: str, payload_sha256: str,
     ) -> bool:
-        if not delivery_id:
-            raise ValueError("X-GitHub-Delivery is required")
         with self._lock, self._connection() as conn:
-            try:
-                conn.execute(
-                    "INSERT INTO webhook_deliveries"
-                    "(delivery_id,tenant_id,event_type,payload_sha256,received_at) VALUES (?,?,?,?,?)",
-                    (delivery_id, tenant_id, event_type, payload_sha256, utc_now()),
-                )
-                return True
-            except sqlite3.IntegrityError:
-                row = conn.execute(
-                    "SELECT payload_sha256 FROM webhook_deliveries WHERE delivery_id=?",
-                    (delivery_id,),
-                ).fetchone()
-                if row and row["payload_sha256"] != payload_sha256:
-                    raise ValueError("delivery id was already used with a different payload")
-                return False
-
-    def complete_webhook(self, delivery_id: str, task_id: Optional[str]) -> None:
-        with self._lock, self._connection() as conn:
-            conn.execute(
-                "UPDATE webhook_deliveries SET task_id=? WHERE delivery_id=?",
-                (task_id, delivery_id),
+            return self.review_revisions.bind_delivery(
+                conn, delivery_id, tenant_id, event_type, payload_sha256, utc_now(),
             )
 
     def get_webhook(self, delivery_id: str) -> Optional[Dict[str, Any]]:

@@ -185,6 +185,23 @@ class ReviewStorageContract:
         with ThreadPoolExecutor(2) as pool:
             self.assertEqual(sum(pool.map(request, [self.store, peer])), 1)
 
+    def test_delivery_and_revision_are_bound_in_one_database_transaction(self):
+        kwargs = dict(revision=REVISION, delivery=("event", "digest"), queued=True)
+        with patch.object(self.store.dispatch, "register", side_effect=RuntimeError("not committed")):
+            with self.assertRaises(RuntimeError):
+                self.store.create("original", REPOSITORY, 12, {}, TENANT, **kwargs)
+        self.assertIsNone(self.store.get_webhook("event"))
+        self.assertTrue(self.store.create("original", REPOSITORY, 12, {}, TENANT, **kwargs))
+        peer = self.open_store()
+        self.assertFalse(peer.create("other", REPOSITORY, 12, {}, TENANT, **kwargs))
+        with self.assertRaisesRegex(ValueError, "different payload or tenant"):
+            peer.create("other", REPOSITORY, 12, {}, "another", **kwargs)
+        self.assertIsNone(peer.get("other"))
+        self.assertEqual(peer.get_webhook("event")["task_id"], "original")
+        self.assertFalse(peer.create("original", REPOSITORY, 12, {}, TENANT, **dict(
+            kwargs, delivery=("second", "new-digest"))))
+        self.assertEqual(peer.get_webhook("second")["task_id"], "original")
+
     def test_queue_intent_is_atomic_and_sync_tasks_are_not_reconciled(self):
         delivery = self.store.dispatch
         self.store.create("sync", REPOSITORY, 42, {}, TENANT)

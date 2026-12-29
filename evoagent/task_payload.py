@@ -16,9 +16,15 @@ def write_task_payload(conn, task_id, diff, created_at, placeholder, *, keep_exi
 
 
 def insert_review(store, conn, task_id, repository, number, payload, tenant, now, *,
-                  diff=None, revision=None, queued=False, idempotent=False):
+                  diff=None, revision=None, queued=False, idempotent=False, delivery=None):
     """Record work, the immutable input and its dispatch intent in one transaction."""
     import json
+    if delivery:
+        event_id, digest = delivery
+        if not store.review_revisions.bind_delivery(
+            conn, event_id, tenant, "pull_request", digest, now, task_id,
+        ):
+            return False
     placeholder = store.dispatch.placeholder
     value = "?::jsonb" if placeholder == "%s" else "?"
     conflict = " ON CONFLICT(id) DO NOTHING" if revision or idempotent else ""

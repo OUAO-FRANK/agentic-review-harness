@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from agentic_fake import enable_agentic_service
 
@@ -60,6 +60,45 @@ class IncrementalReviewTests(unittest.TestCase):
         replay = self.trigger(FIRST, "again")
         self.assertEqual(task_ids.pop(), replay["task_id"])
         self.assertEqual("SUCCESS", replay["state"])
+        self.service.queue.submit.assert_called_once()
+
+    def test_failure_before_dispatch_registration_leaves_the_delivery_retryable(self):
+        with patch.object(self.service.store.dispatch, "register", side_effect=RuntimeError("interrupted")):
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                self.trigger(FIRST, "interrupted")
+        self.assertIsNone(self.service.store.get_webhook("interrupted"))
+        self.assertFalse(self.service.store.list_tasks())
+        retry = self.trigger(FIRST, "interrupted")
+        self.assertTrue(retry["task_id"])
+        self.service.queue.submit.assert_called_once()
+
+    def test_delivery_is_already_bound_before_broker_io(self):
+        self.service.queue.submit.side_effect = SystemExit
+        with self.assertRaises(SystemExit):
+            self.trigger(FIRST, "committed")
+        task, = self.service.store.list_tasks()
+        self.assertEqual(task["id"], self.service.store.get_webhook("committed")["task_id"])
+        self.assertEqual(task["id"], self.trigger(FIRST, "committed")["task_id"])
+        self.assertEqual(1, len(self.service.store.list_tasks()))
+
+    def test_unattached_legacy_delivery_can_recover_with_the_original_digest_only(self):
+        self.service.store.claim_webhook("legacy", "default", "pull_request", "legacy")
+        result = self.trigger(FIRST, "legacy")
+        self.assertTrue(result["task_id"])
+        self.assertEqual(result["task_id"], self.service.store.get_webhook("legacy")["task_id"])
+        self.service.queue.submit.assert_called_once()
+        self.service.store.claim_webhook("conflict", "default", "pull_request", "old")
+        with self.assertRaisesRegex(ValueError, "different payload"):
+            self.trigger(NEXT, "conflict")
+        self.assertEqual(1, len(self.service.store.list_tasks()))
+
+    def test_concurrent_identical_webhook_without_shas_also_gets_one_task(self):
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            responses = list(pool.map(lambda n: self.trigger(None, "no-refs"), range(4)))
+        task_id = responses[0]["task_id"]
+        self.assertTrue(task_id)
+        self.assertEqual({task_id}, {event["task_id"] for event in responses})
+        self.assertEqual(1, len(self.service.store.list_tasks()))
         self.service.queue.submit.assert_called_once()
 
     def test_new_head_uses_only_delta_and_force_push_reviews_full_diff(self):

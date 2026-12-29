@@ -353,7 +353,7 @@ class ReviewService:
 
     def _create_deferred_task(
         self, repository: str, pull_request: Optional[int], source: str,
-        tenant_id: str, payload: Dict[str, Any], *, revision=None,
+        tenant_id: str, payload: Dict[str, Any], *, revision=None, delivery=None,
     ) -> tuple[str, bool]:
         task_id = (
             self.store.review_revisions.current_id(tenant_id, repository, pull_request, revision)
@@ -361,13 +361,13 @@ class ReviewService:
         )
         created = self._persist_review_task(
             task_id, repository, pull_request, tenant_id, source,
-            {**payload, "diff_pending": True}, revision=revision, queued=True,
+            {**payload, "diff_pending": True}, revision=revision, queued=True, delivery=delivery,
         )
         return task_id, created
 
     def _persist_review_task(
         self, task_id: str, repository: str, pull_request: int | None, tenant_id: str,
-        source: str, options: dict, *, diff: str | None = None, revision=None, queued=False,
+        source: str, options: dict, *, diff: str | None = None, revision=None, queued=False, delivery=None,
     ) -> bool:
         policy = self.policies.resolve(tenant_id, repository)
         assignment = self.releases.plan(tenant_id, task_id, policy, self.settings.review_engine,
@@ -378,7 +378,7 @@ class ReviewService:
             "policy_version": policy.version,
             "capacity": {key: policy.rules[key] for key in CAPACITY & policy.rules.keys()},
             **assignment,
-        }, tenant_id, revision=revision, diff=diff, queued=queued)
+        }, tenant_id, revision=revision, diff=diff, queued=queued, delivery=delivery)
 
     def create_review(
         self, repository: str, diff: str, pull_request: Optional[int] = None,
@@ -622,16 +622,14 @@ class ReviewService:
         tenant_id = tenant_id or (
             self.store.installation_tenant(installation_id) if installation_id else None
         ) or self.settings.default_tenant_id
-        if not self.store.claim_webhook(
-            delivery_id, tenant_id, "pull_request", payload_sha256
-        ):
-            existing = self.store.get_webhook(delivery_id) or {}
-            task_id = existing.get("task_id") if existing.get("tenant_id") == tenant_id else None
-            task = self.store.get(task_id, tenant_id) if task_id else None
-            return {"duplicate": True, "task_id": task_id, "state": task["state"] if task else "ACCEPTED"}
+        previous = self.store.get_webhook(delivery_id)
+        if (previous and previous["task_id"] and previous["tenant_id"] == tenant_id
+                and previous["event_type"] == "pull_request" and previous["payload_sha256"] == payload_sha256):
+            task = self.store.get(previous["task_id"], tenant_id)
+            return {"duplicate": True, "task_id": previous["task_id"], "state": task["state"]}
         action = payload.get("action")
         if action not in {"opened", "reopened", "synchronize"}:
-            self.store.complete_webhook(delivery_id, None)
+            self.store.claim_webhook(delivery_id, tenant_id, "pull_request", payload_sha256)
             return {"ignored": True, "reason": "unsupported pull_request action: %s" % action}
         self._require_agentic_model()
         pull = payload.get("pull_request") or {}
@@ -653,11 +651,12 @@ class ReviewService:
             repository, number, "github-webhook", tenant_id,
             {**github, "github_revision": list(revision) if revision else None,
              "github_before_sha": normalize_sha(payload.get("before"))},
-            revision=revision,
+            revision=revision, delivery=(delivery_id, payload_sha256),
         )
         if created:
             self._enqueue_task(task_id, tenant_id, initial=True)
-        self.store.complete_webhook(delivery_id, task_id)
+        else:
+            task_id = self.store.get_webhook(delivery_id)["task_id"]
         result = {"task_id": task_id, "state": self.store.get(task_id, tenant_id)["state"],
                   "queue": self.queue.backend, "reused": not created}
         result["will_post_to_github"] = self.settings.auto_post_review
