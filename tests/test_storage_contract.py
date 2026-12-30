@@ -135,6 +135,39 @@ class ReviewStorageContract:
         prior = other.release_store.rollback(TENANT, "llm-review", deployment["generation"])
         self.assertEqual(prior["stable"], config["stable"])
 
+    def test_inline_request_replay_and_takeover_keep_one_fenced_owner(self):
+        from evoagent.dispatch import INLINE_GENERATION, ObsoleteExecution
+
+        db = self.store
+        payload = {"mode": "local", "requested_by": "owner", "request_digest": "abc"}
+        with (patch.object(db, "write_audit", side_effect=RuntimeError("audit unavailable")),
+              self.assertRaisesRegex(RuntimeError, "audit unavailable")):
+            db.create("inline", REPOSITORY, 1, payload, TENANT, diff="change", inline_seconds=30)
+        peer = self.open_store()
+        self.assertIsNone(peer.get("inline"))
+        self.assertIsNone(peer.dispatch.get("inline"))
+        self.assertIsNone(peer.get_task_payload("inline"))
+
+        self.assertTrue(db.create("inline", REPOSITORY, 1, payload, TENANT, diff="change", inline_seconds=30))
+        self.assertFalse(peer.create("inline", REPOSITORY, 1, payload, TENANT, diff="retry", queued=True))
+        self.assertEqual(peer.get_task_payload("inline"), "change")
+        self.assertEqual(len(peer.list_audit(TENANT)), 1)
+        owner = db.dispatch.get("inline")
+        self.assertEqual((owner["generation"], owner["status"]), (INLINE_GENERATION, "running"))
+        self.assertIsNone(peer.dispatch.reserve(30, now=owner["due"] - 1))
+        next_job = peer.dispatch.reserve(30, now=owner["due"])
+        worker = peer.dispatch.acquire("inline", TENANT, 30, now=owner["due"] + 1,
+                                       generation=next_job["generation"])
+        with db.dispatch.executing(owner):
+            self.assertFalse(db.dispatch.renew(owner, 60))
+            with self.assertRaises(ObsoleteExecution):
+                db.fail("inline", "stale", TraceEvent(1, TaskState.FAILED, "stale", utc_now()))
+        with peer.dispatch.executing(worker):
+            peer.succeed("inline", ReviewReport(REPOSITORY, 1, "verified", "low"),
+                         TraceEvent(1, TaskState.SUCCESS, "done", utc_now()))
+        self.assertEqual(db.dispatch.get("inline")["status"], "done")
+        self.assertEqual([e["state"] for e in db.get("inline")["trace"]], ["SUCCESS"])
+
     def test_dispatch_and_review_input_roll_back_on_creation_audit_error(self):
         payload = {"mode": "local", "requested_by": "owner"}
         with (patch.object(self.store, "write_audit", side_effect=RuntimeError("audit down")),

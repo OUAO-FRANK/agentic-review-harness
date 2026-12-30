@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from copy import copy
 import hashlib
 import logging
@@ -10,7 +11,7 @@ from .agentic_core import AgenticReviewer
 from .auth import AuthManager
 from .config import Settings
 from .context_manager import ContextManager
-from .dispatch import Dispatcher, ObsoleteExecution
+from .dispatch import Dispatcher, INLINE_GENERATION, ObsoleteExecution
 from .evolution import EvolutionEngine
 from .evolution_v2 import RootCauseEvolutionGenerator
 from .repairs import approve_fix, preview_fix
@@ -36,7 +37,7 @@ from .reviewer import (
 )
 from .skills import AgentSkill, SkillRegistry
 from .skill_evolution import AgentSkillReplayReviewer, SkillEvolutionEngine, validate_artifact
-from .store import utc_now
+from .store import TaskStore, utc_now
 from .task_queue import PermanentTaskError, TaskQueue
 from .rollout import ReleaseManager
 from .runtime import RuntimeCancelled
@@ -48,6 +49,10 @@ log = logging.getLogger(__name__)
 def _diff_metadata(diff: str) -> dict:
     encoded = diff.encode("utf-8")
     return {"diff_bytes": len(encoded), "diff_sha256": hashlib.sha256(encoded).hexdigest()}
+
+
+class ReviewConflict(ValueError):
+    """A scoped request key is already bound to another or expired input."""
 
 
 class ReviewService:
@@ -167,6 +172,8 @@ class ReviewService:
         return options["policy_version"] == policy.version
 
     def start(self):
+        if isinstance(self.store, TaskStore):
+            self.store.start()
         if self.role in ("all", "worker"):
             self.dispatcher.start()
         if self.role in ("all", "publisher") and self.settings.auto_post_review:
@@ -335,8 +342,8 @@ class ReviewService:
         tenant_id: str, mode: str, repository_root: str, enabled_agents: list | None,
         enabled_skills: list | None, base_sha: str | None, head_sha: str | None,
         github_issue_url: str = "", installation_id: int | None = None, queued: bool = False, sarif=None,
-        actor=None,
-    ) -> str:
+        actor=None, inline_seconds=None, request_identity: tuple[str, str] | None = None,
+    ) -> tuple[str, dict | None]:
         self._validate_review(repository, diff)
         if pull_request is not None:
             self._validate_pr(pull_request)
@@ -365,9 +372,10 @@ class ReviewService:
             revisions = {"base_sha": base, "head_sha": head}
         if sarif is not None:
             revisions["diagnostics"] = import_sarif(sarif, head_sha, diff)
-        task_id = str(uuid.uuid4())
-        self._persist_review_task(task_id, repository, pull_request, tenant_id, source, {
+        task_id = request_identity[0] if request_identity else str(uuid.uuid4())
+        created = self._persist_review_task(task_id, repository, pull_request, tenant_id, source, {
             **_diff_metadata(diff),
+            **({"request_digest": request_identity[1]} if request_identity else {}),
             **({"requested_by": actor} if actor else {}),
             "repository_root": repository_root,
             "enabled_agents": enabled_agents or [],
@@ -375,8 +383,16 @@ class ReviewService:
             "github_issue_url": github_issue_url,
             "installation_id": installation_id,
             **revisions,
-        }, diff=diff, queued=queued)
-        return task_id
+        }, diff=diff, queued=queued, inline_seconds=inline_seconds)
+        if created:
+            return task_id, None
+        # The unique task insert won elsewhere. Never dispatch again, even if
+        # the winning process died before returning its HTTP response.
+        task = self.store.get(task_id, tenant_id)
+        if (not request_identity or not task or task["input"].get("expired")
+                or task["input"].get("request_digest") != request_identity[1]):
+            raise ReviewConflict("Idempotency-Key already used for a different or expired review")
+        return task_id, {"task_id": task_id, "state": task["state"], "replayed": True}
 
     def _create_deferred_task(
         self, repository: str, pull_request: Optional[int], source: str,
@@ -395,6 +411,7 @@ class ReviewService:
     def _persist_review_task(
         self, task_id: str, repository: str, pull_request: int | None, tenant_id: str,
         source: str, options: dict, *, diff: str | None = None, revision=None, queued=False, delivery=None,
+        inline_seconds=None,
     ) -> bool:
         policy = self.policies.resolve(tenant_id, repository)
         assignment = self.releases.plan(tenant_id, task_id, policy, self.settings.review_engine,
@@ -405,7 +422,8 @@ class ReviewService:
             "policy_version": policy.version,
             "capacity": {key: policy.rules[key] for key in CAPACITY & policy.rules.keys()},
             **assignment,
-        }, tenant_id, revision=revision, diff=diff, queued=queued, delivery=delivery)
+        }, tenant_id, revision=revision, diff=diff, queued=queued, delivery=delivery,
+            inline_seconds=inline_seconds)
 
     def create_review(
         self, repository: str, diff: str, pull_request: Optional[int] = None,
@@ -413,14 +431,23 @@ class ReviewService:
         repository_root: str = "", enabled_agents: Optional[list] = None,
         enabled_skills: Optional[list] = None,
         base_sha: Optional[str] = None, head_sha: Optional[str] = None, sarif=None, actor=None,
+        request_identity: tuple[str, str] | None = None,
     ) -> Dict[str, Any]:
-        task_id = self._create_task(
+        # A running server can reconcile an interrupted request. CLI and direct
+        # callers do not run a dispatcher and must not leave work for a server.
+        seconds = self.dispatcher.lease if self.dispatcher.thread is not None else None
+        task_id, replay = self._create_task(
             repository, diff, pull_request, source=source, tenant_id=tenant_id, mode=mode,
             repository_root=repository_root, enabled_agents=enabled_agents, enabled_skills=enabled_skills,
-            base_sha=base_sha, head_sha=head_sha, sarif=sarif, actor=actor,
+            base_sha=base_sha, head_sha=head_sha, sarif=sarif, actor=actor, inline_seconds=seconds,
+            request_identity=request_identity,
         )
-        task = self.store.get(task_id, tenant_id)
-        report = self._execute_review(task, diff, span_name="review")
+        if replay:
+            return replay
+        job = {"task_id": task_id, "generation": INLINE_GENERATION}
+        with self.dispatcher.running(job) if seconds is not None else nullcontext():
+            task = self.store.get(task_id, tenant_id)
+            report = self._execute_review(task, diff, span_name="review")
         return {"task_id": task_id, "state": "SUCCESS", "report": report.to_dict()}
 
     def enqueue_review(
@@ -430,13 +457,17 @@ class ReviewService:
         enabled_agents: Optional[list] = None,
         enabled_skills: Optional[list] = None,
         base_sha: Optional[str] = None, head_sha: Optional[str] = None, sarif=None, actor=None,
+        request_identity: tuple[str, str] | None = None,
     ) -> Dict[str, Any]:
-        task_id = self._create_task(
+        task_id, replay = self._create_task(
             repository, diff, pull_request, source=source, tenant_id=tenant_id, mode=mode,
             repository_root=repository_root, enabled_agents=enabled_agents, enabled_skills=enabled_skills,
             base_sha=base_sha, head_sha=head_sha, sarif=sarif, actor=actor,
             github_issue_url=github_issue_url, installation_id=installation_id, queued=True,
+            request_identity=request_identity,
         )
+        if replay:
+            return replay
         self._enqueue_task(task_id, tenant_id, initial=True)
         return {"task_id": task_id, "state": "PENDING", "queue": self.queue.backend}
 
@@ -513,8 +544,9 @@ class ReviewService:
         if pull_request is not None and "diff_pending" not in options:
             finding_head = options.get("head_sha") or options.get("diff_sha256")
 
+        connections = self.store.review_session() if isinstance(self.store, TaskStore) else nullcontext()
         try:
-            with self.observability.span(
+            with connections, self.observability.span(
                 span_name, task_id, task_id=task_id, tenant_id=tenant_id, repository=repository,
             ), metrics.timer("review_duration"):
                 policy = self.policies.resolve(tenant_id, repository)
@@ -535,7 +567,13 @@ class ReviewService:
                 )
         except (ObsoleteExecution, RuntimeCancelled):
             raise
-        except Exception:
+        except Exception as exc:
+            # Setup can fail before the harness has taken the first checkpoint.
+            # Preserve an existing failure trace and never expose a provider payload.
+            if self.store.get(task_id, tenant_id)["state"] == "PENDING":
+                error = f"Review setup failed ({type(exc).__name__})"
+                self.store.fail(task_id, error, TraceEvent(1, TaskState.FAILED, error, utc_now()),
+                                pending_only=True)
             metrics.inc("reviews_failed_total")
             self._observe_review(task, failed=True)
             raise

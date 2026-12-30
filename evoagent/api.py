@@ -4,7 +4,11 @@ import logging
 import mimetypes
 import os
 import re
+import signal
+import threading
 import urllib.parse
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,7 +24,8 @@ from .github_updates import check_preview
 from .metrics import metrics
 from .modes import public_taxonomy
 from .report import to_markdown
-from .service import ReviewService
+from .service import ReviewConflict, ReviewService
+from .store import ReviewStoreBusy
 
 
 TASK = re.compile(r"^/v1/tasks/([0-9a-f-]+)$")
@@ -37,6 +42,46 @@ SKILL_ARTIFACT_ACTIVATE = re.compile(
 WEB_ROOT = str(resource_directory("web"))
 
 
+class ReviewHTTPServer(ThreadingHTTPServer):
+    """Bound the accepted work and drain it before the service closes its database."""
+
+    request_queue_size = 128
+    _BUSY = (b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\n"
+             b"Content-Type: application/json\r\nConnection: close\r\n"
+             b'Content-Length: 23\r\n\r\n{"error":"server busy"}')
+
+    def __init__(self, address, handler, *, workers=16):
+        self._workers = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="review-http")
+        # One waiting request per worker. Keep the executor's own queue bounded.
+        self._slots = threading.BoundedSemaphore(workers * 2)
+        super().__init__(address, handler)
+
+    def process_request(self, request, client_address):
+        request.settimeout(30)
+        if not self._slots.acquire(timeout=0.25):
+            metrics.inc("http_busy_total")
+            try:
+                request.sendall(self._BUSY)
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            self._workers.submit(self._serve, request, client_address)
+        except RuntimeError:
+            self._slots.release()
+            raise
+
+    def _serve(self, request, address):
+        try:
+            self.process_request_thread(request, address)
+        finally:
+            self._slots.release()
+
+    def server_close(self):
+        super().server_close()
+        self._workers.shutdown(wait=True)
+
+
 class ApiHandler(BaseHTTPRequestHandler):
     service: ReviewService
     settings: Settings
@@ -45,14 +90,25 @@ class ApiHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         print("%s - %s" % (self.address_string(), fmt % args))
 
-    def _headers(self, status: int, content_type: str, length: int) -> None:
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(length))
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "same-origin")
-        self.end_headers()
+    def _send_bytes(self, status: int, content_type: str, body: bytes, *, location: str = "") -> None:
+        # A peer may leave after a successful commit. Only catch socket errors
+        # at the response boundary, never application or upstream failures.
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "same-origin")
+            if status == 503:
+                self.send_header("Retry-After", "1")
+            if location:
+                self.send_header("Location", location)
+            self.end_headers()
+            self.wfile.write(body)
+        except (ConnectionError, TimeoutError):
+            self.close_connection = True
+            metrics.inc("http_client_disconnects_total")
 
     def _principal(self, permission: str = "read") -> Principal:
         if not self.settings.auth_required:
@@ -72,13 +128,10 @@ class ApiHandler(BaseHTTPRequestHandler):
 
     def _send_json(self, status: int, value: Dict[str, Any]) -> None:
         body = json.dumps(value, ensure_ascii=False, default=str).encode("utf-8")
-        self._headers(status, "application/json; charset=utf-8", len(body))
-        self.wfile.write(body)
+        self._send_bytes(status, "application/json; charset=utf-8", body)
 
     def _send_text(self, status: int, text: str, content_type: str = "text/plain; charset=utf-8") -> None:
-        body = text.encode("utf-8")
-        self._headers(status, content_type, len(body))
-        self.wfile.write(body)
+        self._send_bytes(status, content_type, text.encode("utf-8"))
 
     def _serve_file(self, filename: str) -> None:
         path = os.path.abspath(os.path.join(WEB_ROOT, filename))
@@ -94,8 +147,7 @@ class ApiHandler(BaseHTTPRequestHandler):
         content_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
         if content_type.startswith("text/") or content_type in {"application/javascript", "application/json"}:
             content_type += "; charset=utf-8"
-        self._headers(200, content_type, len(body))
-        self.wfile.write(body)
+        self._send_bytes(200, content_type, body)
 
     def _read_body(self) -> bytes:
         try:
@@ -105,7 +157,13 @@ class ApiHandler(BaseHTTPRequestHandler):
         limit = self.settings.max_diff_bytes + 256 * 1024
         if length <= 0 or length > limit:
             raise ValueError("request body is empty or too large")
-        return self.rfile.read(length)
+        try:
+            body = self.rfile.read(length)
+        except (ConnectionError, TimeoutError) as exc:
+            raise ValueError("incomplete request body") from exc
+        if len(body) != length:
+            raise ValueError("incomplete request body")
+        return body
 
     @staticmethod
     def _read_json(body: bytes) -> Dict[str, Any]:
@@ -121,6 +179,11 @@ class ApiHandler(BaseHTTPRequestHandler):
     def _api_errors(self):
         try:
             yield
+        except ReviewStoreBusy:
+            metrics.inc("review_admission_busy_total")
+            self._send_json(503, {"error": "review storage busy"})
+        except ReviewConflict as exc:
+            self._send_json(409, {"error": str(exc)})
         except ValueError as exc:
             self._send_json(400, {"error": str(exc)})
         except PermissionError as exc:
@@ -180,9 +243,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             if not valid_installation(installation_id):
                 self._send_json(400, {"error": "invalid installation_id"})
                 return
-            self.send_response(302)
-            self.send_header("Location", "/")
-            self.end_headers()
+            self._send_bytes(302, "text/plain", b"", location="/")
             return
         principal = self._authenticate_or_send("read")
         if principal is None:
@@ -343,9 +404,8 @@ class ApiHandler(BaseHTTPRequestHandler):
             if not self.settings.github_app_slug:
                 self._send_json(503, {"error": "EVOAGENT_GITHUB_APP_SLUG is not configured"})
                 return
-            self.send_response(302)
-            self.send_header("Location", "https://github.com/apps/%s/installations/new" % self.settings.github_app_slug)
-            self.end_headers()
+            location = "https://github.com/apps/%s/installations/new" % self.settings.github_app_slug
+            self._send_bytes(302, "text/plain", b"", location=location)
             return
         report_match = REPORT.match(path)
         task_match = TASK.match(path)
@@ -384,6 +444,17 @@ class ApiHandler(BaseHTTPRequestHandler):
             return
         self._send_json(404, {"error": "not found"})
 
+    def _review_identity(self, principal, payload):
+        keys = self.headers.get_all("Idempotency-Key", [])
+        if not keys:
+            return None
+        if len(keys) != 1 or not re.fullmatch(r"[!-~]{1,128}", keys[0]):
+            raise ValueError("expected one Idempotency-Key of 1 to 128 visible ASCII characters")
+        # Only the scoped UUID and payload digest ever reach the database.
+        scope = json.dumps(["diffledger:review", principal.tenant_id, principal.user_id, keys[0]])
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        return str(uuid.uuid5(uuid.NAMESPACE_URL, scope)), hashlib.sha256(body).hexdigest()
+
     def _submit_review(self, principal, payload, query):
         requested = query.get("async", ["false"])[0].lower()
         if requested not in ("true", "false"):
@@ -397,11 +468,15 @@ class ApiHandler(BaseHTTPRequestHandler):
         result = submit(
             payload.get("repository"), payload.get("diff"), payload.get("pull_request"),
             tenant_id=principal.tenant_id, actor=principal.username,
+            request_identity=self._review_identity(principal, payload),
             mode=payload.get("mode", ""), repository_root=payload.get("repository_root", ""),
             enabled_agents=payload.get("enabled_agents"), enabled_skills=payload.get("enabled_skills"),
             base_sha=payload.get("base_sha"), head_sha=payload.get("head_sha"), sarif=payload.get("sarif"),
         )
-        self._send_json(202 if queued else 201, result)
+        status = 202 if queued else 201
+        if result.get("replayed"):
+            status = 200 if result["state"] in ("SUCCESS", "FAILED", "CANCELLED") else 202
+        self._send_json(status, result)
 
     def do_POST(self) -> None:
         if self.settings.process_role in ("worker", "publisher"):
@@ -676,16 +751,23 @@ def run() -> None:
     settings = Settings.from_env()
     service = ReviewService(settings)
     handler = type("ConfiguredApiHandler", (ApiHandler,), {"service": service, "settings": settings})
-    server = ThreadingHTTPServer((settings.host, settings.port), handler)
+    server = ReviewHTTPServer((settings.host, settings.port), handler)
     print("DiffLedger dashboard: http://%s:%d" % (settings.host, settings.port))
     print("Persistence: %s | Queue: %s | Orchestrator: %s" % (
         "postgresql" if settings.database_url else "sqlite", service.queue.backend, service.reviewer.name
     ))
+    # Treat a container's SIGTERM like Ctrl+C. The accept loop exits first,
+    # then in-flight HTTP handlers drain before the task workers stop.
+    main_thread = threading.current_thread() is threading.main_thread()
+    if main_thread:
+        previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         service.start()
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        if main_thread:
+            signal.signal(signal.SIGTERM, previous)
         server.server_close()
         service.close()

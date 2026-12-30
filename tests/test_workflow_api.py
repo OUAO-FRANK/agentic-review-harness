@@ -30,9 +30,9 @@ class WorkflowHTTP(unittest.TestCase):
         self.addCleanup(thread.join, 3)
         self.addCleanup(server.shutdown)
 
-    def request(self, path, data=None, status=200):
+    def request(self, path, data=None, status=200, headers=None):
         raw = json.dumps(data).encode() if data is not None else None
-        request = Request(self.url+path, raw, {"Content-Type": "application/json"})
+        request = Request(self.url+path, raw, {"Content-Type": "application/json", **(headers or {})})
         try:
             response = build_opener(ProxyHandler({})).open(request, timeout=5)
         except HTTPError as exc:
@@ -41,6 +41,94 @@ class WorkflowHTTP(unittest.TestCase):
             body = json.loads(response.read())
             self.assertEqual(response.status, status, body)
             return body
+
+    def test_lost_reply_retries_return_the_original_review_without_reexecution(self):
+        from unittest.mock import patch
+
+        path = "/v1/reviews"
+        data = {"repository": "org/app", "diff": DIFF, "pull_request": 3}
+        key = {"Idempotency-Key": "dashboard-6ff9c17"}
+        db = self.service.store
+        first = self.request(path, data, 201, key)
+        with patch.object(self.service, "_execute_review", side_effect=AssertionError("duplicate execution")):
+            retry = self.request(path, dict(reversed(list(data.items()))), 200, key)
+            self.request(path, {**data, "pull_request": 4}, 409, key)
+            self.request(path, {**data, "diff": DIFF + "+more = 3\n"}, 409, key)
+        self.assertEqual(retry, {"task_id": first["task_id"], "state": "SUCCESS", "replayed": True})
+        task, = db.list_tasks()
+        self.assertNotIn(key["Idempotency-Key"], str(db.get(task["id"])))
+        self.assertEqual(len(db.list_audit("default")), 1)
+        another = self.request(path, data, 201)
+        self.assertNotEqual(another["task_id"], first["task_id"])
+
+    def test_concurrent_pr_replays_share_one_dispatch_and_one_audit(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+
+        path = "/v1/reviews?async=true"
+        data = {"repository": "org/app", "diff": DIFF}
+        key = {"Idempotency-Key": "job-a"}
+        with patch.object(self.service.queue, "submit") as send, ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(lambda _: self.request(path, data, 202, key), range(6)))
+        self.assertEqual(len({r["task_id"] for r in results}), 1)
+        self.assertEqual(sum(bool(r.get("replayed")) for r in results), 5)
+        send.assert_called_once()
+        self.assertEqual(len(self.service.store.list_audit("default")), 1)
+        self.assertEqual(len(self.service.store.list_tasks()), 1)
+
+    def test_scoped_keys_cannot_replay_another_actors_or_tenants_task(self):
+        from evoagent.auth import Principal
+        from unittest.mock import patch
+
+        body = {"repository": "org/app", "diff": DIFF}
+        header = {"Idempotency-Key": "same-key"}
+        ids = set()
+        for user_id, actor, tenant in (("a", "amy", "one"), ("s", "sue", "one"), ("a", "amy", "two"),
+                                       ("b", "amy", "one")):
+            principal = Principal(user_id, actor, tenant, "developer")
+            with patch.object(ApiHandler, "_principal", return_value=principal):
+                original = self.request("/v1/reviews", body, 201, header)
+                retry = self.request("/v1/reviews?async=true", body, 200, header)
+                self.assertEqual(original["task_id"], retry["task_id"])
+                ids.add(original["task_id"])
+        self.assertEqual(len(ids), 4)
+
+    def test_replay_of_a_failed_review_does_not_resume_or_create_a_second_one(self):
+        from unittest.mock import patch
+
+        self.service.start()
+        payload = {"repository": "org/demo", "diff": DIFF}
+        header = {"Idempotency-Key": "failed-review"}
+        with patch("evoagent.service.Workspace.prepare", side_effect=ValueError("setup unavailable")):
+            self.request("/v1/reviews", payload, 400, header)
+        task, = self.service.store.list_tasks()
+        retry = self.request("/v1/reviews", payload, 200, header)
+        self.assertEqual(retry, {"task_id": task["id"], "state": "FAILED", "replayed": True})
+        self.assertEqual(self.service.store.dispatch.get(task["id"])["status"], "dead")
+
+    def test_duplicate_key_headers_are_rejected_before_creating_a_task(self):
+        from http.client import HTTPConnection
+        from urllib.parse import urlsplit
+
+        target = urlsplit(self.url)
+        client = HTTPConnection(target.hostname, target.port, timeout=5)
+        self.addCleanup(client.close)
+        data = json.dumps({"repository": "org/app", "diff": DIFF}).encode()
+        client.putrequest("POST", "/v1/reviews")
+        client.putheader("Content-Length", len(data))
+        client.putheader("Idempotency-Key", "first")
+        client.putheader("idempotency-key", "second")
+        client.endheaders(data)
+        with client.getresponse() as response:
+            self.assertEqual(response.status, 400)
+        self.assertFalse(self.service.store.list_tasks())
+
+    def test_invalid_idempotency_key_does_not_create_tasks(self):
+        data = {"repository": "org/app", "diff": DIFF}
+        for value in ("", "word space", "x"*129):
+            with self.subTest(value=value):
+                self.request("/v1/reviews", data, 400, {"Idempotency-Key": value})
+        self.assertFalse(self.service.store.list_tasks())
 
     def test_invalid_review_inputs_leave_no_task_dispatch_or_audit(self):
         base = {"repository": "team/app", "pull_request": 5, "diff": DIFF}
@@ -85,6 +173,72 @@ class WorkflowHTTP(unittest.TestCase):
         event, = db.list_audit("default")
         self.assertEqual(event["detail"]["task_id"], result["task_id"])
         self.assertTrue(event["detail"]["async"])
+
+    def test_locked_sqlite_writer_rejects_new_work_without_duplicate_records(self):
+        from contextlib import closing
+        from http.client import HTTPConnection
+        import sqlite3
+        from urllib.parse import urlsplit
+
+        self.service.start()
+        data = {"repository": "org/app", "diff": DIFF}
+        header = {"Idempotency-Key": "transient-lock"}
+        target = urlsplit(self.url)
+        db = self.service.store
+        with closing(sqlite3.connect(db.path)) as other:
+            other.execute("BEGIN IMMEDIATE")
+            client = HTTPConnection(target.hostname, target.port, timeout=4)
+            self.addCleanup(client.close)
+            client.request("POST", "/v1/reviews", json.dumps(data), header)
+            with client.getresponse() as response:
+                self.assertEqual(response.status, 503)
+                self.assertEqual(response.getheader("Retry-After"), "1")
+                self.assertNotIn("sqlite", response.read().decode().lower())
+            self.assertFalse(db.list_tasks())
+            self.assertTrue(self.request("/ready")["ready"])
+            other.rollback()
+
+        with db._connection() as borrowed:
+            self.assertEqual(borrowed.execute("PRAGMA busy_timeout").fetchone()[0], 10000)
+        created = self.request("/v1/reviews", data, 201, header)
+        replay = self.request("/v1/reviews", data, 200, header)
+        self.assertEqual(created["task_id"], replay["task_id"])
+        self.assertEqual(len(db.list_audit("default")), 1)
+
+    def test_incomplete_body_never_creates_a_review_even_if_prefix_is_valid_json(self):
+        from http.client import HTTPConnection
+        import socket
+        from urllib.parse import urlsplit
+
+        target = urlsplit(self.url)
+        client = HTTPConnection(target.hostname, target.port, timeout=5)
+        self.addCleanup(client.close)
+        data = json.dumps({"repository": "org/app", "diff": DIFF}).encode()
+        client.request("POST", "/v1/reviews", data, {"Content-Length": str(len(data) + 5)})
+        client.sock.shutdown(socket.SHUT_WR)
+        with client.getresponse() as response:
+            self.assertEqual(response.status, 400)
+        self.assertFalse(self.service.store.list_tasks())
+
+    def test_lost_client_does_not_trigger_a_second_response_or_hide_a_backend_timeout(self):
+        from unittest.mock import Mock, patch
+
+        handler = object.__new__(ApiHandler)
+        handler.command = "POST"
+        handler.send_response = Mock()
+        handler.send_header = Mock()
+        handler.end_headers = Mock()
+        handler.wfile = Mock()
+        handler.wfile.write.side_effect = BrokenPipeError("peer left")
+        with patch("evoagent.api.metrics") as metrics, self.assertNoLogs("evoagent.api", "ERROR"):
+            with handler._api_errors():
+                handler._send_json(201, {"task_id": "recorded"})
+        handler.send_response.assert_called_once_with(201)
+        self.assertTrue(handler.close_connection)
+        metrics.inc.assert_called_once_with("http_client_disconnects_total")
+        with (patch.object(self.service.store, "list_tasks", side_effect=TimeoutError("unavailable")),
+              self.assertLogs("evoagent.api", "ERROR")):
+            self.assertEqual(self.request("/api/tasks", status=500), {"error": "operation failed"})
 
     def test_http_read_errors_return_one_json_response_and_server_stays_ready(self):
         from unittest.mock import patch

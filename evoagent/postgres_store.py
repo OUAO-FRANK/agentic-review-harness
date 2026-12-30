@@ -177,11 +177,12 @@ class PostgresTaskStore(TenantAccess):
     def create(
         self, task_id: str, repository: str, pull_request: Optional[int],
         payload: Dict[str, Any], tenant_id: str = "default", *, revision=None, diff: str | None = None,
-        queued: bool = False, delivery=None,
+        queued: bool = False, delivery=None, inline_seconds=None,
     ) -> bool:
         with self._connect() as conn:
             return insert_review(self, conn, task_id, repository, pull_request, payload, tenant_id,
-                                 utc_now(), diff=diff, revision=revision, queued=queued, delivery=delivery)
+                                 utc_now(), diff=diff, revision=revision, queued=queued, delivery=delivery,
+                                 inline_seconds=inline_seconds)
 
     def transition(self, task_id: str, event: TraceEvent) -> None:
         with self._connect() as conn:
@@ -216,7 +217,7 @@ class PostgresTaskStore(TenantAccess):
     def fail(self, task_id: str, error: str, event: TraceEvent, *, pending_only: bool = False) -> None:
         state_clause = " AND state = 'PENDING'" if pending_only else ""
         with self._connect() as conn:
-            self.dispatch.guard(conn, task_id)
+            self.dispatch.guard(conn, task_id, failed=True)
             cursor = conn.execute(
                 "UPDATE tasks SET state=%s,error=%s,updated_at=%s WHERE id=%s" + state_clause,
                 (TaskState.FAILED.value, error[:2000], event.created_at, task_id),

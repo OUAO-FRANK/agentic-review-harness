@@ -79,7 +79,7 @@ class SplitPlatformTests(unittest.TestCase):
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.settings = local_settings(home, review_engine="local", database_url=make_conninfo(
             DSN, options=f"-csearch_path={namespace}"), redis_url=REDIS,
-            queue_lease_seconds=3, tenant_concurrency=3, auto_post_review=True)
+            queue_lease_seconds=3, tenant_concurrency=3, auto_post_review=True, skills_dir=str(home / "skills"))
 
     def service(self, role):
         service = ReviewService(replace(self.settings, process_role=role))

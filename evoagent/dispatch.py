@@ -11,6 +11,9 @@ from .records import Records
 
 log = logging.getLogger(__name__)
 _owner = ContextVar("review_execution", default=None)
+# Queued leases increment the generation before every delivery and claim.
+# Generation zero belongs only to the HTTP request that created the row.
+INLINE_GENERATION = 0
 
 
 def current_execution():
@@ -41,12 +44,23 @@ class DispatchStore(Records):
             tenant_slots INTEGER, repo_slots INTEGER, tenant_rate INTEGER, repo_rate INTEGER
         )""")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_review_due ON review_dispatch(status,due)")
+        # Poll only outstanding work. Tenant fairness also needs the latest
+        # dispatch across completed jobs, even with months of history.
+        conn.execute("""CREATE INDEX IF NOT EXISTS idx_review_open ON review_dispatch(due,task_id)
+            WHERE status NOT IN ('done','dead')""")
+        conn.execute("""CREATE INDEX IF NOT EXISTS idx_review_last ON review_dispatch(tenant_id,dispatched)""")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_review_capacity ON review_dispatch(tenant_id,status,repository)")
 
-    def register(self, conn, task_id, tenant_id, repository, capacity=None):
+    def register(self, conn, task_id, tenant_id, repository, capacity=None, *, inline_seconds=None):
         now = time.time()
-        self._sql(conn, """INSERT INTO review_dispatch(task_id, tenant_id, repository, status, created, due)
-                    VALUES (?,?,?,'ready',?,?)""", (task_id, tenant_id, repository.lower(), now, now))
+        if inline_seconds is None:
+            self._sql(conn, """INSERT INTO review_dispatch(task_id,tenant_id,repository,status,created,due)
+                        VALUES (?,?,?,'ready',?,?)""", (task_id, tenant_id, repository.lower(), now, now))
+        else:
+            self._sql(conn, """INSERT INTO review_dispatch(
+                        task_id,tenant_id,repository,status,created,due,started,attempts,generation)
+                        VALUES (?,?,?,'running',?,?,?,1,?)""",
+                      (task_id, tenant_id, repository.lower(), now, now + inline_seconds, now, INLINE_GENERATION))
 
         if capacity:
             self._sql(conn, """INSERT INTO review_capacity
@@ -114,7 +128,8 @@ class DispatchStore(Records):
         now = time.time() if now is None else now
         if resume and not task_id:
             raise ValueError("Resume requires a task")
-        condition = "status NOT IN ('done', 'dead') AND due <= ?"
+        due = "status NOT IN ('done','dead') AND due <= ?"
+        condition = due
         args = [now]
         if resume == 'dead':
             condition = "status = 'dead'"
@@ -154,6 +169,12 @@ class DispatchStore(Records):
                        WHERE a.tenant_id=d.tenant_id),0), due, task_id"""
         with self.connect() as conn:
             if self.placeholder == "?":
+                # Keep idle reconciliation read-only. Recheck eligibility under
+                # the writer lock because another process may claim it first.
+                if not task_id and not conn.execute(
+                    f"SELECT 1 FROM review_dispatch WHERE {due} LIMIT 1", (now,)
+                ).fetchone():
+                    return None
                 conn.execute("BEGIN IMMEDIATE")
             elif limits:
                 conn.execute("SELECT pg_advisory_xact_lock(2147483017)")
@@ -231,7 +252,7 @@ class DispatchStore(Records):
         finally:
             _owner.reset(token)
 
-    def guard(self, conn, task_id, *, finish=False):
+    def guard(self, conn, task_id, *, finish=False, failed=False):
         """Lock and validate ownership inside the same transaction as every durable write."""
         owner = _owner.get()
         if owner is None:
@@ -240,6 +261,10 @@ class DispatchStore(Records):
             raise ObsoleteExecution("Execution does not own this task")
         # A conditional write takes a row lock in PostgreSQL and a write lock in SQLite.
         status = "done" if finish else "running"
+        # An explicit synchronous error has already been returned to its caller.
+        # Keep it resumable without scheduling a second, background execution.
+        if failed and owner[1] == INLINE_GENERATION:
+            status = "dead"
         changed = self._sql(conn, """UPDATE review_dispatch SET status=?
             WHERE task_id=? AND generation=? AND status='running'""", (status, *owner))
         if not changed.rowcount:
@@ -261,6 +286,7 @@ class Dispatcher:
         self.queue = queue
         self.lease = lease_seconds
         self.stop = threading.Event()
+        self.wake = threading.Event()
         self.thread = None
 
     def send(self, task_id=None, *, resume=False):
@@ -283,16 +309,22 @@ class Dispatcher:
             self.thread.start()
 
     def _run(self):
-        while not self.stop.is_set():
+        while True:
+            # Clear before checking the database so a concurrent completion
+            # cannot be lost between the reservation attempt and the wait.
+            self.wake.clear()
+            if self.stop.is_set():
+                return
             try:
                 if self.send():
                     continue
             except Exception:
                 log.exception("Review dispatch failed, intent retained")
-            self.stop.wait(1)
+            self.wake.wait(1)
 
     def close(self):
         self.stop.set()
+        self.wake.set()
         if self.thread:
             self.thread.join()
 
@@ -316,3 +348,5 @@ class Dispatcher:
         finally:
             finished.set()
             thread.join()
+            if any(self.limits.values()):
+                self.wake.set()

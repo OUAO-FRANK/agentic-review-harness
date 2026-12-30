@@ -27,10 +27,18 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+class ReviewStoreBusy(RuntimeError):
+    """A new review could not obtain the writer lock. Nothing was inserted."""
+
+
 class TaskStore(TenantAccess):
     def __init__(self, path: str):
         self.path = path
         self._lock = threading.Lock()
+        self._available = threading.Condition()
+        self._server = False
+        self._reviews = 0
+        self._idle: list[sqlite3.Connection | None] | None = None
         super().__init__(self._connection)
         self.finding_states = FindingStateStore(self._connection)
         self.release_store = ReleaseStore(self._connection)
@@ -44,19 +52,75 @@ class TaskStore(TenantAccess):
         self.review_revisions = ReviewRevisionStore(self._connection)
         self._init()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, timeout=10)
+    def _connect(self, *, shared=False) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.path, timeout=10, check_same_thread=not shared)
         conn.row_factory = sqlite3.Row
         return conn
 
+    def _open_pool(self) -> None:
+        # SQLite serializes writes. A second handle lets a reader progress
+        # during a commit. Handles open lazily on the first borrow.
+        if self._idle is None:
+            self._idle = [None, None]
+
+    def _close_if_unused(self) -> None:
+        if self._server or self._reviews:
+            return
+        idle, self._idle = self._idle, None
+        self._available.notify_all()
+        for conn in idle or ():
+            if conn is not None:
+                conn.close()
+
+    def start(self) -> None:
+        with self._available:
+            self._server = True
+            self._open_pool()
+
+    def close(self) -> None:
+        with self._available:
+            self._server = False
+            self._close_if_unused()
+
+    @contextmanager
+    def review_session(self) -> Iterator[None]:
+        """Share handles across checkpoints without keeping a CLI database open."""
+        with self._available:
+            self._reviews += 1
+            self._open_pool()
+        try:
+            yield
+        finally:
+            with self._available:
+                self._reviews -= 1
+                self._close_if_unused()
+
     @contextmanager
     def _connection(self) -> Iterator[sqlite3.Connection]:
-        conn = self._connect()
+        with self._available:
+            if not self._available.wait_for(lambda: self._idle is None or self._idle, timeout=10):
+                raise sqlite3.OperationalError("Timed out waiting for a SQLite connection")
+            idle = self._idle
+            conn = idle.pop() if idle is not None else None
         try:
+            if conn is None:
+                conn = self._connect(shared=idle is not None)
             with conn:
                 yield conn
+        except sqlite3.Error:
+            if conn is not None:
+                conn.close()
+                conn = None
+            raise
         finally:
-            conn.close()
+            # Return only to the same running server. A lease that outlives
+            # shutdown owns the last reference and must close its own handle.
+            with self._available:
+                if idle is not None and self._idle is idle:
+                    idle.append(conn)
+                    self._available.notify()
+                elif conn is not None:
+                    conn.close()
 
     def _init(self) -> None:
         with self._connection() as conn:
@@ -357,14 +421,44 @@ class TaskStore(TenantAccess):
         if column not in columns:
             conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, column, declaration))
 
+    @contextmanager
+    def _review_writer(self) -> Iterator[sqlite3.Connection]:
+        # Bound admission waits on a live server. Preserve the normal timeout for
+        # checkpoints, commits and recovery once the review has been accepted.
+        live = self._server
+        if not self._lock.acquire(timeout=1 if live else -1):
+            raise ReviewStoreBusy
+        try:
+            with self._connection() as conn:
+                if live:
+                    self._begin_review(conn)
+                yield conn
+        finally:
+            self._lock.release()
+
+    @staticmethod
+    def _begin_review(conn: sqlite3.Connection) -> None:
+        previous = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+        try:
+            conn.execute("PRAGMA busy_timeout=1000")
+            conn.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as exc:
+            code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+            if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise ReviewStoreBusy from exc
+            raise
+        finally:
+            conn.execute(f"PRAGMA busy_timeout={previous}")
+
     def create(
         self, task_id: str, repository: str, pull_request: Optional[int],
         payload: Dict[str, Any], tenant_id: str = "default", *, revision=None, diff: str | None = None,
-        queued: bool = False, delivery=None,
+        queued: bool = False, delivery=None, inline_seconds=None,
     ) -> bool:
-        with self._lock, self._connection() as conn:
+        with self._review_writer() as conn:
             return insert_review(self, conn, task_id, repository, pull_request, payload, tenant_id,
-                                 utc_now(), diff=diff, revision=revision, queued=queued, delivery=delivery)
+                                 utc_now(), diff=diff, revision=revision, queued=queued, delivery=delivery,
+                                 inline_seconds=inline_seconds)
 
     def transition(self, task_id: str, event: TraceEvent) -> None:
         with self._lock, self._connection() as conn:
@@ -402,7 +496,7 @@ class TaskStore(TenantAccess):
     def fail(self, task_id: str, error: str, event: TraceEvent, *, pending_only: bool = False) -> None:
         state_clause = " AND state = 'PENDING'" if pending_only else ""
         with self._lock, self._connection() as conn:
-            self.dispatch.guard(conn, task_id)
+            self.dispatch.guard(conn, task_id, failed=True)
             cursor = conn.execute(
                 "UPDATE tasks SET state = ?, error = ?, updated_at = ? WHERE id = ?" + state_clause,
                 (TaskState.FAILED.value, error[:2000], event.created_at, task_id),
