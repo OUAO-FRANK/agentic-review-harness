@@ -9,6 +9,61 @@ from evoagent.store import TaskStore, utc_now
 
 
 class TaskStoreResourceTests(unittest.TestCase):
+    def test_dashboard_work_is_bounded_by_active_items_and_the_reporting_window(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        store = TaskStore(os.path.join(folder, "history.db"))
+        store.start()
+        self.addCleanup(store.close)
+        size = 2500
+        with store._connection() as conn:
+            conn.executemany("""
+                INSERT INTO tasks(id,tenant_id,state,repository,input_json,created_at,updated_at)
+                VALUES (?,'team','SUCCESS','a/b','{}','2020-01-01','2020-01-01')
+            """, ((str(i),) for i in range(size)))
+            conn.execute("""
+                INSERT INTO review_dispatch(task_id,tenant_id,repository,status,created,due)
+                SELECT id,tenant_id,repository,'done',1,1 FROM tasks
+            """)
+            conn.execute("""
+                INSERT INTO failure_cases(task_id,category,payload_json,resolved,created_at)
+                SELECT id,'test','{}',1,created_at FROM tasks
+            """)
+            conn.execute("""
+                INSERT INTO publication_outbox(task_id,repository,pull_request,status,created_at,finished)
+                SELECT id,repository,1,'PUBLISHED',created_at,1 FROM tasks
+            """)
+            conn.execute("""
+                INSERT INTO github_updates(id,kind,tenant_id,repository,pull_request,status,finished)
+                SELECT id,'check',tenant_id,repository,1,'published',1 FROM tasks
+            """)
+
+        # Count SQLite VM work on the reused handle. Wall-clock assertions are
+        # sensitive to CI disk speed and do not reliably detect a table scan.
+        steps = 0
+
+        def tick():
+            nonlocal steps
+            steps += 100
+            return 0
+
+        with store._connection() as conn:
+            conn.set_progress_handler(tick, 100)
+        try:
+            window = store.dispatch.stats("team", 300)
+            window_steps = steps
+            totals = store.dashboard_stats("team")
+        finally:
+            with store._connection() as conn:
+                conn.set_progress_handler(None, 0)
+        self.assertEqual(window["published_window"], 0)
+        self.assertEqual(totals["tasks_success"], size)
+        self.assertEqual(totals["unresolved_failure_cases"], 0)
+        with self.subTest(query="operational window"):
+            self.assertLess(window_steps, size)
+        with self.subTest(query="all-time counts"):
+            # The two nonempty all-time counts still read their index ranges.
+            self.assertLess(steps - window_steps, size * 10)
+
     def test_task_history_uses_indexes_for_existing_databases(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "review.db")

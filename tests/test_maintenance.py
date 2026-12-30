@@ -105,6 +105,40 @@ class MaintenanceTests(unittest.TestCase):
             restore(self.destination, self.root/"invalid.sqlite")
         self.assertFalse((self.root/"invalid.sqlite").exists())
 
+    def test_busy_wal_backup_keeps_its_original_snapshot_while_writes_continue(self):
+        from unittest.mock import patch
+
+        TaskStore(str(self.db))
+        connect = sqlite3.connect
+        with closing(connect(self.db)) as writer:
+            self.assertEqual(writer.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+            with writer:
+                writer.execute("CREATE TABLE activity (payload BLOB)")
+                writer.execute("INSERT INTO activity VALUES (zeroblob(2097152))")
+
+            class BusySource(sqlite3.Connection):
+                def backup(self, target, **kwargs):
+                    writes = 0
+
+                    def commit_between_steps(status, remaining, total):
+                        nonlocal writes
+                        if remaining and writes < 3:
+                            with writer:
+                                writer.execute("INSERT INTO activity VALUES (NULL)")
+                            writes += 1
+
+                    return super().backup(target, progress=commit_between_steps, **kwargs)
+
+            def open_for_backup(*args, **kwargs):
+                return connect(*args, factory=BusySource, **kwargs)
+
+            with patch("evoagent.maintenance.sqlite3.connect", side_effect=open_for_backup):
+                backup(self.destination, self.db)
+            self.assertEqual(writer.execute("SELECT COUNT(*) FROM activity").fetchone()[0], 4)
+        restore(self.destination, self.target)
+        with closing(connect(self.target)) as restored:
+            self.assertEqual(restored.execute("SELECT COUNT(*) FROM activity").fetchone()[0], 1)
+
     def test_status_does_not_create_or_migrate_a_missing_database(self):
         with self.assertRaises(FileNotFoundError):
             status(self.db)

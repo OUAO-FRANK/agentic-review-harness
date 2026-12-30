@@ -247,6 +247,44 @@ class ReviewStorageContract:
         self.assertIsNone(previous(*args, dict(options, release={"generation": 5})))
         self.assertIsNone(previous(*args, dict(options, policy_version="b")))
 
+    def test_dashboard_isolates_open_jobs_and_unresolved_cases_by_tenant(self):
+        db = self.store
+        for name in ("ready", "sending", "sent", "running", "dead", "foreign"):
+            team = "other" if name == "foreign" else TENANT
+            db.create(name, REPOSITORY, 7, {}, team, queued=True)
+            if name in ("ready", "foreign"):
+                continue
+            lease = db.dispatch.reserve(20, task_id=name)
+            if name == "sending":
+                continue
+            db.dispatch.sent(lease, 20)
+            if name == "running":
+                self.assertTrue(db.dispatch.acquire(name, TENANT, 20))
+            elif name == "dead":
+                db.dispatch.dead(name, lease["generation"], TENANT)
+        for name in ("ready", "foreign", "sent"):
+            db.record_failure_case(name, "test", {})
+        db.resolve_failure_cases([db.list_task_failure_cases("sent", TENANT)[0]["id"]])
+        stats = db.dispatch.stats(TENANT, 300)
+        self.assertEqual((stats["queued"], stats["running"]), (3, 1))
+        self.assertEqual(db.dispatch.stats("other", 300)["queued"], 1)
+        self.assertEqual(db.dashboard_stats(TENANT)["unresolved_failure_cases"], 1)
+        self.assertEqual(db.dashboard_stats("other")["unresolved_failure_cases"], 1)
+        self.assertEqual(db.dashboard_stats()["unresolved_failure_cases"], 2)
+
+    def test_legacy_terminal_deliveries_without_a_timestamp_are_not_pending(self):
+        db = self.store
+        db.create("legacy", REPOSITORY, 7, {}, TENANT)
+        db.succeed("legacy", ReviewReport(REPOSITORY, 7, "ok", "low"),
+                   TraceEvent(1, TaskState.SUCCESS, "sent", utc_now()),
+                   publication={"installation_id": None, "check_head": "a" * 40})
+        with db.dispatch.connect() as conn:
+            conn.execute("UPDATE publication_outbox SET status='PUBLISHED',finished=NULL WHERE task_id='legacy'")
+            conn.execute("UPDATE github_updates SET status='failed',finished=NULL WHERE task_id='legacy'")
+        window = db.dispatch.stats(TENANT, 300)
+        for key in ("pending_publications", "pending_github_updates", "published_window", "failed_publications_window"):
+            self.assertEqual(window[key], 0, key)
+
     def test_delivery_window_tracks_failure_age_and_active_waits_across_backends(self):
         import time
         self.store.create("run", REPOSITORY, 1, {}, TENANT)
