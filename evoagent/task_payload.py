@@ -16,7 +16,7 @@ def write_task_payload(conn, task_id, diff, created_at, placeholder, *, keep_exi
 
 
 def insert_review(store, conn, task_id, repository, number, payload, tenant, now, *,
-                  diff=None, revision=None, queued=False, idempotent=False, delivery=None):
+                  diff=None, revision=None, queued=False, idempotent=False, delivery=None, inline_seconds=None):
     """Record work, the immutable input and its dispatch intent in one transaction."""
     import json
     if delivery:
@@ -27,7 +27,8 @@ def insert_review(store, conn, task_id, repository, number, payload, tenant, now
             return False
     placeholder = store.dispatch.placeholder
     value = "?::jsonb" if placeholder == "%s" else "?"
-    conflict = " ON CONFLICT(id) DO NOTHING" if revision or idempotent else ""
+    can_replay = revision or idempotent or "request_digest" in payload
+    conflict = " ON CONFLICT(id) DO NOTHING" if can_replay else ""
     query = f"""INSERT INTO tasks(id,state,repository,pull_request,input_json,
         created_at,updated_at,tenant_id,cancel_requested)
         VALUES (?,'PENDING',?,?,{value},?,?,?,FALSE)""" + conflict
@@ -37,8 +38,9 @@ def insert_review(store, conn, task_id, repository, number, payload, tenant, now
         return False
     if diff is not None:
         write_task_payload(conn, task_id, diff, now, placeholder)
-    if queued:
-        store.dispatch.register(conn, task_id, tenant, repository, payload.get("capacity"))
+    if queued or inline_seconds is not None:
+        store.dispatch.register(conn, task_id, tenant, repository, payload.get("capacity"),
+                                inline_seconds=inline_seconds)
     if revision:
         store.review_revisions.register(conn, task_id, tenant, repository, number, revision)
     if actor := payload.get("requested_by"):

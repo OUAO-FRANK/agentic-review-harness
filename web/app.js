@@ -1,5 +1,5 @@
 import { $, $$, api, post, action, setToken, signedIn, setButtonBusy, escapeHtml,
-  formatJson, formatTime, toast, labels, badge, empty, facts } from "./ui.js";
+  formatJson, formatTime, toast, labels, badge, empty, facts, eventKey } from "./ui.js";
 import { openReport, leaveReport } from "./reports.js";
 import { loadInbox, loadOperations, windowName } from "./operations.js";
 
@@ -151,6 +151,8 @@ $("#case-tabs").addEventListener("click", event => {
   if (tab) location.hash = tab.dataset.filter === "active" ? "inbox" : "inbox/"+tab.dataset.filter;
 });
 
+// Keep a lost response retryable in this tab without persisting the diff.
+let pendingReview;
 $("#review-form").addEventListener("submit", event => {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
@@ -164,17 +166,24 @@ $("#review-form").addEventListener("submit", event => {
   action(event.submitter, "提交中…", async () => {
     output.textContent = "";
     try {
-      const result = await post("/v1/reviews" + (form.get("async") ? "?async=true" : ""), body);
+      const input = JSON.stringify(body);
+      if (pendingReview?.input !== input) pendingReview = {input, key: eventKey()};
+      const path = "/v1/reviews" + (form.get("async") ? "?async=true" : "");
+      const result = await post(path, body, {"Idempotency-Key": pendingReview.key});
+      pendingReview = undefined;
       $("#review-form").reset();
       updateDiffStats();
       location.hash = "tasks/" + result.task_id;
     } catch (error) {
-      output.textContent = error.message;
+      output.textContent = error instanceof TypeError || error instanceof SyntaxError
+        ? "未收到完整响应。保留此页和原输入，连接恢复后重新提交，已受理的任务会自动复用。"
+        : error.message;
     }
   });
 });
 
 function loginScreen() {
+  pendingReview = undefined;
   navigation++;
   viewer = undefined;
   taskList = [];

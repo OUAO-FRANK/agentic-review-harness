@@ -98,12 +98,15 @@ export async function api(path, options = {}) {
     setToken("");
     window.dispatchEvent(new Event("login-required"));
   }
+  if (response.status === 503 && path.startsWith("/v1/reviews")) {
+    throw new Error("审查服务繁忙，请稍后保留原输入重新提交。");
+  }
   if (!response.ok) throw new Error(data.error || `请求失败 (${response.status})`);
   return data;
 }
 
-export const post = (path, body = {}) => api(path, {
-  method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body),
+export const post = (path, body = {}, headers = {}) => api(path, {
+  method: "POST", headers: {"Content-Type": "application/json", ...headers}, body: JSON.stringify(body),
 });
 
 export function eventKey() {

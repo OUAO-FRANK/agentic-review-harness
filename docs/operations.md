@@ -98,7 +98,7 @@ Git 快照每一侧最多读取 1,000 个普通文件、合计 8 MiB、每文件
 | --- | --- |
 | 提交 | `POST /v1/reviews` 至少需要非空的 `repository` 和 unified `diff`。可传正整数 `pull_request`、成对的 `base_sha` 与 `head_sha`、`sarif`。强制排队用 `?async=true` |
 | 查看 | `GET /v1/tasks/{id}` 返回状态、报告、允许的操作、`check_preview` 和可用发布信息。`GET /v1/tasks/{id}/report` 返回 Markdown。`GET /api/tasks?limit=50` 列出近期任务 |
-| 取消或恢复 | `POST /v1/tasks/{id}/cancel` 可取消未完成任务，运行中的同步请求在检查点响应。`POST /v1/tasks/{id}/resume` 可重试有输入的失败任务。已取消、过期的任务应重新提交 |
+| 取消或恢复 | `POST /v1/tasks/{id}/cancel` 可取消未完成任务，失去执行权的处理器不能提交结果。`POST /v1/tasks/{id}/resume` 可重试有输入的失败任务。已取消、过期的任务应重新提交 |
 | 人工待核 | `GET /v1/cases?active=true` 获取待处理项。向 `POST /v1/cases/{id}/actions` 提交下例内容，使用该记录返回的版本标识 |
 | 反馈 | `POST /v1/tasks/{id}/feedback` 接收 `category`、`finding_id`、`note` 和可选的 `event_key`。`false_positive`、`accepted`、`bad_fix`、`fixed` 关联原发现。`missed_issue` 需说明漏检内容 |
 | 审核标签 | `GET /v1/labels?pending=true` 查看未审反馈。向 `POST /v1/labels/{id}/decision` 提交布尔字段 `approve` 和说明 `reason`。同一租户、仓库和 PR 的归组固定，区分开发、对照和留出样本 |
@@ -112,6 +112,19 @@ Git 快照每一侧最多读取 1,000 个普通文件、合计 8 MiB、每文件
 ```
 
 认领后使用 `accept`、`reject` 或 `defer`，附上 `reason`。每个新动作使用新标识，网络重试复用相同标识和内容。服务会核对负责人和版本。新提交到达后，回到最新报告处理。等待人工操作期间不占用审查线程。
+
+### 断线后重试提交
+
+每次发起新审查时生成一个随机请求键，作为唯一的 `Idempotency-Key` 请求头发送。允许 1 到 128 个可见 ASCII 字符，不能包含空格。键按租户和当前账号隔离。请求超时、连接中断或收到 503 时，遵守 `Retry-After` 并复用同一键和原 JSON。未带键的独立提交各自创建任务。
+
+| 返回码 | 调用方的下一步 |
+| --- | --- |
+| 201 | 同步审查成功，直接读取 `report` |
+| 202 | 已受理，凭 `task_id` 查询进度。启用容量限制时，服务也会将同步请求排队 |
+| 200 且 `replayed=true` | 原任务已结束，从 `GET /v1/tasks/{id}` 读取报告或失败信息 |
+| 409 | 同一键已绑定其他输入或原任务已过期。核对输入后，为一次新审查生成新键 |
+
+首次提交会在同一个事务内保存任务、输入、派发记录和创建审计。重试只返回原任务标识和状态，执行中的重试也会标注 `replayed=true`。JSON 对象字段顺序与 `async` 查询参数不参与区分，变更 diff 或 PR 编号需要新键。重试不会重跑已失败的任务。控制台在当前页面内保留未收到确认的请求键，刷新或退出后应先查阅近期任务。
 
 ## 发布与回复
 
@@ -162,6 +175,14 @@ Git 快照每一侧最多读取 1,000 个普通文件、合计 8 MiB、每文件
 独立 worker 和 publisher 只开放探针和指标。`GET /health` 检查进程，`GET /ready` 检查数据库及该角色依赖的队列，失败返回 503。探针不验证真实模型服务、GitHub 权限、其他进程的存活情况或后台业务吞吐。
 
 `GET /api/dashboard` 的 `operations` 返回积压、最老等待时间、执行量、发布状态、用量和当前告警。`GET /metrics` 提供 Prometheus 格式的指标，启用认证时需要 Bearer 令牌。区分进程级计时与租户数据库窗口，避免对多个副本重复累加数据库计数。`EVOAGENT_ALERT_WINDOW_SECONDS` 默认 900，错误率告警还受 `EVOAGENT_ALERT_MIN_SAMPLES` 和 `EVOAGENT_ALERT_FAILURE_RATE` 约束。
+
+### 小内存主机
+
+单机可先用 `EVOAGENT_ASYNC_WORKERS=2` 和 `EVOAGENT_TENANT_CONCURRENCY=2`，让大 diff 在队列中等待，避免多个 HTTP 线程同时解析大文件。HTTP 服务有 16 个处理线程和 16 个等待位置，满载时返回 503 和 `Retry-After: 1`。新审查等待 SQLite 写锁超时也会返回 503，此时尚未插入任务。可通过 `evoagent_review_admission_busy_total` 区分这两种情况。读取连接的单次套接字超时为 30 秒。HTTP 并发量与实际审查并行度要分别观察。
+
+服务运行时最多复用两个 SQLite 连接。应用沿用数据库的日志模式，命令行操作结束即关闭连接。数据库目录需要可写并持久化。使用 WAL 时，数据库及其伴随文件应放在同一主机的本地文件系统上，在线备份使用本手册的备份命令。检查容器内存时，同时看匿名内存、文件缓存、进程重启次数和主机可用内存。
+
+正常停机时发送 SIGTERM，预留时间等待 HTTP 处理和队列工作完成。进程被强制中断后，运行中的同步任务与排队任务都能在租约过期后被接管。原 HTTP 连接会断开，`/ready` 恢复只代表服务可以接收请求。应继续核对原任务的终态。响应写回时断线会计入 `evoagent_http_client_disconnects_total`。任务可能执行多次，失去租约的工作进程不能覆盖新结果。
 
 ### 任务没有进展时
 
