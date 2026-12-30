@@ -1,7 +1,9 @@
 """Run review assignments with bounded concurrency between groups."""
 
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from threading import Event
 from typing import TypeVar
 
 
@@ -16,15 +18,45 @@ class GroupWorkerPool:
 
     def run(self, assignments: Iterable[dict], worker: Callable[[dict], _Result]) -> Iterator[_Result]:
         """Yield in first-seen group order and preserve assignment order within each group."""
+        work = list(assignments)
+        order = deque(dict.fromkeys(item["group_id"] for item in work))
+        ready = {}
+        for group_id, results in self.run_groups(work, worker, Event()):
+            ready[group_id] = results
+            while order and order[0] in ready:
+                yield from ready.pop(order.popleft())
+
+    def run_groups(
+        self, assignments: Iterable[dict], worker: Callable[[dict], _Result], stop: Event,
+    ) -> Iterator[tuple[str, list[_Result]]]:
+        """Bound outstanding work and drain started workers when the shared budget runs out."""
         groups: dict[str, list[dict]] = {}
         for assignment in assignments:
             groups.setdefault(assignment["group_id"], []).append(assignment)
-        if not groups:
-            return
 
         def run_group(group: list[dict]) -> list[_Result]:
-            return [worker(assignment) for assignment in group]
+            results = []
+            for assignment in group:
+                if stop.is_set():
+                    break
+                results.append(worker(assignment))
+            return results
 
+        pending = iter(groups.items())
+        active = {}
         with ThreadPoolExecutor(max_workers=self.max_concurrent_groups) as executor:
-            for results in executor.map(run_group, groups.values()):
-                yield from results
+            while True:
+                while len(active) < self.max_concurrent_groups and not stop.is_set():
+                    entry = next(pending, None)
+                    if entry is None:
+                        break
+                    group_id, group = entry
+                    active[executor.submit(run_group, group)] = group_id
+                if not active:
+                    return
+                done, _ = wait(active, return_when=FIRST_COMPLETED)
+                for future in done:
+                    group_id = active.pop(future)
+                    results = future.result()
+                    if results:
+                        yield group_id, results

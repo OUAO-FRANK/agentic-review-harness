@@ -131,6 +131,15 @@ class RuntimeMemoryTests(unittest.TestCase):
         self.assertIn("SEC-EVAL", recalled[0]["content"])
         self.assertEqual([], memory.recall("tenant-a", "org/other", "SEC-EVAL"))
 
+    def test_recall_without_expired_memories_does_not_start_a_write(self):
+        statements = []
+        with self.store.review_session():
+            with self.store._connection() as conn:
+                conn.set_trace_callback(statements.append)
+            self.assertEqual([], MemoryManager(self.store).recall("tenant-a", "org/repo", "query"))
+        self.assertTrue(any("SELECT" in sql.upper() for sql in statements))
+        self.assertFalse(any(sql.upper().startswith(("BEGIN", "DELETE")) for sql in statements))
+
     def test_memory_recall_purges_expired_records(self):
         self.store.save_agent_memory({
             "id": "expired-memory", "tenant_id": "tenant-a",
@@ -145,6 +154,8 @@ class RuntimeMemoryTests(unittest.TestCase):
         self.assertEqual([], self.store.list_agent_memories(
             "tenant-a", "org/repo", ("working",), 10
         ))
+        with self.store._connection() as conn:
+            self.assertIsNone(conn.execute("SELECT 1 FROM agent_memories WHERE id='expired-memory'").fetchone())
 
     def test_tool_observation_is_written_and_visible_to_next_agent_step(self):
         memory = MemoryManager(self.store, recall_limit=8)

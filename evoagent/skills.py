@@ -261,16 +261,23 @@ class SkillRegistry:
             } for skill in self._agent_skills.values())
             return values
 
+    def _skill_directories(self):
+        try:
+            entries = os.scandir(self.skills_dir)
+        except FileNotFoundError:
+            # Optional extensions may be absent on a read-only installation.
+            return
+        with entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    yield entry.path
+
     def reload(self) -> List[dict]:
-        os.makedirs(self.skills_dir, exist_ok=True)
         discovered: Dict[str, AgentSkill] = {}
-        for entry in os.scandir(self.skills_dir):
-            if not entry.is_dir(follow_symlinks=False):
+        for directory in self._skill_directories():
+            if not os.path.isfile(os.path.join(directory, "SKILL.md")):
                 continue
-            skill_path = os.path.join(entry.path, "SKILL.md")
-            if not os.path.isfile(skill_path):
-                continue
-            skill = AgentSkill.from_directory(entry.path)
+            skill = AgentSkill.from_directory(directory)
             if skill.name in discovered:
                 raise ValueError("duplicate Agent Skill name: %s" % skill.name)
             discovered[skill.name] = skill

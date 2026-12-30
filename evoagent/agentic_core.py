@@ -21,7 +21,7 @@ from .review.pipeline import ReviewPipeline
 from .review.direct import direct_review
 from .review.types import ChangeSet
 from .reviewer import LocalRuleReviewer, Reviewer
-from .runtime import AgentTool, RuntimeBudgetExceeded, ToolRegistry
+from .runtime import AgentTool, RuntimeBudgetExceeded, TaskBudgetExceeded, ToolRegistry
 from .telemetry import ExecutionLedger
 
 
@@ -1014,6 +1014,8 @@ class AgenticReviewer(Reviewer):
                 tools, ledger,
             )
 
+        stop = threading.Event()
+
         def execute(assignment):
             scope = groups[assignment["group_id"]] if groups is not None else None
             run_id = str(assignment.get("run_id") or assignment["assignment_id"])
@@ -1027,57 +1029,68 @@ class AgenticReviewer(Reviewer):
                 )
                 result.update(status="completed", findings=[item.to_dict() for item in findings], error="")
             except RuntimeBudgetExceeded as exc:
+                if isinstance(exc, TaskBudgetExceeded):
+                    stop.set()
                 result.update(status="failed", findings=[], error=str(exc), exhausted=True)
             except Exception as exc:
                 result.update(status="failed", findings=[], error=str(exc)[:1000])
             return result
 
-        def save(results):
-            failed = []
+        def batches():
+            if groups is not None:
+                yield from self.pipeline.workers.run_groups(pending, execute, stop)
+                return
+            with ThreadPoolExecutor(max_workers=len(pending)) as pool:
+                futures = [pool.submit(execute, item) for item in pending]
+                for future in as_completed(futures):
+                    yield None, [future.result()]
+
+        workers = session["worker_results"]
+        group_runs = {}
+        if groups:
+            # Revisions replace only their own original assignments in the snapshot.
+            revisions = {item["assignment_id"]: item["run_id"] for item in assignments if "run_id" in item}
+            for item in session["delegations"]:
+                key = item["assignment_id"]
+                group_runs.setdefault(item["group_id"], []).append(revisions.get(key, key))
+
+            # A fast peer can finish before an earlier assignment, including across restarts.
+            run_order = [item["assignment_id"] for item in session["delegations"]]
+            run_order.extend(revisions.values())
+        failed = []
+        for group_id, results in batches():
             for result in results:
-                session["worker_results"][result["run_id"]] = result
+                workers[result["run_id"]] = result
                 if result["status"] == "failed":
-                    failed.append(result["run_id"])
+                    failed.append(result)
                 ledger.trace(
                     "lead-session", "worker_reported",
                     assignment_id=result["assignment_id"], run_id=result["run_id"],
                     worker=result["worker"], status=result["status"],
                     findings=len(result["findings"]), revision_round=revision_round,
                 )
-                self._save_lead_session(task_id, session, ledger)
-            saver = getattr(self.store, "save_checkpoint", None)
-            if saver and groups:
-                # A revision replaces just its original assignment in the group snapshot.
-                revisions = {item["assignment_id"]: item["run_id"] for item in assignments if "run_id" in item}
-                by_group = {item["group_id"]: {} for item in pending}
-                for item in session["delegations"]:
-                    group_id = item["group_id"]
-                    if group_id in by_group:
-                        key = item["assignment_id"]
-                        run_id = revisions.get(key, key)
-                        by_group[group_id][run_id] = session["worker_results"][run_id]
-                for group_id, group_results in by_group.items():
-                    scope = groups[group_id]
-                    complete = all(row["status"] == "completed" for row in group_results.values())
-                    saver(
-                        task_id, "review-group-" + group_id,
-                        {"group_id": group_id, "paths": list(scope.group.paths),
-                         "worker_results": group_results},
-                        "completed" if complete else "failed", max(1, len(ledger.model_calls)),
-                    )
-            # Drain all groups and persist successes before the runtime retries this stage.
-            for run_id in failed:
-                if session["worker_results"][run_id].get("exhausted"):
-                    raise RuntimeBudgetExceeded(session["worker_results"][run_id]["error"])
-            if groups and failed:
-                raise RuntimeError("incomplete group review: " + ", ".join(failed))
+            checkpoint = None
+            if group_id is not None:
+                session["worker_results"] = {key: workers[key] for key in run_order if key in workers}
+                runs = group_runs[group_id]
+                reported = {key: workers[key] for key in runs if key in workers}
+                complete = len(reported) == len(runs) and all(
+                    row["status"] == "completed" for row in reported.values()
+                )
+                checkpoint = (
+                    "review-group-" + group_id,
+                    {"group_id": group_id, "paths": list(groups[group_id].group.paths),
+                     "worker_results": reported},
+                    "completed" if complete else "failed",
+                )
+            self._save_lead_session(task_id, session, ledger, group_checkpoint=checkpoint)
 
-        if groups is None:
-            with ThreadPoolExecutor(max_workers=len(pending)) as pool:
-                futures = [pool.submit(execute, item) for item in pending]
-                save(future.result() for future in as_completed(futures))
-        else:
-            save(self.pipeline.workers.run(pending, execute))
+        # Keep successful peers, including workers in flight when the limit was hit.
+        for result in failed:
+            if result.get("exhausted"):
+                raise RuntimeBudgetExceeded(result["error"])
+        if groups and failed:
+            raise RuntimeError("incomplete group review: " + ", ".join(item["run_id"] for item in failed))
 
     @staticmethod
     def _normalize_risk_level(value):
@@ -1143,20 +1156,25 @@ class AgenticReviewer(Reviewer):
         self.context_manager.restore(task_id, session.get("context_management"))
         return session
 
-    def _save_lead_session(self, task_id, session, ledger, completed=False):
+    def _save_lead_session(self, task_id, session, ledger, completed=False, *, group_checkpoint=None):
         if not task_id:
             return
         saver = getattr(self.store, "save_checkpoint", None)
         if not saver:
             return
         session["context_management"] = self.context_manager.summary(task_id)
-        saver(
-            task_id, "agentic-lead-session", {
-                "protocol": "lead-workers-v3", "session": session,
-                "execution": ledger.summary(),
-            }, "completed" if completed else "in_progress",
-            max(1, len(ledger.model_calls)),
+        lead = (
+            "agentic-lead-session",
+            {"protocol": "lead-workers-v3", "session": session, "execution": ledger.summary()},
+            "completed" if completed else "in_progress",
         )
+        attempt = max(1, len(ledger.model_calls))
+        if group_checkpoint and hasattr(self.store, "save_checkpoints"):
+            self.store.save_checkpoints(task_id, [lead, group_checkpoint], attempt)
+        else:
+            saver(task_id, *lead, attempt)
+            if group_checkpoint:
+                saver(task_id, *group_checkpoint, attempt)
 
     @staticmethod
     def _scanner_name(name: str) -> str:

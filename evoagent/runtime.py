@@ -18,6 +18,10 @@ class RuntimeBudgetExceeded(RuntimeError):
     """The configured step or wall-clock budget was exhausted."""
 
 
+class TaskBudgetExceeded(RuntimeBudgetExceeded):
+    """No further attempt on this task can succeed within the current run."""
+
+
 class RuntimeCancelled(RuntimeError):
     """The owning task requested cancellation."""
 
