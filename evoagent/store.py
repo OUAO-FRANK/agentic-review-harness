@@ -407,6 +407,7 @@ class TaskStore(TenantAccess):
                 )"""
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_tenant_created ON tasks(tenant_id, created_at)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_unresolved_cases ON failure_cases(task_id) WHERE resolved=0")
             self.release_store.initialize(conn)
             initialize_task_history_indexes(conn)
             conn.execute(
@@ -1091,8 +1092,8 @@ class TaskStore(TenantAccess):
                 ).fetchone()["n"]
             else:
                 failures = conn.execute(
-                    "SELECT COUNT(*) AS n FROM failure_cases f JOIN tasks t ON t.id=f.task_id "
-                    "WHERE f.resolved=0 AND t.tenant_id=?", (tenant_id,)
+                    "SELECT COUNT(*) AS n FROM failure_cases f WHERE f.resolved=0 AND EXISTS "
+                    "(SELECT 1 FROM tasks t WHERE t.id=f.task_id AND t.tenant_id=?)", (tenant_id,)
                 ).fetchone()["n"]
             active_skills = conn.execute(
                 "SELECT COUNT(*) AS n FROM skill_versions WHERE active = 1"

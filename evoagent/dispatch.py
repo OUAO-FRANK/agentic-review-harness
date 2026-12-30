@@ -81,15 +81,21 @@ class DispatchStore(Records):
                 AND state IN ('SUCCESS','FAILED') AND updated_at>=? GROUP BY state""",
                 (tenant, cutoff)).fetchall()
             jobs = self._sql(conn, """SELECT status,COUNT(*) AS n,MIN(created) AS oldest
-                FROM review_dispatch WHERE tenant_id=? AND status NOT IN ('done','dead')
+                FROM review_dispatch WHERE tenant_id=? AND status IN ('ready','sending','sent','running')
                 GROUP BY status""", (tenant,)).fetchall()
+            # Limit the candidate set before looking up the owning tenant. A
+            # legacy row may lack a finish time even when it is already closed.
             delivery = self._sql(conn, """WITH items AS (
                 SELECT 'review' AS kind,p.status,p.created_at,p.finished
-                FROM publication_outbox p JOIN tasks t ON t.id=p.task_id
-                WHERE t.tenant_id=? AND (p.status IN ('PENDING','LEASED','SENDING') OR p.finished>=?)
+                FROM publication_outbox p
+                WHERE ((p.finished IS NULL AND p.status IN ('PENDING','LEASED','SENDING')) OR p.finished>=?)
+                    AND EXISTS (SELECT 1 FROM tasks t WHERE t.id=p.task_id AND t.tenant_id=?)
                 UNION ALL
                 SELECT 'update',UPPER(status),created_at,finished FROM github_updates
-                WHERE tenant_id=? AND (status IN ('queued','leased','sending') OR finished>=?)
+                WHERE tenant_id=? AND finished IS NULL AND status IN ('queued','leased','sending')
+                UNION ALL
+                SELECT 'update',UPPER(status),created_at,finished FROM github_updates
+                WHERE tenant_id=? AND finished>=?
             ) SELECT
                 COUNT(CASE WHEN finished IS NULL AND kind='review' THEN 1 END) AS reviews,
                 COUNT(CASE WHEN finished IS NULL AND kind='update' THEN 1 END) AS updates,
@@ -98,7 +104,7 @@ class DispatchStore(Records):
                 COUNT(CASE WHEN status='PUBLISHED' THEN 1 END) AS published,
                 COUNT(CASE WHEN status='FAILED' THEN 1 END) AS failed,
                 COUNT(CASE WHEN status='UNCERTAIN' THEN 1 END) AS uncertain
-                FROM items""", (tenant, since, tenant, since)).fetchone()
+                FROM items""", (since, tenant, tenant, tenant, since)).fetchone()
         pending = [j for j in jobs if j["status"] != "running"]
         oldest = datetime.fromisoformat(delivery["oldest"]).timestamp() if delivery["oldest"] else now
         return {

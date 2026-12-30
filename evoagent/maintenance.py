@@ -100,6 +100,11 @@ def backup(directory, path=None, database_url=None):
     else:
         archive = folder / "database.sqlite"
         with _connect(path) as source, closing(sqlite3.connect(archive)) as copy:
+            if source.execute("PRAGMA journal_mode").fetchone()[0] == "wal":
+                # Pin the WAL snapshot across page batches. Without a read
+                # transaction, each concurrent commit can restart the copy.
+                source.execute("BEGIN")
+                source.execute("SELECT 1 FROM schema_migrations LIMIT 1").fetchone()
             source.backup(copy, pages=128)
         _sqlite_check(archive)
     result = {key: info[key] for key in ("backend", "schema_version", "schema")}
