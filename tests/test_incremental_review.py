@@ -250,6 +250,95 @@ class IncrementalReviewTests(unittest.TestCase):
         self.assertEqual(301, scope["total"])
         self.assertNotIn("incomplete-diff", scope["reasons"])
 
+    def test_exhausted_task_stops_new_work_and_keeps_completed_group(self):
+        self.service.policies = Policies({"defaults": {"max_calls": 3}})
+        self.service.reviewer.pipeline.workers.max_concurrent_groups = 1
+        self.service.github.fetch_diff.return_value = "".join(
+            FULL.replace("a.py", f"lib{i}/file.py") for i in range(8)
+        )
+        task_id = self.trigger(FIRST, "small-quota")["task_id"]
+        store = self.service.store
+        with patch.object(store.usage, "reserve", wraps=store.usage.reserve) as attempts, \
+                patch.object(store, "save_checkpoints", wraps=store.save_checkpoints) as writes:
+            self.complete(FIRST, changed_files=8, additions=8, deletions=8)
+        # Lead and one pair of workers fit. The first refusal ends scheduling.
+        self.assertEqual(4, attempts.call_count)
+        batches = [[node for node, _, _ in call.args[1]] for call in writes.call_args_list]
+        snapshots = [names for names in batches if any(n.startswith("review-group-") for n in names)]
+        self.assertEqual(2, len(snapshots))
+        self.assertTrue(all("agentic-lead-session" in names for names in snapshots))
+        checkpoints = store.load_checkpoints(task_id)
+        groups = [row for name, row in checkpoints.items() if name.startswith("review-group-")]
+        self.assertCountEqual(["completed", "failed"], [row["status"] for row in groups])
+        session = checkpoints["agentic-lead-session"]["state"]["session"]
+        self.assertEqual(3, len(session["worker_results"]))
+        for group in groups:
+            for key, worker in group["state"]["worker_results"].items():
+                self.assertEqual(session["worker_results"][key], worker)
+        coverage = store.get(task_id)["report"]["execution"]["coverage"]
+        self.assertIn("call-budget", coverage["reasons"])
+        self.assertEqual((8, 0), (coverage["total"], coverage["reviewed"]))
+
+    def test_budget_refusal_drains_the_worker_holding_the_last_ticket(self):
+        from threading import Event
+        from evoagent.runtime import RuntimeBudgetExceeded
+
+        self.service.policies = Policies({"defaults": {"max_calls": 2}})
+        self.service.reviewer.pipeline.workers.max_concurrent_groups = 2
+        self.service.github.fetch_diff.return_value = "".join(
+            FULL.replace("a.py", f"lib{i}/file.py") for i in range(6)
+        )
+        task_id = self.trigger(FIRST, "concurrent-quota")["task_id"]
+        store = self.service.store
+        reserve = store.usage.reserve
+        refused = Event()
+
+        def hold_last_ticket(task, tenant, role, *args):
+            try:
+                ticket = reserve(task, tenant, role, *args)
+            except RuntimeBudgetExceeded:
+                refused.set()
+                raise
+            if role != "lead" and not refused.wait(5):
+                raise TimeoutError("peer never requested its ticket")
+            return ticket
+
+        with patch.object(store.usage, "reserve", side_effect=hold_last_ticket) as attempts:
+            self.complete(FIRST, changed_files=6, additions=6, deletions=6)
+        self.assertTrue(refused.is_set())
+        self.assertLessEqual(attempts.call_count, 4)
+        checkpoints = store.load_checkpoints(task_id)
+        groups = [row for name, row in checkpoints.items() if name.startswith("review-group-")]
+        self.assertEqual(["failed", "failed"], [row["status"] for row in groups])
+        session = checkpoints["agentic-lead-session"]["state"]["session"]
+        completed = [row for row in session["worker_results"].values() if row["status"] == "completed"]
+        self.assertEqual(len(completed), 1)
+        self.assertTrue(any(completed[0]["run_id"] in row["state"]["worker_results"] for row in groups))
+
+    def test_per_request_token_refusal_still_allows_smaller_peers(self):
+        from evoagent.runtime import RuntimeBudgetExceeded
+
+        self.service.reviewer.pipeline.workers.max_concurrent_groups = 1
+        self.service.github.fetch_diff.return_value = FULL + FULL.replace("a.py", "lib/b.py")
+        task_id = self.trigger(FIRST, "oversize-assignment")["task_id"]
+        store = self.service.store
+        reserve = store.usage.reserve
+        skipped = False
+
+        def reject_once(task, tenant, role, *args):
+            nonlocal skipped
+            if role != "lead" and not skipped:
+                skipped = True
+                raise RuntimeBudgetExceeded("token-budget")
+            return reserve(task, tenant, role, *args)
+
+        with patch.object(store.usage, "reserve", side_effect=reject_once):
+            self.complete(FIRST, changed_files=2, additions=2, deletions=2)
+        checkpoints = store.load_checkpoints(task_id)
+        groups = [row["status"] for name, row in checkpoints.items() if name.startswith("review-group-")]
+        self.assertCountEqual(["failed", "completed"], groups)
+        self.assertIn("token-budget", store.get(task_id)["report"]["execution"]["coverage"]["reasons"])
+
     def test_new_policy_starts_with_a_full_review(self):
         self.trigger(FIRST, "old")
         self.complete(FIRST)

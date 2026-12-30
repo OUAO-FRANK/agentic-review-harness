@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
+import json
 import logging
 import threading
 import time
@@ -257,6 +258,20 @@ class DispatchStore(Records):
             yield
         finally:
             _owner.reset(token)
+
+    def write_checkpoints(self, conn, task_id, checkpoints, attempt, error, now):
+        """Commit related snapshots under one lease check and database transaction."""
+        self.guard(conn, task_id)
+        state_value = "?::jsonb" if self.placeholder == "%s" else "?"
+        query = f"""INSERT INTO checkpoints(task_id,node,status,attempt,state_json,error,updated_at)
+            VALUES (?,?,?,?,{state_value},?,?) ON CONFLICT(task_id,node) DO UPDATE SET
+            status=excluded.status,attempt=excluded.attempt,state_json=excluded.state_json,
+            error=excluded.error,updated_at=excluded.updated_at"""
+        for node, state, status in checkpoints:
+            self._sql(conn, query, (
+                task_id, node, status, attempt, json.dumps(state, ensure_ascii=False),
+                error[:2000] or None, now,
+            ))
 
     def guard(self, conn, task_id, *, finish=False, failed=False):
         """Lock and validate ownership inside the same transaction as every durable write."""

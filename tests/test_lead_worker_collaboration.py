@@ -113,6 +113,30 @@ class LeadWorkerCollaborationTests(unittest.TestCase):
     def tearDown(self):
         os.unlink(self.path)
 
+    def test_slow_first_group_does_not_idle_an_available_worker(self):
+        from evoagent.review.workers import GroupWorkerPool
+
+        release = threading.Event()
+        reached_third = threading.Event()
+
+        def worker(item):
+            group = item["group_id"]
+            if group == "first":
+                release.wait(8)
+            elif group == "third":
+                reached_third.set()
+            return group
+
+        assignments = [{"group_id": group} for group in ("first", "second", "third")]
+        with ThreadPoolExecutor(max_workers=1) as driver:
+            pool = GroupWorkerPool(max_concurrent_groups=2)
+            results = driver.submit(list, pool.run(assignments, worker))
+            try:
+                self.assertTrue(reached_third.wait(3))
+            finally:
+                release.set()
+            self.assertEqual(["first", "second", "third"], results.result(timeout=5))
+
     def test_failed_group_assignments_are_retried_and_successes_are_preserved(self):
         from evoagent.review.delegation import pending_assignments
 

@@ -6,7 +6,7 @@ import uuid
 
 from .dispatch import ObsoleteExecution, current_execution
 from .records import Records
-from .runtime import RuntimeBudgetExceeded, RuntimeCancelled
+from .runtime import RuntimeBudgetExceeded, RuntimeCancelled, TaskBudgetExceeded
 
 NANOS = 1_000_000_000
 
@@ -23,7 +23,7 @@ class RunBudget:
     def remaining_seconds(self):
         seconds = self.deadline - time.monotonic()
         if seconds <= 0:
-            raise RuntimeBudgetExceeded("time-budget")
+            raise TaskBudgetExceeded("time-budget")
         return seconds
 
     def reserve(self, role, attempt, tokens, cost):
@@ -90,7 +90,7 @@ class UsageStore(Records):
                  task_id, midnight.timestamp(), midnight.timestamp(), repo,
                  tenant, task_id, midnight.timestamp())).fetchone()
             if usage["calls"] >= rules.get("max_calls", 32):
-                raise RuntimeBudgetExceeded("call-budget")
+                raise TaskBudgetExceeded("call-budget")
             if (usage["tokens"] or 0) + tokens > rules.get("max_tokens", 256_000):
                 raise RuntimeBudgetExceeded("token-budget")
             for key, column, reason in limits:

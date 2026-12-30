@@ -414,6 +414,10 @@ class TaskStore(TenantAccess):
                 "CREATE INDEX IF NOT EXISTS idx_agent_memories_lookup "
                 "ON agent_memories(tenant_id, repository, scope, created_at)"
             )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_agent_memories_expiry "
+                "ON agent_memories(expires_at) WHERE expires_at IS NOT NULL"
+            )
             schema.finish(conn, previous)
 
     @staticmethod
@@ -600,11 +604,12 @@ class TaskStore(TenantAccess):
 
     def purge_expired_agent_memories(self) -> int:
         with self._lock, self._connection() as conn:
-            cursor = conn.execute(
-                "DELETE FROM agent_memories WHERE expires_at IS NOT NULL AND expires_at<=?",
-                (utc_now(),),
-            )
-            return cursor.rowcount
+            # Most worker recalls have nothing to purge. Keep them read-only.
+            cutoff = (utc_now(),)
+            expired = " FROM agent_memories WHERE expires_at<=?"
+            if not conn.execute("SELECT 1" + expired + " LIMIT 1", cutoff).fetchone():
+                return 0
+            return conn.execute("DELETE" + expired, cutoff).rowcount
 
     @staticmethod
     def _memory_from_row(row) -> Dict[str, Any]:
@@ -935,16 +940,11 @@ class TaskStore(TenantAccess):
         self, task_id: str, node: str, state: Dict[str, Any], status: str = "completed",
         attempt: int = 1, error: str = "",
     ) -> None:
+        self.save_checkpoints(task_id, [(node, state, status)], attempt, error)
+
+    def save_checkpoints(self, task_id: str, checkpoints, attempt: int = 1, error: str = "") -> None:
         with self._lock, self._connection() as conn:
-            self.dispatch.guard(conn, task_id)
-            conn.execute(
-                "INSERT INTO checkpoints(task_id,node,status,attempt,state_json,error,updated_at) "
-                "VALUES (?,?,?,?,?,?,?) ON CONFLICT(task_id,node) DO UPDATE SET "
-                "status=excluded.status,attempt=excluded.attempt,state_json=excluded.state_json,"
-                "error=excluded.error,updated_at=excluded.updated_at",
-                (task_id, node, status, attempt, json.dumps(state, ensure_ascii=False),
-                 error[:2000] or None, utc_now()),
-            )
+            self.dispatch.write_checkpoints(conn, task_id, checkpoints, attempt, error, utc_now())
 
     def load_checkpoints(self, task_id: str) -> Dict[str, Dict[str, Any]]:
         with self._connection() as conn:

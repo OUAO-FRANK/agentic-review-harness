@@ -141,6 +141,24 @@ class SkillEvolutionTests(unittest.TestCase):
             registry.reload()
             self.assertIsNone(registry.get_agent_skill("review-dangerous-calls"))
 
+    def test_optional_skill_discovery_never_creates_a_directory(self):
+        with tempfile.TemporaryDirectory() as parent:
+            missing = os.path.join(parent, "skills")
+            registry = SkillRegistry(missing)
+            registry.register("builtin", self.client)
+            registry.reload()
+            self.assertFalse(os.path.exists(missing))
+            self.assertEqual([], registry.catalog())
+            self.assertEqual([self.client], registry.reviewers())
+
+    def test_unreadable_skills_are_not_mistaken_for_an_empty_directory(self):
+        from unittest.mock import patch
+
+        registry = SkillRegistry("skills")
+        with patch("evoagent.skills.os.scandir", side_effect=PermissionError("access denied")):
+            with self.assertRaises(PermissionError):
+                registry.reload()
+
     def test_bundled_agent_skills_are_discoverable(self):
         root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "skills"))
         registry = SkillRegistry(root)

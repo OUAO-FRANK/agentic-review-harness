@@ -19,6 +19,27 @@ TENANT = "tenant-a"
 
 
 class ReviewStorageContract:
+    def test_joint_checkpoint_rolls_back_both_snapshots_on_interruption(self):
+        self.store.create("joint", REPOSITORY, 1, {})
+        self.store.save_checkpoint("joint", "lead", {"round": 1})
+
+        # Reject the second row at the database, after writing the first.
+        with self.assertRaises(self.integrity_error):
+            self.store.save_checkpoints("joint", [
+                ("lead", {"round": 2}, "in_progress"), ("group", {}, None),
+            ], attempt=2)
+        previous = self.store.load_checkpoints("joint")
+        self.assertEqual({"round": 1}, previous["lead"]["state"])
+        self.assertNotIn("group", previous)
+        self.store.save_checkpoints("joint", [
+            ("lead", {"round": 2}, "in_progress"), ("group", {"done": True}, "completed"),
+        ], attempt=2)
+        restored = self.open_store().load_checkpoints("joint")
+        self.assertEqual({"lead", "group"}, set(restored))
+        self.assertEqual({"done": True}, restored["group"]["state"])
+        self.assertEqual("in_progress", restored["lead"]["status"])
+        self.assertEqual([2, 2], [row["attempt"] for row in restored.values()])
+
     def test_installation_binding_survives_concurrent_operators_without_reassignment(self):
         peer = self.open_store()
         ready = Barrier(2)
@@ -449,6 +470,9 @@ class ReviewStorageContract:
             self.assertFalse(self.store.dispatch.renew(first, 10))
             for write in (
                 lambda: self.store.save_checkpoint("task", "step", {"owner": 0}),
+                lambda: self.store.save_checkpoints("task", [
+                    ("step", {"owner": 0}, "in_progress"), ("new-group", {}, "completed"),
+                ]),
                 lambda: self.store.save_task_payload("task", "wrong"),
                 lambda: self.store.transition("task", event),
                 lambda: self.store.fail("task", "late", event),
@@ -459,6 +483,7 @@ class ReviewStorageContract:
                 with self.assertRaises(ObsoleteExecution):
                     write()
         self.assertEqual(later.load_checkpoints("task")["step"]["state"]["owner"], 1)
+        self.assertNotIn("new-group", later.load_checkpoints("task"))
         self.assertIsNone(later.publications.get("task"))
         with later.dispatch.executing(second):
             later.succeed("task", ReviewReport(REPOSITORY, 42, "current", "low"), event)
