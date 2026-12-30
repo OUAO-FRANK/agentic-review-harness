@@ -17,14 +17,12 @@ class ServiceTests(unittest.TestCase):
     def setUp(self):
         handle, self.path = tempfile.mkstemp(suffix=".db")
         os.close(handle)
+        self.addCleanup(os.unlink, self.path)
         self.settings = Settings(
             host="127.0.0.1", port=8080, db_path=self.path, max_diff_bytes=10000,
             max_steps=8, timeout_seconds=10, llm_base_url="", llm_api_key="", llm_model="",
             github_webhook_secret="", github_token="", auto_post_review=False,
         )
-
-    def tearDown(self):
-        os.unlink(self.path)
 
     def test_shutdown_drains_workers_before_closing_pool(self):
         service = ReviewService.__new__(ReviewService)
@@ -203,6 +201,45 @@ class ServiceTests(unittest.TestCase):
                 "SELECT installation_id,status FROM publication_outbox WHERE task_id=?", (task_id,),
             ).fetchone()
         self.assertEqual((17, "PENDING"), tuple(row))
+
+    def test_limited_server_admits_older_work_before_a_new_arrival(self):
+        from threading import Event
+
+        service = ReviewService(replace(self.settings, tenant_concurrency=1, review_engine="local"))
+        self.addCleanup(service.close)
+        # Simulate a committed request whose original notification was lost.
+        with patch.object(service, "_enqueue_task"), patch("evoagent.dispatch.time.time", return_value=100):
+            older = service.enqueue_review("org/repo", FINDING_DIFF)["task_id"]
+
+        release, submitted = Event(), Event()
+        run = service.dispatcher._run
+
+        def delayed_start():
+            if release.wait(5):
+                run()
+
+        service.queue.submit = Mock(side_effect=lambda *_args, **_kwargs: submitted.set())
+        with patch.object(service.dispatcher, "_run", side_effect=delayed_start):
+            service.start()
+            try:
+                newer = service.enqueue_review("org/repo", FINDING_DIFF)["task_id"]
+            finally:
+                release.set()
+            self.assertTrue(submitted.wait(5))
+        self.assertEqual(older, service.queue.submit.call_args.kwargs["message_id"])
+        self.assertEqual("ready", service.store.dispatch.get(newer)["status"])
+
+    def test_cancelling_a_reserved_job_wakes_dispatch_only_after_success(self):
+        service = ReviewService(replace(self.settings, tenant_concurrency=1, review_engine="local"))
+        self.addCleanup(service.close)
+        service.queue.submit = Mock()
+        task = service.enqueue_review("org/repo", FINDING_DIFF)["task_id"]
+        service.start()
+        with patch.object(service.dispatcher.wake, "set", wraps=service.dispatcher.wake.set) as notify:
+            self.assertFalse(service.cancel_task(task, "elsewhere"))
+            notify.assert_not_called()
+            self.assertTrue(service.cancel_task(task, "default"))
+            notify.assert_called_once_with()
 
     def test_process_loss_between_commit_and_queue_is_reconciled_without_manual_resume(self):
         service = enable_agentic_service(ReviewService(self.settings))
