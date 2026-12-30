@@ -473,7 +473,12 @@ class ReviewService:
 
     def _enqueue_task(self, task_id: str, tenant_id: str, *, initial: bool = False) -> None:
         try:
-            if self.store.dispatch.get(task_id):
+            if (initial and self.dispatcher.thread is not None
+                    and self.queue.backend == "memory-acked" and any(self.dispatcher.limits.values())):
+                # The intent is durable. Let one dispatcher choose the oldest eligible
+                # job so arriving HTTP requests cannot keep taking the last slot.
+                self.dispatcher.wake.set()
+            elif self.store.dispatch.get(task_id):
                 if not self.dispatcher.send(task_id, resume=not initial):
                     return
             else:
@@ -841,7 +846,10 @@ class ReviewService:
         return {"task_id": task_id, "state": "PENDING", "resumed": True}
 
     def cancel_task(self, task_id: str, tenant_id: Optional[str] = None) -> bool:
-        return self.store.request_cancel(task_id, tenant_id)
+        cancelled = self.store.request_cancel(task_id, tenant_id)
+        if cancelled and self.dispatcher.thread is not None:
+            self.dispatcher.wake.set()
+        return cancelled
 
     def _authorize_repository(self, tenant_id: str, repository: str) -> None:
         if not self.store.repository_allowed(tenant_id, repository):
