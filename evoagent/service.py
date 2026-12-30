@@ -544,8 +544,9 @@ class ReviewService:
         if pull_request is not None and "diff_pending" not in options:
             finding_head = options.get("head_sha") or options.get("diff_sha256")
 
+        connections = self.store.review_session() if isinstance(self.store, TaskStore) else nullcontext()
         try:
-            with self.observability.span(
+            with connections, self.observability.span(
                 span_name, task_id, task_id=task_id, tenant_id=tenant_id, repository=repository,
             ), metrics.timer("review_duration"):
                 policy = self.policies.resolve(tenant_id, repository)

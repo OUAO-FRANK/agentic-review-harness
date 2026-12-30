@@ -82,6 +82,14 @@ class ContextManagerTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(estimate_tokens(value), tokens)
 
+    def test_large_mixed_text_counts_ascii_in_bulk_and_preserves_unicode_costs(self):
+        from unittest.mock import patch
+
+        # Includes NUL, DEL, CJK, a non-BMP code point and a lone surrogate.
+        text = ("a\x00\x7f中😀\ud800" * 4096)
+        with patch("evoagent.context_manager.ord", create=True, side_effect=AssertionError("per character")):
+            self.assertEqual(estimate_tokens(text), 16132)
+
     def test_large_diff_uses_risk_ranked_hunk_map_reduce(self):
         manager = ContextManager(
             context_window_tokens=4096, input_token_budget=2500,

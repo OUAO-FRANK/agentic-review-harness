@@ -18,6 +18,49 @@ class ServerConnections(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.path = str(self.root / "service.sqlite")
 
+    def test_one_shot_review_borrows_handles_only_until_the_review_finishes(self):
+        service = ReviewService(local_settings(self.root, review_engine="local"))
+        self.addCleanup(service.close)
+        db = service.store
+        diff = "--- a/unit.py\n+++ b/unit.py\n@@ -1 +1 @@\n-n = 1\n+n = 2\n"
+        db.create("direct", "a/b", 1, {}, diff=diff)
+        task = db.get("direct")
+        opened = []
+        connect = sqlite3.connect
+
+        def track(*args, **kwargs):
+            conn = connect(*args, **kwargs)
+            opened.append(conn)
+            return conn
+
+        with patch("evoagent.store.sqlite3.connect", side_effect=track):
+            service._execute_review(task, diff, span_name="review")
+        self.assertEqual(db.get("direct")["state"], "SUCCESS")
+        self.assertGreater(len(opened), 0)
+        self.assertLessEqual(len(opened), 2)
+        for conn in opened:
+            with self.assertRaises(sqlite3.ProgrammingError):
+                conn.execute("SELECT 1")
+
+    def test_overlapping_review_scopes_survive_a_peer_failure_and_do_not_close_a_server(self):
+        db = TaskStore(self.path)
+        self.addCleanup(db.close)
+        with db.review_session():
+            with db._connection() as first:
+                first.execute("SELECT 1")
+            with self.assertRaisesRegex(ValueError, "failed review"):
+                with db.review_session():
+                    raise ValueError("failed review")
+            with db._connection() as same:
+                self.assertIs(first, same)
+        with self.assertRaises(sqlite3.ProgrammingError):
+            first.execute("SELECT 1")
+        db.start()
+        with db.review_session(), db._connection() as server:
+            server.execute("SELECT 1")
+        with db._connection() as reused:
+            self.assertIs(server, reused)
+
     def test_empty_reconciliation_poll_does_not_request_the_sqlite_write_lock(self):
         store = TaskStore(self.path)
         self.addCleanup(store.close)

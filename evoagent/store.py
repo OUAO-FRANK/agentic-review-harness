@@ -36,6 +36,8 @@ class TaskStore(TenantAccess):
         self.path = path
         self._lock = threading.Lock()
         self._available = threading.Condition()
+        self._server = False
+        self._reviews = 0
         self._idle: list[sqlite3.Connection | None] | None = None
         super().__init__(self._connection)
         self.finding_states = FindingStateStore(self._connection)
@@ -55,21 +57,43 @@ class TaskStore(TenantAccess):
         conn.row_factory = sqlite3.Row
         return conn
 
-    def start(self) -> None:
-        """Keep two handles for the server. Short-lived CLI stores still close per call."""
-        with self._available:
-            if self._idle is None:
-                # SQLite serializes writes. A second connection lets a reader
-                # make progress while a writer commits. Empty slots open lazily.
-                self._idle = [None, None]
+    def _open_pool(self) -> None:
+        # SQLite serializes writes. A second handle lets a reader progress
+        # during a commit. Handles open lazily on the first borrow.
+        if self._idle is None:
+            self._idle = [None, None]
 
-    def close(self) -> None:
-        with self._available:
-            idle, self._idle = self._idle, None
-            self._available.notify_all()
+    def _close_if_unused(self) -> None:
+        if self._server or self._reviews:
+            return
+        idle, self._idle = self._idle, None
+        self._available.notify_all()
         for conn in idle or ():
             if conn is not None:
                 conn.close()
+
+    def start(self) -> None:
+        with self._available:
+            self._server = True
+            self._open_pool()
+
+    def close(self) -> None:
+        with self._available:
+            self._server = False
+            self._close_if_unused()
+
+    @contextmanager
+    def review_session(self) -> Iterator[None]:
+        """Share handles across checkpoints without keeping a CLI database open."""
+        with self._available:
+            self._reviews += 1
+            self._open_pool()
+        try:
+            yield
+        finally:
+            with self._available:
+                self._reviews -= 1
+                self._close_if_unused()
 
     @contextmanager
     def _connection(self) -> Iterator[sqlite3.Connection]:
@@ -401,7 +425,7 @@ class TaskStore(TenantAccess):
     def _review_writer(self) -> Iterator[sqlite3.Connection]:
         # Bound admission waits on a live server. Preserve the normal timeout for
         # checkpoints, commits and recovery once the review has been accepted.
-        live = self._idle is not None
+        live = self._server
         if not self._lock.acquire(timeout=1 if live else -1):
             raise ReviewStoreBusy
         try:

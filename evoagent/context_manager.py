@@ -42,9 +42,12 @@ def estimate_tokens(value: Any) -> int:
         value = json.dumps(value, ensure_ascii=False, default=str, separators=(",", ":"))
     if not value:
         return 0
-    if type(value) is str and value.isascii():
-        ascii_chars = len(value)
+    if type(value) is str:
+        # Count ASCII code points in the codec, without a Python loop over
+        # every character of a mixed-language diff or serialized prompt.
+        ascii_chars = len(value) if value.isascii() else len(value.encode("ascii", "ignore"))
     else:
+        # A str subclass may define its own iteration semantics.
         ascii_chars = sum(ord(char) < 128 for char in value)
     non_ascii = len(value) - ascii_chars
     # Code tokenizers average roughly 3-4 ASCII chars/token; CJK is closer to
