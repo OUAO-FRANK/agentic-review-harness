@@ -79,10 +79,8 @@ class ReviewPipeline:
         findings, collaboration, components = worker_stage(groups, worker_diff, gate_input)
         falsifier = EvidenceFalsifier()
         verdicts = []
-        verdicts_by_finding = {}
         verification = falsifier.verify_many(findings, gate_input)
         for finding, verdict in zip(findings, verification, strict=True):
-            verdicts_by_finding[id(finding)] = verdict
             verdicts.append({
                 "rule_id": finding.rule_id,
                 "path": finding.path,
@@ -93,19 +91,5 @@ class ReviewPipeline:
                 "uncertainty": verdict.uncertainty,
             })
         collaboration["falsifier"] = verdicts
-        gated = gate.apply(findings, gate_input)
-        gated.rejected.extend(
-            {
-                "rule_id": item.rule_id,
-                "path": item.path,
-                "line": item.line,
-                "reasons": ["falsifier: " + verdicts_by_finding[id(item)].reason],
-            }
-            for item in findings
-            if verdicts_by_finding[id(item)].status != "CONFIRMED"
-        )
-        gated.accepted = [
-            item for item in gated.accepted
-            if verdicts_by_finding[id(item)].status == "CONFIRMED"
-        ]
+        gated = gate.apply(findings, gate_input, verification=verification)
         return findings, collaboration, components, gated

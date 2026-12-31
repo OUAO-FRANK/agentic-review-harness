@@ -73,26 +73,25 @@ class UsageStore(Records):
                       ("repository_cost_per_day", "daily_repo", "repository-cost")]
             if cost is None and any(key in rules for key, _, _ in limits):
                 raise RuntimeBudgetExceeded("missing-pricing")
-            midnight = datetime.fromtimestamp(now, timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
             repo = task["repository"].lower()
-            usage = self._sql(conn, """SELECT
-                COUNT(CASE WHEN task_id=? THEN 1 END) AS calls,
-                SUM(CASE WHEN task_id=? THEN COALESCE(used_tokens,reserved_tokens) END) AS tokens,
-                SUM(CASE WHEN task_id=? THEN charge END) AS task,
-                SUM(CASE WHEN started>=? THEN charge END) AS daily,
-                SUM(CASE WHEN started>=? AND repository=? THEN charge END) AS daily_repo,
-                COUNT(CASE WHEN charge IS NULL AND task_id=? THEN 1 END) AS unpriced_task,
-                COUNT(CASE WHEN charge IS NULL AND started>=? THEN 1 END) AS unpriced_daily,
-                COUNT(CASE WHEN charge IS NULL AND started>=? AND repository=? THEN 1 END) AS unpriced_daily_repo
-                FROM (SELECT *, COALESCE(reported_nanos,estimated_nanos,reserved_nanos) AS charge
-                    FROM review_usage WHERE tenant_id=? AND (task_id=? OR started>=?)) attempts""",
-                (task_id, task_id, task_id, midnight.timestamp(), midnight.timestamp(), repo,
-                 task_id, midnight.timestamp(), midnight.timestamp(), repo,
-                 tenant, task_id, midnight.timestamp())).fetchone()
+            usage = dict(self._sql(conn, """SELECT COUNT(*) AS calls,
+                SUM(COALESCE(used_tokens,reserved_tokens)) AS tokens,
+                SUM(COALESCE(reported_nanos,estimated_nanos,reserved_nanos)) AS task,
+                COUNT(*)-COUNT(COALESCE(reported_nanos,estimated_nanos,reserved_nanos)) AS unpriced_task
+                FROM review_usage WHERE task_id=? AND tenant_id=?""", (task_id, tenant)).fetchone())
             if usage["calls"] >= rules.get("max_calls", 32):
                 raise TaskBudgetExceeded("call-budget")
             if (usage["tokens"] or 0) + tokens > rules.get("max_tokens", 256_000):
                 raise RuntimeBudgetExceeded("token-budget")
+            if "tenant_cost_per_day" in rules or "repository_cost_per_day" in rules:
+                midnight = datetime.fromtimestamp(now, timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+                usage.update(self._sql(conn, """SELECT
+                    SUM(charge) AS daily, COUNT(*)-COUNT(charge) AS unpriced_daily,
+                    SUM(CASE WHEN repository=? THEN charge END) AS daily_repo,
+                    COUNT(CASE WHEN charge IS NULL AND repository=? THEN 1 END) AS unpriced_daily_repo
+                    FROM (SELECT repository, COALESCE(reported_nanos,estimated_nanos,reserved_nanos) AS charge
+                          FROM review_usage WHERE tenant_id=? AND started>=?) attempts""",
+                    (repo, repo, tenant, midnight.timestamp())).fetchone())
             for key, column, reason in limits:
                 if key not in rules:
                     continue

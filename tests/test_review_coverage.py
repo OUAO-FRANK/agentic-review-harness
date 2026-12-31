@@ -16,6 +16,22 @@ BINARY = "diff --git a/chart.png b/chart.png\nBinary files a/chart.png and b/cha
 
 
 class ReviewCoverageTests(unittest.TestCase):
+    def test_check_stays_neutral_for_mixed_binary_or_policy_exclusions(self):
+        from evoagent.github_updates import check_preview
+        from evoagent.review.coverage import coverage
+
+        for diff, exclusions in ((ADDED + BINARY, {}),
+                                 (ADDED + ADDED.replace("demo.py", "private.py"), {"private.py": "policy"})):
+            with self.subTest(exclusions=exclusions):
+                stats = coverage(diff, ["demo.py"], excluded=exclusions)
+                task = {"id": "test", "state": "SUCCESS", "input": {},
+                        "report": {"findings": [], "execution": {"coverage": stats}}}
+                preview = check_preview(task)
+                self.assertEqual("neutral", preview["conclusion"])
+                self.assertIn("partial", preview["output"]["title"])
+                self.assertIn("excluded 1", preview["output"]["summary"])
+                self.assertIn("1/2", preview["output"]["summary"])
+
     def test_inventory_keeps_binary_and_removed_paths_and_detects_truncation(self):
         from evoagent.review.coverage import coverage
         report = coverage(ADDED + REMOVED + RENAME + BINARY, ["demo.py", "removed.py"])

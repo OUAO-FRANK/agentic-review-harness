@@ -25,13 +25,15 @@ def _evidence_by_id(observations: List[dict]) -> Dict[str, dict]:
 
 def worker_findings(result: dict, parsed: ParsedDiff, role: str) -> List[Finding]:
     """Restrict worker results to added lines and evidence observed by that worker."""
+    items = result.get("findings")
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise ValueError("worker must return a findings array of objects")
     valid = {(item.path, item.line) for item in parsed.added_lines}
     evidence = _evidence_by_id(result.get("_observations") or [])
     findings = []
-    for raw in result.get("findings") or []:
-        try:
-            path, line = str(raw.get("path", "")), int(raw.get("line", 0))
-        except (TypeError, ValueError):
+    for raw in items:
+        path, line = raw.get("path"), raw.get("line")
+        if not isinstance(path, str) or type(line) is not int:
             continue
         if (path, line) not in valid:
             continue

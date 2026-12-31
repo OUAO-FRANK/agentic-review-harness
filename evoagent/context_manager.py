@@ -174,7 +174,7 @@ class ContextManager:
     def compress_diff(
         self, diff: str, context_key: str = "", label: str = "review",
         focus_files: Sequence[str] = (), risk_domains: Sequence[str] = (),
-        max_tokens: Optional[int] = None,
+        max_tokens: Optional[int] = None, *, truncated_paths: set[str] | None = None,
     ) -> Dict[str, Any]:
         budget = max(256, min(int(max_tokens or self.diff_token_budget), self.input_token_budget))
         hunks = self._parse_hunks(diff)
@@ -200,24 +200,27 @@ class ContextManager:
         # receive full text; oversized hunks become risk-centred excerpts.
         content_budget = max(128, int(budget * 0.68))
         used = 0
-        selected_indices = set()
+        selected = []
         for item in reduced:
             hunk = hunks[item["index"]]
             remaining = content_budget - used
-            if remaining < 80 and selected_indices:
+            if remaining < 80 and selected:
                 continue
-            excerpt = self._semantic_excerpt(hunk, max(80, min(remaining, 1800)), domains)
+            excerpt = hunk.content
+            if estimate_tokens(excerpt) > remaining:
+                excerpt = self._semantic_excerpt(hunk, max(80, min(remaining, 1800)), domains)
             entry = {
                 "path": hunk.path, "header": hunk.header,
                 "risk_score": item["risk_score"], "risk_signals": item["risk_signals"],
                 "symbols": item["symbols"], "content": excerpt,
             }
             cost = estimate_tokens(entry)
-            if used + cost <= content_budget or not selected_indices:
+            if used + cost <= content_budget or not selected:
                 base["selected_hunks"].append(entry)
-                selected_indices.add(hunk.index)
+                selected.append(hunk)
                 used += cost
 
+        selected_indices = {h.index for h in selected}
         base["omitted_hunk_summaries"] = [
             self._public_map(item) for item in reduced
             if item["index"] not in selected_indices
@@ -229,6 +232,14 @@ class ContextManager:
             "map_chunks": len(chunks), "algorithm": "risk-ranked-hunk-map-reduce",
         }
         self._fit_diff_payload(base, budget)
+        # Fitting can clip or remove trailing entries, even from a single selected hunk.
+        intact = {h.index for h, entry in zip(selected, base["selected_hunks"], strict=False)
+                  if entry["content"] == h.content}
+        base["compression"]["truncated_hunks"] = len(base["selected_hunks"]) - len(intact)
+        if len(intact) < len(hunks):
+            base["compression"]["applied"] = True
+            if truncated_paths is not None:
+                truncated_paths.update(h.path for h in hunks if h.index not in intact)
         compressed_tokens = estimate_tokens(base)
         base["compressed_estimated_tokens"] = compressed_tokens
         event = {

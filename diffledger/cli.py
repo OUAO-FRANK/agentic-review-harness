@@ -148,6 +148,10 @@ def _review(diff: str, args: argparse.Namespace, stdout: TextIO, stderr: TextIO)
             print(to_markdown(report), file=stdout)
         return 0
     # Keep the compact v1 projection stable for Actions and existing shell consumers.
+    reasons = report["execution"]["coverage"]["reasons"]
+    if "malformed-diff" in reasons or "incomplete-diff" in reasons:
+        return _diff_error("review", "invalid-diff", "malformed or truncated diff (use --detailed for coverage)",
+                           args.format, stdout, stderr)
     findings = report["findings"]
     if args.format == "json":
         _json_output({

@@ -16,6 +16,7 @@ export const labels = {
   open: "待领取", claimed: "处理中", deferred: "已延期", claim: "领取", accept: "确认", reject: "驳回",
   defer: "延期", failed: "失败", queued: "排队中", published: "已发布", PUBLISHED: "已发布",
   SENDING: "发送中", LEASED: "已领取", stale: "版本已更新", blocked: "已阻止", skipped: "已跳过",
+  UNCERTAIN: "待核对回执", uncertain: "待核对回执", SKIPPED: "已跳过", leased: "已领取", sending: "发送中",
   neutral: "需查看报告", success: "检查通过", failure: "检查失败", in_progress: "检查中",
   critical: "严重", high: "高", medium: "中", low: "低", behavior: "行为验证", ci: "CI 诊断",
   confirmed: "证据成立", refuted: "已有反证", "needs-review": "待人工确认",

@@ -90,8 +90,8 @@ def validate_case(case: dict, line_number: int = 0) -> None:
 
 
 def _normalized_path(path: str) -> str:
-    value = path.replace("\\", "/").strip()
-    return value[2:] if value.startswith(("a/", "b/")) else value
+    # The diff parser already removed Git's header prefix. These are repository paths.
+    return path.replace("\\", "/").strip()
 
 
 def _candidate_edges(

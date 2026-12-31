@@ -57,6 +57,11 @@ class ExecutionLedger:
     def priced(self):
         return self.input_cost_per_million > 0 and self.output_cost_per_million > 0
 
+    @property
+    def thread_tokens(self) -> int:
+        """Meter synchronous role steps separately from the shared task quota."""
+        return getattr(self._local, "tokens", 0)
+
     def call(self, client, role, system, user, *, max_tokens):
         if getattr(client, "accounts_attempts", False) is True or self.budget is None:
             return client.complete_json(role, system, user, self, max_tokens=max_tokens)
@@ -109,6 +114,7 @@ class ExecutionLedger:
             role, provider, model, inputs, outputs, reported if reported is not None else estimated,
             int(duration_ms), bool(ok), str(error)[:1000], known, estimated, reported, error_kind,
         )
+        self._local.tokens = self.thread_tokens + inputs + outputs
         with self._lock:
             self.model_calls.append(call)
         metrics.observe("model_request", call.duration_ms / 1000)
