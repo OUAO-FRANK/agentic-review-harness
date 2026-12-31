@@ -180,6 +180,8 @@ def resolve(decision, candidates, votes, analysis):
             reason = "independent-scanner"
         elif _blocked_caller(finding, analysis):
             reason = "blocked-caller"
+        elif vote is None:
+            reason = "interrupted-review"
         elif not vote["accepted"]:
             reason = "contested"
         elif index not in selected:

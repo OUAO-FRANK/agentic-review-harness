@@ -287,6 +287,50 @@ class IncrementalReviewTests(unittest.TestCase):
         self.assertEqual(301, scope["total"])
         self.assertNotIn("incomplete-diff", scope["reasons"])
 
+    def interrupted_review(self, changes, *, calls=3):
+        self.service.policies = Policies({"defaults": {"max_calls": calls}})
+        self.service.reviewer.pipeline.workers.max_concurrent_groups = 1
+        self.service.github.fetch_diff.return_value = "".join(
+            FULL.replace("a.py", path).replace("first = 1", line)
+            for path, line in changes.items()
+        )
+        task_id = self.trigger(FIRST, "limited")["task_id"]
+        size = len(changes)
+        self.complete(FIRST, changed_files=size, additions=size, deletions=size)
+        report = self.service.store.get(task_id)["report"]
+        self.assertIn("call-budget", report["execution"]["coverage"]["reasons"])
+        self.assertEqual("partial", report["execution"]["coverage"]["status"])
+        return report
+
+    def test_short_budget_schedules_implementation_before_docs_and_test_only_groups(self):
+        report = self.interrupted_review({
+            "README.md": "Instructions",
+            "tests/test_helper.py": "check = True",
+            "web/cart.py": "amount = subtotal + tax",
+        })
+        self.assertEqual(["web/cart.py"], report["files_reviewed"])
+        self.assertEqual(3, report["execution"]["coverage"]["total"])
+
+    def test_interruption_keeps_only_independently_checked_and_gated_findings(self):
+        report = self.interrupted_review({
+            "app/code.py": "value = eval(payload)",
+            "logs/view.py": "note = 'eval(payload)'",
+            "vendor/copy.py": "value = eval(payload)",
+        }, calls=2)
+        self.assertEqual([], report["files_reviewed"])
+        finding, = report["findings"]
+        self.assertEqual(("app/code.py", "SEC-EVAL"), (finding["path"], finding["rule_id"]))
+        self.assertTrue(finding["gate"]["passed"])
+        pending, = report["execution"]["candidates"]
+        self.assertEqual("logs/view.py", pending["raw"]["path"])
+        self.assertEqual("needs-review", pending["status"])
+
+    def test_interruption_cannot_bypass_the_normal_confidence_gate(self):
+        self.service.reviewer.gate.minimum_confidence = 1.0
+        report = self.interrupted_review({"app/code.py": "value = eval(payload)"}, calls=2)
+        self.assertEqual([], report["findings"])
+        self.assertEqual("gate-rejected", report["execution"]["candidates"][0]["reason"])
+
     def test_exhausted_task_stops_new_work_and_keeps_completed_group(self):
         self.service.policies = Policies({"defaults": {"max_calls": 3}})
         self.service.reviewer.pipeline.workers.max_concurrent_groups = 1
