@@ -65,7 +65,7 @@ Python 的静态分析支持部分跨函数返回链、分支和可重放的具�
 
 ## 自动审查 GitHub PR
 
-从本仓库的分支向 `main` 发起非草稿 PR，或把草稿转为可审查状态。更新分支或重新打开 PR 也会触发 [DiffLedger Flash review](.github/workflows/flash-review.yml)。在 PR 的 Conversation 中查看机器人提交的 Review，在 Files changed 中查看能定位到新增行的已确认问题。该流程不会批准、阻止或合并 PR。
+从本仓库的分支向 `main` 发起非草稿 PR，或把草稿转为可审查状态。更新分支或重新打开 PR 也会触发审查。无密钥的 [DiffLedger review request](.github/workflows/flash-request.yml) 完成后，由 `main` 上的 [DiffLedger Flash review](.github/workflows/flash-review.yml) 核对 GitHub 记录的 PR 编号与提交，再从 API 读取差异。两个任务之间不传递代码或构建产物。在 PR 的 Conversation 中查看机器人提交的 Review，在 Files changed 中查看能定位到新增行的已确认问题。该流程不会批准、阻止或合并 PR。
 
 工作流只接受本仓库的拥有者、成员和协作者提交的同仓库 PR，跳过机器人和外部 fork。它用临时的 `GITHUB_TOKEN` 读取变更和提交评论，只运行 `main` 上的审查代码。受理的 PR diff 会发送给 DeepSeek 并产生 API 费用。审查由 GitHub 托管运行器独立执行，不依赖本机隧道，结果不会同步到自建控制台。
 
