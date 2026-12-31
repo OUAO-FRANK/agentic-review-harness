@@ -22,6 +22,10 @@ def check_preview(task):
         status = "expired"
     elif task["state"] != "SUCCESS":
         status = "failed" if task["state"] in ("FAILED", "CANCELLED") else "waiting"
+    elif status == "complete" and (scope.get("excluded") or scope.get("unreviewed")
+                                   or execution.get("failed_model_calls")):
+        # Coverage may be complete within policy while some PR files were skipped.
+        status = "partial"
     title = f"Review {status} · {len(findings)} finding(s)"
     summary = [
         f"**{scope.get('reviewed', 0)}/{scope.get('total', 0)} files reviewed** · {status}",

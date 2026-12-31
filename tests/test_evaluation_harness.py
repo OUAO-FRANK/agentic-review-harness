@@ -13,11 +13,29 @@ from evoagent.evaluation_harness import (
     dataset_fingerprint,
     load_jsonl,
     one_to_one_match,
+    validate_case,
 )
 from evoagent.models import Finding, Severity
 
 
 class EndToEndEvaluationTests(unittest.TestCase):
+    def test_real_a_and_b_directories_remain_distinct_in_validation_and_scoring(self):
+        truth = {"path": "a/x.py", "start_line": 1, "end_line": 1, "cwe": "CWE-95", "severity": "high"}
+        expected = [truth]
+        predictions = [
+            Finding("SEC-EVAL", Severity.HIGH, "title", "explanation", path, 1, "eval(x)", "", "")
+            for path in ("x.py", "b/x.py", "a/x.py")
+        ]
+        match, = one_to_one_match(expected, predictions)
+        self.assertEqual(2, match.predicted_index)
+        case = {"id": "nested", "repository": "org/app", "pull_request": 1, "split": "validation",
+                "diff": "--- a/a/x.py\n+++ b/a/x.py\n@@ -0,0 +1 @@\n+eval(x)\n",
+                "expected_findings": expected}
+        validate_case(case)
+        for path in ("x.py", "b/x.py"):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "does not cover"):
+                validate_case(dict(case, expected_findings=[dict(truth, path=path)]))
+
     def test_matching_normalizes_each_predicted_path_once(self):
         class CountedPath(str):
             calls = 0

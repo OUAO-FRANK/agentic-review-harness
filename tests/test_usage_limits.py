@@ -92,6 +92,33 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(observed["duration_ms"], sum(item["duration_ms"] for item in log))
         self.assertIsNone(service.operations("other")["usage"]["duration_ms"])
 
+    def test_without_daily_limits_reservation_work_is_independent_of_team_history(self):
+        store = self.service(Responses()).store
+        for task in ("current", "earlier"):
+            store.create(task, "org/app", 1, {}, "team")
+        with store.usage.connect() as conn:
+            conn.executemany("""INSERT INTO review_usage
+                (ticket,task_id,tenant_id,repository,role,attempt,started,status,reserved_tokens)
+                VALUES (?,'earlier','team','org/app','fixture',1,?,'ok',1)""",
+                [(str(i), 9999999999) for i in range(1000)])
+        from contextlib import contextmanager
+        connect = store.usage.connect
+
+        @contextmanager
+        def bounded_query():
+            with connect() as conn:
+                # A scan of all 1,000 rows exceeds this instruction budget.
+                conn.set_progress_handler(lambda: 1, 5000)
+                try:
+                    yield conn
+                finally:
+                    conn.set_progress_handler(None, 0)
+
+        with patch.object(store.usage, "connect", bounded_query):
+            store.usage.reserve("current", "team", "review", 1, 20, 100, {"max_calls": 1})
+            with self.assertRaisesRegex(RuntimeBudgetExceeded, "call-budget"):
+                store.usage.reserve("current", "team", "review", 2, 20, 100, {"max_calls": 1})
+
     def test_concurrent_reservation_cancel_and_unpriced_calls(self):
         service = self.service(Responses(), max_calls=2)
         store = service.store

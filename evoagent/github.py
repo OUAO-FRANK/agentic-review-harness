@@ -38,28 +38,6 @@ class GitHubClient:
         )
         return body.decode("utf-8", errors="replace")
 
-    def post_comment(self, api_url: str, markdown: str) -> None:
-        url = api_url.rstrip("/") + "/comments"
-        request = urllib.request.Request(
-            url,
-            data=json.dumps({"body": markdown}).encode("utf-8"),
-            headers=dict(self._headers(), **{"Content-Type": "application/json"}),
-            method="POST",
-        )
-        with urllib.request.urlopen(request, timeout=self.timeout):
-            return None
-
-    def upsert_comment(self, api_url: str, markdown: str, marker: str) -> None:
-        """Update this service's existing review comment instead of creating duplicates."""
-        comments_url = api_url.rstrip("/") + "/comments"
-        comments = self._json("GET", comments_url + "?per_page=100")
-        body = marker + "\n" + markdown
-        for comment in comments:
-            if marker in str(comment.get("body", "")):
-                self._json("PATCH", comment["url"], {"body": body})
-                return
-        self._json("POST", comments_url, {"body": body})
-
     def _json(self, method: str, url: str, payload=None):
         return self._request(method, url, payload)
 
@@ -172,12 +150,6 @@ class GitHubClient:
                 return comments
             page += 1
 
-    def get_pull_request_commits(self, repository: str, number: int) -> list:
-        return self._json(
-            "GET", "https://api.github.com/repos/%s/pulls/%d/commits?per_page=100"
-            % (repository, number)
-        )
-
     def get_file(self, repository: str, path: str, ref: str, *, deadline=None) -> dict:
         quoted = urllib.parse.quote(path, safe="/")
         url = "https://api.github.com/repos/%s/contents/%s?ref=%s" % (
@@ -199,57 +171,6 @@ class GitHubClient:
         result = self.get_repository(repository)
         if str(result.get("full_name", "")).lower() != repository.lower():
             raise PermissionError("GitHub installation is not authorized for this repository")
-
-    def create_branch(self, repository: str, branch: str, sha: str) -> None:
-        self._json("POST", "https://api.github.com/repos/%s/git/refs" % repository,
-                   {"ref": "refs/heads/" + branch, "sha": sha})
-
-    def commit_file(self, repository: str, path: str, branch: str, content: str, sha: str, message: str) -> dict:
-        quoted = urllib.parse.quote(path, safe="/")
-        return self._json("PUT", "https://api.github.com/repos/%s/contents/%s" % (repository, quoted), {
-            "message": message, "content": base64.b64encode(content.encode("utf-8")).decode("ascii"),
-            "sha": sha, "branch": branch,
-        })
-
-    def create_atomic_commit(
-        self, repository: str, branch: str, parent_sha: str,
-        files: Dict[str, str], message: str,
-    ) -> dict:
-        parent = self._json(
-            "GET", "https://api.github.com/repos/%s/git/commits/%s"
-            % (repository, parent_sha)
-        )
-        tree = self._json(
-            "POST", "https://api.github.com/repos/%s/git/trees" % repository,
-            {
-                "base_tree": parent["tree"]["sha"],
-                "tree": [
-                    {"path": path, "mode": "100644", "type": "blob", "content": content}
-                    for path, content in sorted(files.items())
-                ],
-            },
-        )
-        commit = self._json(
-            "POST", "https://api.github.com/repos/%s/git/commits" % repository,
-            {"message": message, "tree": tree["sha"], "parents": [parent_sha]},
-        )
-        self.create_branch(repository, branch, commit["sha"])
-        return commit
-
-    def create_draft_pull_request(
-        self, repository: str, title: str, head: str, base: str, body: str,
-    ) -> dict:
-        return self._json(
-            "POST", "https://api.github.com/repos/%s/pulls" % repository,
-            {"title": title, "head": head, "base": base, "body": body, "draft": True},
-        )
-
-    def download_archive(self, repository: str, ref: str) -> bytes:
-        return self._request(
-            "GET", "https://api.github.com/repos/%s/zipball/%s"
-            % (repository, urllib.parse.quote(ref, safe="")),
-            accept="application/vnd.github+json", raw=True,
-        )
 
 
 class GitHubAppAuthenticator:

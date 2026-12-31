@@ -1,5 +1,6 @@
 """Deterministic checks that a finding is anchored in changed code."""
 
+import re
 from dataclasses import dataclass
 
 from ..diff_parser import ParsedDiff
@@ -24,12 +25,7 @@ class EvidenceFalsifier:
                 "UNCERTAIN", (), "counterexample needs independent verification",
                 "a label alone cannot identify an effective guard", "unverified-counterexample",
             )
-        line = next(
-            (item for item in parsed.added_lines
-             if item.path == finding.path and item.line == finding.line),
-            None,
-        )
-        return self._verify_line(finding, line)
+        return self.verify_many([finding], parsed)[0]
 
     def verify_many(
         self, findings: list[Finding], parsed: ParsedDiff,
@@ -37,31 +33,34 @@ class EvidenceFalsifier:
         """Create one location index for the candidates in this review."""
         if not findings:
             return []
-        if len(findings) == 1:
-            return [self.verify(findings[0], parsed)]
         lines_by_location: dict[tuple[str, int], ChangedLine] = {}
         for line in parsed.added_lines:
-            # The single-finding API uses the first occurrence.
             lines_by_location.setdefault((line.path, line.line), line)
-        return [
-            self._verify_line(finding, lines_by_location.get((finding.path, finding.line)))
-            for finding in findings
-        ]
+        return [self._verify_quote(finding, lines_by_location) for finding in findings]
 
     @staticmethod
-    def _verify_line(finding: Finding, line: ChangedLine | None) -> VerificationVerdict:
-        if line is None:
+    def _verify_quote(finding: Finding, locations: dict[tuple[str, int], ChangedLine]) -> VerificationVerdict:
+        if (finding.path, finding.line) not in locations:
             return VerificationVerdict(
                 "REJECTED", (), "finding location absent from changed lines",
                 "", "evidence-location-missing",
             )
         quoted = finding.evidence.strip()
-        exact = bool(quoted and quoted in line.content)
-        # A tool id or a claimed edge can guide a search, but neither verifies a quotation.
-        if not exact:
+        parts = quoted.splitlines()
+        # Keep expressions such as price(item) or x / y within a longer line.
+        # Multi-line quotations must match every consecutive added row in full.
+        excerpt = len(parts) == 1 and re.search(r"\w\W+\w|\w\s*\(\s*\)", quoted)
+        evidence = []
+        for offset, part in enumerate(parts):
+            line = locations.get((finding.path, finding.line + offset))
+            if line is None:
+                break
+            if part.strip() != line.content.strip() and not (excerpt and quoted in line.content):
+                break
+            evidence.append({"path": line.path, "line": line.line, "content": line.content})
+        if not re.search(r"\w", quoted) or len(evidence) != len(parts):
             return VerificationVerdict(
                 "UNCERTAIN", (), "no reachable supporting evidence found",
                 "missing matching changed-line quotation", "weak-evidence",
             )
-        evidence = ({"path": line.path, "line": line.line, "content": line.content},)
-        return VerificationVerdict("CONFIRMED", evidence, "", "", "changed-line-evidence")
+        return VerificationVerdict("CONFIRMED", tuple(evidence), "", "", "changed-line-evidence")

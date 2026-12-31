@@ -121,20 +121,16 @@ class BoundedRole:
     ) -> Dict[str, Any]:
         started = time.monotonic()
         observations: List[dict] = []
-        starting_tokens = sum(
-            item.input_tokens + item.output_tokens
-            for item in ledger.model_calls if item.role == self.name
-        )
+        diff_truncated = False
+        # The pool can reuse this thread, and peers may have the same role.
+        starting_tokens = ledger.thread_tokens
         ledger.trace(
             self.name, "started", token_budget=self.token_budget,
             time_budget_seconds=self.time_budget, tools=tools.names(),
         )
         for step in range(1, self.max_steps + 1):
             elapsed = time.monotonic() - started
-            used = sum(
-                item.input_tokens + item.output_tokens
-                for item in ledger.model_calls if item.role == self.name
-            ) - starting_tokens
+            used = ledger.thread_tokens - starting_tokens
             if elapsed >= self.time_budget or used >= self.token_budget:
                 ledger.trace(self.name, "budget_exhausted", step=step, tokens_used=used)
                 raise RuntimeBudgetExceeded("%s budget exhausted" % self.name)
@@ -161,6 +157,11 @@ class BoundedRole:
                 max(0, int(self.time_budget - elapsed)),
                 system_prompt=self.prompt, max_output_tokens=output_allowance,
             )
+            if step == 1 and managed["task"] != current_context:
+                # Prompt compaction runs after hunk selection and may clip the diff again.
+                diff_truncated = (
+                    json.loads(managed["task"]).get("diff") != json.loads(current_context).get("diff")
+                )
             ledger.trace(
                 self.name, "context_prepared", step=step,
                 estimated_input_tokens=context_stats["estimated_input_tokens_after"],
@@ -194,6 +195,7 @@ class BoundedRole:
             if kind == "final":
                 action["_observations"] = observations
                 action["_steps"] = step
+                action["_diff_truncated"] = diff_truncated
                 ledger.trace(self.name, "finished", step=step)
                 return action
             if kind != "tool":
@@ -424,6 +426,13 @@ class AgenticReviewer(Reviewer):
             parsed.files, collaboration,
         )
         execution = ledger.summary()
+        workers = collaboration["worker_results"]
+        truncated = {path: "worker-diff-truncated" for row in workers for path in row.get("truncated_paths", [])}
+        if truncated:
+            execution["failed_files"] = truncated
+            execution["coverage_gaps"] = ["worker-diff-truncated"]
+        if any(row.get("invalid_candidates") for row in workers):
+            execution.setdefault("coverage_gaps", []).append("invalid-worker-candidate")
         context_management = self.context_manager.summary(task_id)
         execution["context_management"] = context_management
         published = {(f.path, f.line, f.rule_id) for f in gated.accepted}
@@ -530,6 +539,8 @@ class AgenticReviewer(Reviewer):
             name for name in ("security", "correctness-reliability")
             if name in enabled
         ]
+        if not worker_roles:
+            raise ValueError("agentic review requires at least one review worker")
         session = self._load_lead_session(task_id, ledger)
         memory_context = memory_context or {
             "trust": "untrusted historical hints; verify with current diff or tools",
@@ -772,11 +783,11 @@ class AgenticReviewer(Reviewer):
         return accepted, collaboration, components
 
     def _model_diff(
-        self, diff, context_key, label, focus_files=(), risk_domains=(),
+        self, diff, context_key, label, focus_files=(), risk_domains=(), *, truncated_paths=None,
     ):
         compressed = self.context_manager.compress_diff(
             diff, context_key, label, focus_files=focus_files,
-            risk_domains=risk_domains,
+            risk_domains=risk_domains, truncated_paths=truncated_paths,
         )
         return {
             "diff": self.context_manager.render_diff_view(compressed),
@@ -967,6 +978,7 @@ class AgenticReviewer(Reviewer):
                 working_memory_supplier=working_memory_supplier,
                 observation_sink=observation_sink,
             )
+            truncated = set()
             context = {
                 "lead_assignment": assignment,
                 "lead_feedback": assignment.get("lead_feedback", ""),
@@ -974,6 +986,7 @@ class AgenticReviewer(Reviewer):
                     diff if scope is None else scope.diff, task_id, "%s:assignment" % worker,
                     focus_files=assignment.get("files") or parsed.files,
                     risk_domains=assignment.get("risk_domains") or (),
+                    truncated_paths=truncated,
                 ),
                 "changed_files": parsed.files,
                 "scanner_findings": session["scanner_findings"],
@@ -1009,10 +1022,13 @@ class AgenticReviewer(Reviewer):
                     group_suite = RepositoryToolSuite("", scope.diff, scope.parsed, ledger)
                     tools = group_suite.registry(worker, allowed & GROUP_DIFF_TOOLS)
                 self._register_skill_resource_tool(tools, selected_skills)
-            return role.run(
+            response = role.run(
                 json.dumps(context, ensure_ascii=False),
                 tools, ledger,
             )
+            if response["_diff_truncated"]:
+                truncated.update(context["changed_files"])
+            return response, truncated
 
         stop = threading.Event()
 
@@ -1024,9 +1040,14 @@ class AgenticReviewer(Reviewer):
                 "worker": assignment["worker"], "revision_round": revision_round,
             }
             try:
+                response, truncated = run(assignment, scope)
                 findings = adjudication.worker_findings(
-                    run(assignment, scope), parsed if scope is None else scope.parsed, assignment["worker"],
+                    response, parsed if scope is None else scope.parsed, assignment["worker"],
                 )
+                if truncated:
+                    result["truncated_paths"] = sorted(truncated)
+                if len(findings) < len(response["findings"]):
+                    result["invalid_candidates"] = len(response["findings"]) - len(findings)
                 result.update(status="completed", findings=[item.to_dict() for item in findings], error="")
             except RuntimeBudgetExceeded as exc:
                 if isinstance(exc, TaskBudgetExceeded):

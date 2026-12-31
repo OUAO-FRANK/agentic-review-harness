@@ -4,6 +4,7 @@ import { $, api, post, escapeHtml as esc, label, badge, short, formatTime, forma
 let selected;
 let timer;
 let generation = 0;
+const running = new Set(["PENDING", "PLANNING", "EXECUTING", "REVIEWING"]);
 
 function coverage(scope, expired) {
   if (expired) return empty("正文已过期", "仅保留版本和审查统计。");
@@ -59,6 +60,7 @@ function render(task) {
   const version = rev.head_sha || task.input.head_sha || task.input.github_revision?.[1];
   const cost = run.llm_calls === 0 ? "无调用" : money(run.estimated_cost_usd);
   const updates = (task.updates || []).map(x => `${esc(x.kind)} · ${label(x.status)}`);
+  const uncertain = publication?.status === "UNCERTAIN" || task.updates?.some(x => x.status === "uncertain");
   const evidence = findings.length ? `<ol>${findings.map(f => findingRow(f, actions.repairable)).join("")}</ol>`
     : empty(run.coverage?.status === "complete" ? "本次未发现问题" : "本次没有已确认的发现", "结论仅适用于已覆盖的变更。");
   $("#report-view").innerHTML = `
@@ -73,7 +75,8 @@ function render(task) {
       ${cases.length && actions.feedback ? `<a href="#inbox/${esc(task.id)}">查看 ${cases.length} 项复核 →</a>` : ""}
     </div>
     ${task.error ? `<p class="error">${esc(task.error)}</p>` : ""}
-    ${!report ? `<p>${actions.cancel ? "正在处理，页面会自动刷新。" : "没有生成审查报告。"}</p>` :
+    ${uncertain ? '<p role="status">GitHub 发布结果待核对。请先检查 PR 上的回执，避免重复发布。</p>' : ""}
+    ${!report ? `<p>${running.has(task.state) ? "正在处理，页面会自动刷新。" : "没有生成审查报告。"}</p>` :
       coverage(run.coverage, run.expired) + (run.expired ? "" : `
         <div class="line compact">${run.llm_calls === 0 ? "未调用模型" : `${run.llm_calls ?? "未知"} 次模型调用 · 估算费用 ${cost}`}
           · ${esc(run.snapshot?.mode || "未绑定源码")}</div>
@@ -147,7 +150,7 @@ export async function openReport(id, refreshList) {
     render(task);
     if (previous && previous.state !== task.state) refreshList();
     if (task.actions.feedback) setupFeedback(task);
-    if (task.actions.cancel) timer = setTimeout(() => update().catch(error => toast(error.message)), 1800);
+    if (running.has(task.state)) timer = setTimeout(() => update().catch(error => toast(error.message)), 1800);
   }
   try {
     await update();

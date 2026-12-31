@@ -246,6 +246,26 @@ class CliTests(unittest.TestCase):
         self.assertEqual("input-read-failed", payload["error"]["code"])
         self.assertIn("missing.diff", payload["error"]["message"])
 
+    def test_truncated_hunk_fails_compact_review_but_preserves_detailed_coverage(self):
+        diff = RISKY_DIFF.replace("+1 @@", "+1,2 @@")
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "change.diff"
+            path.write_text(diff, encoding="utf-8")
+            out = io.StringIO()
+            self.assertEqual(1, self._run_cli(["review", str(path), "--format", "json"], stdout=out))
+            payload = json.loads(out.getvalue())
+            self.assertEqual("error", payload["status"])
+            self.assertEqual("invalid-diff", payload["error"]["code"])
+        err = io.StringIO()
+        self.assertEqual(1, self._run_cli(["review"], stdin=io.StringIO(diff), stderr=err))
+        self.assertIn("truncated", err.getvalue())
+        out = io.StringIO()
+        self.assertEqual(0, self._run_cli(["review", "--detailed", "--format", "json"],
+                                          stdin=io.StringIO(diff), stdout=out))
+        coverage = json.loads(out.getvalue())["execution"]["coverage"]
+        self.assertEqual("partial", coverage["status"])
+        self.assertIn("malformed-diff", coverage["reasons"])
+
     def test_plan_matches_runtime_group_ids_and_reports_filtered_paths(self):
         from evoagent.review import ChangePlanner, ChangeSet
 
