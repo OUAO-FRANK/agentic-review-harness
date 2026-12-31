@@ -314,7 +314,10 @@ class IncrementalReviewTests(unittest.TestCase):
                 self.assertEqual(session["worker_results"][key], worker)
         coverage = store.get(task_id)["report"]["execution"]["coverage"]
         self.assertIn("call-budget", coverage["reasons"])
-        self.assertEqual((8, 0), (coverage["total"], coverage["reviewed"]))
+        self.assertEqual((8, 1), (coverage["total"], coverage["reviewed"]))
+        self.assertEqual("partial", coverage["status"])
+        completed, = [g for g in groups if g["status"] == "completed"]
+        self.assertEqual(completed["state"]["paths"], store.get(task_id)["report"]["files_reviewed"])
 
     def test_budget_refusal_drains_the_worker_holding_the_last_ticket(self):
         from threading import Event
@@ -374,7 +377,13 @@ class IncrementalReviewTests(unittest.TestCase):
         checkpoints = store.load_checkpoints(task_id)
         groups = [row["status"] for name, row in checkpoints.items() if name.startswith("review-group-")]
         self.assertCountEqual(["failed", "completed"], groups)
-        self.assertIn("token-budget", store.get(task_id)["report"]["execution"]["coverage"]["reasons"])
+        status = store.get(task_id)["report"]["execution"]["coverage"]
+        self.assertIn("token-budget", status["reasons"])
+        self.assertEqual("partial", status["status"])
+        self.assertEqual(1, status["reviewed"])
+        complete, = [row["state"]["paths"] for name, row in checkpoints.items()
+                     if name.startswith("review-group-") and row["status"] == "completed"]
+        self.assertEqual(complete, store.get(task_id)["report"]["files_reviewed"])
 
     def test_new_policy_starts_with_a_full_review(self):
         self.trigger(FIRST, "old")

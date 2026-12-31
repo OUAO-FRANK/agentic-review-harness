@@ -82,7 +82,7 @@ git diff --no-ext-diff --no-textconv $base $head | diffledger review --detailed 
 
 打开 `execution.revision`、`execution.snapshot`、`execution.coverage` 和 `execution.behavior` 核对版本、缺失原因、逐文件状态和行为证据。完整 PR 使用 merge base，增量审查使用上一个可复用的 head 作为起点。没有可用镜像时，Diff 模式只处理提交的差异。
 
-Git 快照每一侧最多读取 1,000 个普通文件、合计 8 MiB、每文件 256 KiB。未绑定镜像的 Webhook 可以显式启用 `EVOAGENT_GITHUB_CONTEXT=true`，按固定 SHA 从 GitHub 补充变更文件。两侧各最多 32 次文件请求，失败也占用名额，两侧共享 30 秒的取证时间预算。此路径会标记 `changed-files-only`，不能证明未改动的调用方行为。
+Git 快照每一侧最多读取 1,000 个普通文件、合计 8 MiB、每文件 256 KiB。未绑定镜像的 Webhook 可以显式启用 `EVOAGENT_GITHUB_CONTEXT=true`，按固定 SHA 从 GitHub 补充变更文件。两侧各最多 32 次文件请求，失败也占用名额，两侧共享 30 秒的取证时间预算。核对补丁后，Python 变更可在同一预算内补查最多 8 个候选路径，优先检查同目录入口、测试、静态导入目标和已读文件中的一层转发。只有对两个版本都可核实的未改动调用方才能用于确认回归。仅有变更文件时标记 `changed-files-only`，读到关联文件时标记 `bounded-source-search`。两者都不能证明已覆盖整个仓库。
 
 ### 合并已有 CI 诊断
 

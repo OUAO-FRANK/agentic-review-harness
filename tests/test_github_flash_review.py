@@ -110,6 +110,14 @@ class ReviewTest(TestCase):
         self.assertIn("bill.py:2", payload["body"])
         self.assertEqual([], payload["comments"])
 
+    def test_deleted_guard_review_is_bound_to_the_requested_revision(self):
+        from diffledger.github_review import _review
+
+        diff = self.python_change(deletion=True)
+        report = _review(self.client, self.engine, REPO, 9, diff, (BASE, HEAD), "test-only")
+        self.assertEqual(dict(base_sha=BASE, head_sha=HEAD, diff_sha256=hashlib.sha256(diff.encode()).hexdigest()),
+                         report["execution"]["revision"])
+
     def test_mismatched_source_is_never_used_as_a_behavior_witness(self):
         self.python_change(mismatch=True)
         self.assertEqual("published", self.run_review())
