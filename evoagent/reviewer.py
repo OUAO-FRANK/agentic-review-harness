@@ -9,6 +9,9 @@ from .llm import JsonChatClient
 from .models import Finding, Severity
 
 
+HARDCODED_SECRET = re.compile(r"(?i)\b(password|passwd|api[_-]?key|secret|token)\b\s*=\s*['\"][^'\"]{4,}['\"]")
+
+
 class Reviewer(ABC):
     name = "reviewer"
 
@@ -43,7 +46,7 @@ class LocalRuleReviewer(Reviewer):
         (
             "SEC-HARDCODED-SECRET",
             Severity.HIGH,
-            re.compile(r"(?i)\b(password|passwd|api[_-]?key|secret|token)\b\s*=\s*['\"][^'\"]{4,}['\"]"),
+            HARDCODED_SECRET,
             "疑似硬编码凭据",
             "凭据进入代码仓库后可能通过历史记录、构建日志或制品泄露。",
             "从密钥管理服务或环境变量读取，并立即轮换已经提交的凭据。",

@@ -1,0 +1,211 @@
+"""Exercise the privileged boundary without GitHub credentials or an inference provider."""
+import hashlib
+from unittest import TestCase
+from unittest.mock import Mock
+
+from diffledger.github_review import ReviewError, review_pull_request
+from evoagent.github import GitHubClient
+
+REPO = "owner/review"
+HEAD, BASE = "a" * 40, "b" * 40
+DIFF = "diff --git a/bill.py b/bill.py\n--- a/bill.py\n+++ b/bill.py\n@@ -1 +1 @@\n-old\n+new\n"
+
+
+def pull():
+    return {
+        "state": "open", "draft": False, "number": 9, "author_association": "OWNER",
+        "base": {"repo": {"full_name": REPO}, "ref": "main", "sha": BASE},
+        "head": {"repo": {"full_name": REPO}, "sha": HEAD},
+        "user": {"type": "User"}, "changed_files": 1, "additions": 1, "deletions": 1,
+        "diff_url": "https://invalid.example/never-use-this",
+    }
+
+
+def report():
+    return {
+        "execution": {
+            "revision": {"base_sha": BASE, "head_sha": HEAD, "diff_sha256": hashlib.sha256(DIFF.encode()).hexdigest()},
+            "coverage": {"status": "complete", "reviewed": 1, "total": 1, "excluded": 0},
+            "llm_calls": 2, "failed_model_calls": 0, "total_tokens": 430,
+        },
+        "findings": [{
+            "path": "bill.py", "line": 1, "explanation": "bad @mention ![img](https://invalid.example)",
+            "title": "Bad value", "evidence": "do-not-quote-secret", "fix": "Reject it",
+            "severity": "high", "rule_id": "R1",
+        }],
+    }
+
+
+class ReviewTest(TestCase):
+    def setUp(self):
+        self.client = Mock(spec=GitHubClient)
+        self.client.get_pull_request.return_value = pull()
+        self.client.fetch_diff.return_value = DIFF
+        self.client.list_reviews.return_value = []
+        self.engine = Mock(return_value=report())
+        self.client.create_review.side_effect = self.post
+
+    def post(self, repo, num, payload):
+        receipt = {"id": 90, "commit_id": payload["commit_id"], "state": "COMMENTED",
+                   "body": payload["body"], "user": {"login": "github-actions[bot]", "id": 41898282}}
+        self.client.list_reviews.return_value.append(receipt)
+        return receipt
+
+    def run_review(self):
+        return review_pull_request(self.client, REPO, 9, HEAD, "test-only", self.engine)
+
+    def test_repeated_delivery_skips_the_model_and_write(self):
+        self.assertEqual("published", self.run_review())
+        self.assertEqual("already-reviewed", self.run_review())
+        self.engine.assert_called_once_with(REPO, 9, DIFF, BASE, HEAD, "test-only")
+        self.client.create_review.assert_called_once()
+        for call in self.client.fetch_diff.call_args_list:
+            self.assertEqual("https://api.github.com/repos/owner/review/pulls/9", call.args[0])
+        payload = self.client.create_review.call_args.args[-1]
+        self.assertEqual(("COMMENT", HEAD), (payload["event"], payload["commit_id"]))
+        self.assertIn("Flash", payload["body"])
+        self.assertIn("430", payload["body"])
+        self.assertEqual(1, len(payload["comments"]))
+        note = payload["comments"][0]
+        self.assertEqual(("bill.py", 1, "RIGHT"), (note["path"], note["line"], note["side"]))
+        self.assertIn("Reject it", note["body"])
+        for text in ("@mention", "![img]", "do-not-quote-secret"):
+            self.assertNotIn(text, str(payload))
+
+    def test_copying_a_marker_or_reviewing_an_old_commit_cannot_suppress_a_review(self):
+        self.run_review()
+        receipt = self.client.list_reviews.return_value[0]
+        self.client.list_reviews.return_value = [
+            {**receipt, "user": {"login": "someone", "id": 2}},
+            {**receipt, "commit_id": "c" * 40},
+            {**receipt, "state": "PENDING"},
+            {**receipt, "body": "quoted\n" + receipt["body"]},
+        ]
+        self.assertEqual("published", self.run_review())
+        self.assertEqual(2, self.engine.call_count)
+
+    def test_untrusted_fork_draft_closed_bot_or_stale_event_makes_no_paid_call(self):
+        for field, value in [("draft", True), ("state", "closed"), ("author_association", "NONE"),
+                             ("user", {"type": "Bot"}), ("head", {"repo": {"full_name": "other/fork"}, "sha": HEAD}),
+                             ("base", {**pull()["base"], "ref": "other"}),
+                             ("head", {**pull()["head"], "sha": "c" * 40})]:
+            with self.subTest(field=field):
+                self.client.get_pull_request.return_value = {**pull(), field: value}
+                self.assertEqual("skipped", self.run_review())
+        self.client.fetch_diff.assert_not_called()
+        self.engine.assert_not_called()
+        self.client.create_review.assert_not_called()
+
+    def test_new_commit_during_inference_discards_old_review(self):
+        def push(*args):
+            self.client.get_pull_request.return_value["head"]["sha"] = "e" * 40
+            return report()
+        self.engine.side_effect = push
+        self.assertEqual("stale", self.run_review())
+        self.client.create_review.assert_not_called()
+
+    def test_another_worker_finished_while_inference_was_running(self):
+        self.run_review()
+        existing = self.client.list_reviews.return_value.pop()
+        def race(*args):
+            self.client.list_reviews.return_value.append(existing)
+            return report()
+        self.engine.side_effect = race
+        self.assertEqual("already-reviewed", self.run_review())
+        self.client.create_review.assert_called_once()
+
+    def test_response_lost_after_submission_is_reconciled_without_second_post(self):
+        def lost(*args):
+            self.post(*args)
+            raise TimeoutError()
+        self.client.create_review.side_effect = lost
+        self.assertEqual("reconciled", self.run_review())
+        self.client.create_review.assert_called_once()
+
+    def test_unknown_publication_fails_without_a_blind_retry(self):
+        self.client.create_review.side_effect = TimeoutError("ambiguous")
+        with self.assertRaises(ReviewError):
+            self.run_review()
+        self.client.create_review.assert_called_once()
+
+    def test_partial_report_does_not_claim_clean_review(self):
+        r = self.engine.return_value
+        r["findings"] = []
+        r["execution"]["coverage"]["status"] = "partial"
+        self.run_review()
+        body = self.client.create_review.call_args.args[-1]["body"]
+        self.assertIn("覆盖不完整", body)
+        self.assertNotIn("未发现", body)
+
+    def test_malformed_truncated_and_sensitive_changes_are_not_sent_to_flash(self):
+        for patch in [DIFF.replace("@@ -1 +1 @@", "@@ -1 +1,2 @@"), DIFF.replace("bill.py", ".env"),
+                      DIFF.replace("+new", "+new\n+incomplete")]:
+            self.client.fetch_diff.return_value = patch
+            with self.assertRaises(ReviewError):
+                self.run_review()
+        self.engine.assert_not_called()
+        self.client.create_review.assert_not_called()
+
+    def test_pending_multiline_evidence_must_match_consecutive_added_lines(self):
+        patch = DIFF.replace("+1 @@", "+1,3 @@").replace("+new", "+except Exception:\n+    pass\n+return True")
+        self.client.fetch_diff.return_value = patch
+        self.client.get_pull_request.return_value["additions"] = 3
+        r = self.engine.return_value
+        r["execution"]["revision"]["diff_sha256"] = hashlib.sha256(patch.encode()).hexdigest()
+        r["findings"] = []
+        raw = {"path": "bill.py", "line": 1, "title": "failure looks like success",
+               "evidence": "except Exception:\n    pass\nreturn True", "fix": "Propagate failures"}
+        r["execution"]["candidates"] = [
+            {"status": "needs-review", "raw": {**raw, "title": "fabricated", "evidence": "except Exception:\n    raise"}},
+            {"status": "needs-review", "raw": raw},
+        ]
+        self.run_review()
+        comment = self.client.create_review.call_args.args[-1]
+        self.assertIn("failure looks like success", comment["body"])
+        self.assertIn("Propagate failures", comment["body"])
+        self.assertIn("待人工复核", comment["body"])
+        self.assertNotIn("fabricated", comment["body"])
+        self.assertEqual([], comment["comments"])
+
+    def test_context_and_removed_credentials_do_not_leave_the_runner(self):
+        literal = "password" + " = 'fake-value'"
+        for raw in (DIFF.replace("-old", "-" + literal), DIFF.replace("bill.py", ".npmrc")):
+            self.client.fetch_diff.return_value = raw
+            with self.assertRaises(ReviewError):
+                self.run_review()
+        self.engine.assert_not_called()
+
+    def test_model_text_cannot_publish_credentials(self):
+        self.engine.return_value["findings"][0]["title"] = "token" + " = 'fake-value'"
+        self.run_review()
+        self.assertNotIn("fake-value", str(self.client.create_review.call_args))
+
+    def test_late_receipt_does_not_trigger_another_write(self):
+        seen = []
+        def lost(*args):
+            seen.append(self.post(*args))
+            raise TimeoutError()
+        self.client.create_review.side_effect = lost
+        self.client.list_reviews.side_effect = [[], [], [], seen]
+        self.assertEqual("reconciled", self.run_review())
+        self.client.create_review.assert_called_once()
+
+    def test_credential_literal_is_not_sent_to_model(self):
+        self.client.fetch_diff.return_value = DIFF.replace("+new", "+key = 'sk-" + "x"*32 + "'")
+        with self.assertRaises(ReviewError):
+            self.run_review()
+        self.engine.assert_not_called()
+
+    def test_revision_bound_to_exact_bytes_and_api_totals(self):
+        for change in ("base_sha", "head_sha", "diff_sha256"):
+            r = report()
+            r["execution"]["revision"][change] = "0" * 40
+            self.engine.return_value = r
+            with self.assertRaises(ReviewError):
+                self.run_review()
+        self.client.get_pull_request.return_value["changed_files"] = 301
+        self.engine.reset_mock()
+        with self.assertRaises(ReviewError):
+            self.run_review()
+        self.engine.assert_not_called()
+        self.client.create_review.assert_not_called()

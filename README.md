@@ -63,6 +63,20 @@ CLI / REST / GitHub Webhook
 
 Python 的静态分析支持部分跨函数返回链、分支和可重放的具体输入。JavaScript 和 TypeScript 可以对照具名导出的同步函数与另一文件中未变的单条断言，验证安全整数范围内的加、减、乘。支持 `node:assert/strict` 的 `equal` 和显式导入的 Vitest `expect(...).toBe(...)`。仅类型导入、异步返回和不唯一的模块路径不能作为确认依据。对照旧、新版本的结果时不执行 PR 中的源码或脚本。动态分派、解析歧义和预算不足会限制可验证范围。上下文提取支持的语言多于行为验证支持的语言。
 
+## 自动审查 GitHub PR
+
+从本仓库的分支向 `main` 发起非草稿 PR，或把草稿转为可审查状态。更新分支或重新打开 PR 也会触发 [DiffLedger Flash review](.github/workflows/flash-review.yml)。在 PR 的 Conversation 中查看机器人提交的 Review，在 Files changed 中查看能定位到新增行的已确认问题。该流程不会批准、阻止或合并 PR。
+
+工作流只接受本仓库的拥有者、成员和协作者提交的同仓库 PR，跳过机器人和外部 fork。它用临时的 `GITHUB_TOKEN` 读取变更和提交评论，只运行 `main` 上的审查代码。受理的 PR diff 会发送给 DeepSeek 并产生 API 费用。审查由 GitHub 托管运行器独立执行，不依赖本机隧道，结果不会同步到自建控制台。
+
+### 配置和排查
+
+1. 在 GitHub 的 Settings → Environments 新建 `diffledger-flash`，只允许名为 `main` 的分支使用。在该环境下添加机密 `DIFFLEDGER_FLASH_KEY`，值为 DeepSeek 官方 API 凭据。不要放入仓库文件。工作流使用 `deepseek-v4-flash` 调用名，实际服务版本见 [DeepSeek 模型说明](https://api-docs.deepseek.com/)。
+2. 每个 PR 同时最多运行一轮。机器人按 PR 和 head SHA 识别已有回执。新提交会重新检查完整 PR 差异，发布前再次核对 base 和 head。审查范围仅含变更，长内容可能压缩。待人工复核的线索不计入已确认问题。单轮上限为 96 KiB diff、14 次模型调用和 96,000 令牌预算。
+3. 在 Actions 中查看运行状态。如果变更不完整、命中受限路径或疑似密钥、没有可审查新增行、没有成功的 Flash 初审，流程会停止，不发布通过结论。路径和凭据检查无法识别所有敏感信息，请在推送前自行检查。如果 POST 的结果不确定，先检查 PR 上是否已有对应提交的机器人 Review，再按需重新运行。相同提交已有回执时跳过推理和评论。
+
+暂停自动评论可在 Actions 页面停用该工作流。已有的本地扫描 Action 和下面的 GitHub App 服务可独立运行，请避免在同一仓库开启两套自动回写。
+
 ## 命令行与 GitHub Action
 
 ```powershell

@@ -1,0 +1,210 @@
+"""Review one trusted GitHub PR event. Pull request content is data, never a checkout."""
+
+import hashlib
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import time
+
+from evoagent.access import valid_repository
+from evoagent.diff_parser import parse_unified_diff
+from evoagent.github import GitHubClient
+from evoagent.publication import build_review_payload
+from evoagent.review.coverage import coverage
+from evoagent.review.incremental import StalePullRequest, normalize_sha, pull_revision, select_diff
+from evoagent.review.policy import valid_path
+from evoagent.reviewer import HARDCODED_SECRET
+
+from .flash_review import FlashReviewError, MAX_DIFF_BYTES, run_flash_review
+
+
+class ReviewError(RuntimeError):
+    """Only fixed operator messages may be printed in public Actions logs."""
+
+
+def _eligible(pull, repo, number, head):
+    revision = pull_revision(pull)
+    return (
+        revision and revision[1] == head and pull["number"] == number
+        and pull["state"] == "open" and pull.get("draft") is False
+        and pull["base"]["ref"] == "main"
+        and all((pull[ref].get("repo") or {}).get("full_name") == repo for ref in ("head", "base"))
+        and pull["user"]["type"] == "User"
+        and pull["author_association"] in {"OWNER", "MEMBER", "COLLABORATOR"}
+    )
+
+
+def _published(client, repo, number, head, marker):
+    # A human comment quoting the marker must not count as an Actions receipt.
+    for item in client.list_reviews(repo, number):
+        user = item.get("user") or {}
+        if (user.get("login") == "github-actions[bot]" and user.get("id") == 41898282
+                and item.get("state") == "COMMENTED" and item.get("commit_id") == head
+                and (item.get("body") or "").splitlines()[:1] == [marker]):
+            return True
+    return False
+
+
+def _has_credential(text):
+    return (any(HARDCODED_SECRET.search(line) for line in text.splitlines())
+            or re.search(r"-----BEGIN [^\n]*PRIVATE KEY-----|\b(?:sk-|ak-|gh[pousr]_|github_pat_)[a-zA-Z0-9_-]{20,}", text))
+
+
+def _check_diff(diff, totals):
+    if len(diff.encode("utf-8")) > MAX_DIFF_BYTES:
+        raise ReviewError("Diff exceeds the review limit. No data sent.")
+    status = coverage(diff, (), totals=totals)
+    if status["reasons"] or not status["files"] or "\ufffd" in diff:
+        raise ReviewError("Incomplete or invalid GitHub diff. No data sent.")
+    for entry in status["files"]:
+        for path in (entry["path"], entry.get("previous", entry["path"])):
+            name = path.rsplit("/", 1)[-1].lower()
+            if (not valid_path(path) or name == ".env" or name.startswith(".env.")
+                    or name.endswith((".key", ".pem", ".p12", ".pfx", ".jks"))
+                    or name in {"id_rsa", "id_ed25519", "credentials.json", ".npmrc", ".pypirc", ".netrc"}):
+                raise ReviewError("Restricted path in this diff. No data sent.")
+    if _has_credential(diff):
+        raise ReviewError("Possible credential in this diff. No data sent.")
+
+
+def _plain(value, limit=360):
+    """Treat repository and model text as text, not Markdown or notifications."""
+    if _has_credential(str(value or "")):
+        return "（已隐藏可能的凭据）"
+    text = " ".join(str(value or "").split())[:limit]
+    text = text.translate(str.maketrans("@<>[]!`#\\", "＠＜＞［］！｀＃／"))
+    return re.sub(r"(?i)https?://|www\.", "[link] ", text)
+
+
+def _matches_patch(candidate, added):
+    path, line = candidate.get("path"), candidate.get("line")
+    quote = str(candidate.get("evidence") or "").strip().splitlines()
+    return (isinstance(path, str) and type(line) is int and quote and added.get((path, line))
+            and all(added.get((path, line + i)) == text.strip() for i, text in enumerate(quote)))
+
+
+def _payload(report, head, diff, marker):
+    run = report["execution"]
+    stats = run["coverage"]
+    findings = report["findings"]
+    added = {(row.path, row.line): row.content.strip() for row in parse_unified_diff(diff).added_lines}
+    # Do not quote raw evidence in a public thread or expose internal agent traces.
+    notes = []
+    for f in findings[:10]:
+        location = (f["path"], f["line"])
+        if location not in added:
+            continue
+        note = dict(f, title=_plain(f["title"], 140), severity=_plain(f["severity"], 12),
+                    evidence=_plain(f"{f['path']}:{f['line']}", 160), explanation=_plain(f["explanation"]))
+        if f.get("fix"):
+            note["explanation"] += "\n\n建议：" + _plain(f["fix"])
+        notes.append(note)
+    pending = {}
+    confirmed = {(f["path"], f["line"]) for f in findings}
+    for row in run.get("candidates", ()):
+        candidate = row.get("raw") or {}
+        location = (candidate.get("path"), candidate.get("line"))
+        if (row.get("status") == "needs-review" and _matches_patch(candidate, added)
+                and location not in confirmed):
+            clue = _plain(candidate.get("title"), 160)
+            if candidate.get("fix"):
+                clue += "。建议：" + _plain(candidate["fix"], 240)
+            pending.setdefault(location, clue)
+
+    partial = stats["status"] != "complete" or stats["excluded"] or run["failed_model_calls"] or pending
+    summary = [
+        marker, "## DiffLedger · DeepSeek V4 Flash",
+        f"提交 `{head[:12]}` · 已审查 {stats['reviewed']}/{stats['total']} 个文件 · 已确认 {len(findings)} 项",
+    ]
+    if partial:
+        summary.append("**覆盖不完整**，请人工检查未覆盖的变更和待核实项。")
+    elif not findings:
+        summary.append("本次审查范围内未发现可确认的问题。")
+    if len(notes) < len(findings):
+        summary.append(f"其中 {len(notes)} 项可定位到新增行，单次最多展示 10 项。")
+    if pending:
+        summary.append("### 待人工复核（未计入已确认问题）\n" + "\n".join(
+            f"- `{_plain(path, 160)}:{line}` · {title}" for (path, line), title in list(pending.items())[:5]
+        ))
+    tokens = run.get("total_tokens")
+    usage = f"{tokens} tokens" if tokens is not None else "用量不完整"
+    summary.append(f"模型调用 {run['llm_calls']} 次（失败 {run['failed_model_calls']} 次）· {usage}"
+                   "。仅审查 PR 差异，长变更可能压缩，未执行 PR 代码。")
+    payload = build_review_payload({"summary": "\n\n".join(summary), "findings": notes,
+                                    "execution": run}, head, added)
+    payload.pop("summary_findings")
+    return payload
+
+
+def review_pull_request(client, repo, number, head, api_key, engine=run_flash_review):
+    if not valid_repository(repo) or type(number) is not int or number < 1 or not normalize_sha(head):
+        raise ReviewError("Invalid event identity.")
+    pull = client.get_pull_request(repo, number)
+    if not _eligible(pull, repo, number, head):
+        return "skipped"
+    revision = pull_revision(pull)
+    marker = f"<!-- diffledger:flash:v1:{head} -->"
+    if _published(client, repo, number, head, marker):
+        return "already-reviewed"
+    try:
+        diff, scope = select_diff(client, repo, number, revision, None, max_bytes=MAX_DIFF_BYTES)
+    except StalePullRequest:
+        return "stale"
+    if len(scope.get("pr_totals", {})) != 3:
+        raise ReviewError("Missing GitHub change totals.")
+    _check_diff(diff, scope["pr_totals"])
+    report = engine(repo, number, diff, *revision, api_key)
+    run = report["execution"]
+    reviewed = run["revision"]
+    if ((reviewed["base_sha"], reviewed["head_sha"]) != revision
+            or reviewed["diff_sha256"] != hashlib.sha256(diff.encode()).hexdigest()):
+        raise ReviewError("Report does not match the requested changes.")
+    payload = _payload(report, head, diff, marker)
+    print(f"Flash calls={run['llm_calls']} failed={run['failed_model_calls']} "
+          f"coverage={run['coverage']['status']} inline={len(payload['comments'])}")
+    if _published(client, repo, number, head, marker):
+        return "already-reviewed"
+    current = client.get_pull_request(repo, number)
+    if not _eligible(current, repo, number, head) or pull_revision(current) != revision:
+        return "stale"
+    try:
+        client.create_review(repo, number, payload)
+        result = "published"
+    except (RuntimeError, OSError):
+        result = "reconciled"
+    # A lost response can precede the review becoming visible. Only repeat reads.
+    for delay in (0, 1, 2):
+        if delay:
+            time.sleep(delay)
+        if _published(client, repo, number, head, marker):
+            return result
+    raise ReviewError("Unconfirmed review write. Inspect GitHub before rerunning.")
+
+
+def main():
+    # A trusted base controls the workflow. Never interpolate PR fields into a shell command.
+    if os.environ.get("GITHUB_EVENT_NAME") != "pull_request_target":
+        raise ReviewError("Expected a pull_request_target event.")
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    repo = os.environ["GITHUB_REPOSITORY"]
+    if event["repository"]["full_name"] != repo or event["action"] not in {
+        "opened", "reopened", "synchronize", "ready_for_review",
+    }:
+        raise ReviewError("Unrecognized GitHub event.")
+    client = GitHubClient(os.environ["GITHUB_TOKEN"])
+    result = review_pull_request(client, repo, event["number"], event["pull_request"]["head"]["sha"],
+                                 os.environ["DIFFLEDGER_FLASH_KEY"])
+    print(f"DiffLedger PR #{event['number']} status={result}")
+
+
+if __name__ == "__main__":
+    logging.disable(logging.CRITICAL)
+    try:
+        main()
+    except (FlashReviewError, ReviewError) as exc:
+        raise SystemExit(str(exc)) from None
+    except Exception as exc:
+        # GitHub errors may include a response body containing untrusted data.
+        raise SystemExit(f"Review integration failed ({type(exc).__name__}).") from None
