@@ -126,3 +126,63 @@ def parse_unified_diff(diff: str) -> ParsedDiff:
 
     return ParsedDiff(files=files, added_lines=added)
 
+
+
+@dataclass(frozen=True)
+class DiffHunk:
+    index: int
+    path: str
+    header: str
+    lines: tuple[str, ...]
+    old_start: int
+    new_start: int
+
+    @property
+    def content(self) -> str:
+        return "\n".join((self.header, *self.lines))
+
+    @property
+    def added(self) -> int:
+        return sum(line.startswith("+") for line in self.lines)
+
+    @property
+    def deleted(self) -> int:
+        return sum(line.startswith("-") for line in self.lines)
+
+
+def parse_hunks(diff: str) -> list[DiffHunk]:
+    hunks: list[DiffHunk] = []
+    path = ""
+    header = ""
+    lines: list[str] = []
+    old_start = new_start = 0
+
+    def flush() -> None:
+        if header:
+            hunks.append(DiffHunk(
+                len(hunks), path or "unknown", header, tuple(lines), old_start, new_start,
+            ))
+
+    for kind, raw in iter_diff_lines(diff):
+        if kind in {"boundary", "old-file", "new-file"}:
+            flush()
+            header = ""
+            lines = []
+            if kind == "boundary":
+                path = ""
+            elif kind == "new-file":
+                path = file_header_path(raw)
+        elif kind == "hunk":
+            flush()
+            header = raw
+            lines = []
+            match = HUNK_HEADER.match(raw)
+            assert match is not None
+            old_start = int(match.group("old"))
+            new_start = int(match.group("new"))
+        elif kind == "body" and header:
+            lines.append(raw)
+    flush()
+    if not hunks and diff.strip():
+        hunks.append(DiffHunk(0, path or "unknown", "@@ unparsed diff @@", tuple(diff.splitlines()), 0, 0))
+    return hunks

@@ -94,5 +94,5 @@ class ReviewPipeline:
                 "uncertainty": verdict.uncertainty,
             })
         collaboration["falsifier"] = verdicts
-        gated = gate.apply(findings, gate_input, verification=verification)
+        gated = gate.apply(findings, gate_input, verification=verification, diff=worker_diff, sources=sources)
         return findings, collaboration, components, gated

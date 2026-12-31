@@ -1,14 +1,93 @@
 """Deterministic finding and release gates shared by all run modes."""
+import ast
 import re
+from collections import defaultdict
 from dataclasses import dataclass
+from itertools import chain
+from textwrap import dedent
 from typing import Any, Dict, Iterable, List
 
-from .diff_parser import ParsedDiff
+from .diff_parser import ParsedDiff, parse_hunks
 from .models import Finding, Severity
 from .review.falsifier import EvidenceFalsifier
 
 
-def _anchored_chain(finding, locations):
+def _patch_sources(paths, diff, locations):
+    """Reconstruct each hunk's new side, keeping the original line coordinates."""
+    if diff:
+        for hunk in parse_hunks(diff):
+            if hunk.path in paths:
+                lines = (row[1:] for row in hunk.lines if row.startswith((" ", "+")))
+                yield hunk.path, hunk.new_start, "\n".join(lines)
+        return
+
+    # Direct gate callers may only have ParsedDiff. Never join across an omitted line.
+    for path, line in locations:
+        if path not in paths or (path, line - 1) in locations:
+            continue
+        rows = []
+        while (path, line + len(rows)) in locations:
+            rows.append(locations[path, line + len(rows)])
+        yield path, line, "\n".join(rows)
+
+
+def _python_calls(paths, locations, diff, sources):
+    """Index real calls, not text resembling calls in comments, literals or declarations."""
+    calls = defaultdict(set)
+    available = paths.intersection(sources)
+    fragments = _patch_sources(paths - available, diff, locations) if paths - available else ()
+    whole_files = ((path, 1, sources[path]) for path in available)
+    for path, start, text in chain(whole_files, fragments):
+        if path not in available:
+            text = dedent(text)
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError, RecursionError):
+            # An incomplete fragment cannot prove a high-risk finding on its own.
+            continue
+        lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            target = node.func
+            offset = (target.end_lineno or target.lineno) - 1
+            line = start + offset
+            changed = locations.get((path, line))
+            if changed is None or changed.strip() != lines[offset].strip():
+                continue
+            # AST columns are UTF-8 byte offsets. Drop the indentation removed from the quote.
+            indent = len(lines[offset]) - len(lines[offset].lstrip())
+            end = target.end_col_offset - indent
+            if isinstance(target, ast.Attribute):
+                calls[path, line, target.attr].add(end)
+                parts = []
+                while isinstance(target, ast.Attribute):
+                    parts.append(target.attr)
+                    target = target.value
+                if isinstance(target, ast.Name):
+                    calls[path, line, ".".join([target.id, *reversed(parts)])].add(end)
+            elif isinstance(target, ast.Name):
+                calls[path, line, target.id].add(end)
+    return calls
+
+
+def _quotes_callee(evidence, source, symbol, ends):
+    """The excerpt itself must include the called name, even when a line repeats it."""
+    quote = evidence.strip().partition("\n")[0].strip().encode()
+    line = source.strip().encode()
+    width = len(symbol.rsplit(".", 1)[-1].encode())
+    if len(quote) < width:
+        return False
+    # Limit each search to occurrences covering the whole terminal identifier.
+    for end in ends:
+        first = max(0, end - len(quote))
+        last = end - width
+        if line.find(quote, first, last + len(quote)) != -1:
+            return True
+    return False
+
+
+def _anchored_chain(finding, locations, python_calls):
     """Only count call sites whose claimed symbols are visible in the patch."""
     anchored = False
     for entry in finding.call_chain:
@@ -19,11 +98,15 @@ def _anchored_chain(finding, locations):
             return False
         if not all(part.isidentifier() for part in symbol.split(".")):
             return False
+        anchor = (path, line) == (finding.path, finding.line)
         source = locations.get((path, line), "")
-        if not re.search(r"(?<!\w)" + re.escape(symbol) + r"\s*\(", source):
+        if path.lower().endswith((".py", ".pyi")):
+            ends = python_calls.get((path, line, symbol))
+            if not ends or (anchor and not _quotes_callee(finding.evidence, source, symbol, ends)):
+                return False
+        elif not re.search(r"(?<!\w)" + re.escape(symbol) + r"\s*\(", source):
             return False
-        if (path, line) == (finding.path, finding.line):
-            anchored = True
+        anchored |= anchor
     return anchored
 
 
@@ -43,11 +126,19 @@ class FindingGate:
     def __init__(self, minimum_confidence: float = 0.55):
         self.minimum_confidence = minimum_confidence
 
-    def apply(self, findings: Iterable[Finding], parsed: ParsedDiff, *, verification=None) -> GateResult:
+    def apply(
+        self, findings: Iterable[Finding], parsed: ParsedDiff, *, verification=None, diff="", sources=None,
+    ) -> GateResult:
+        findings = list(findings)
         if verification is None:
-            findings = list(findings)
             verification = EvidenceFalsifier().verify_many(findings, parsed)
         valid_locations = {(item.path, item.line): item.content for item in parsed.added_lines}
+        python_paths = {
+            path for finding in findings if finding.severity in {Severity.CRITICAL, Severity.HIGH}
+            for site in finding.call_chain if isinstance(site, dict)
+            if isinstance(path := site.get("path"), str) and path.lower().endswith((".py", ".pyi"))
+        }
+        python_calls = _python_calls(python_paths.intersection(parsed.files), valid_locations, diff, sources or {})
         accepted, rejected = [], []
         counters = {"format": 0, "evidence": 0, "confidence": 0, "release": 0}
         for finding, verdict in zip(findings, verification, strict=True):
@@ -71,7 +162,7 @@ class FindingGate:
                 reasons.append("falsifier: " + verdict.reason)
                 counters["evidence"] += 1
             elif finding.severity in {Severity.CRITICAL, Severity.HIGH} and not (
-                strong_refs or _anchored_chain(finding, valid_locations)
+                strong_refs or _anchored_chain(finding, valid_locations, python_calls)
             ):
                 reasons.append(
                     "evidence gate: high-risk finding requires AST/scanner/call-chain evidence"
