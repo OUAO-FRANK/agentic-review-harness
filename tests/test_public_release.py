@@ -24,7 +24,11 @@ class PublicReleaseTests(unittest.TestCase):
         self.assertIn("合成 fixture", readme)
         self.assertIn("不代表真实生产 PR", readme)
         self.assertIn("EVOAGENT_*", readme)
-        self.assertIn("上游仓库、版本和许可证尚待核实", readme)
+
+    def test_provenance_records_the_import_and_license_status(self):
+        provenance = (ROOT / "docs/provenance.md").read_text(encoding="utf-8")
+        self.assertIn("/commit/165c031", provenance)
+        self.assertIn("许可证和授权范围", provenance)
 
     def test_operator_examples_load_with_the_runtime_contract(self):
         from evoagent.review.policy import Policies
