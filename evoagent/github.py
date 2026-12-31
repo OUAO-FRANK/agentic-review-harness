@@ -115,6 +115,10 @@ class GitHubClient:
             payload, retry=False,
         )
 
+    def update_review(self, repository: str, number: int, review_id: int, body: str) -> dict:
+        url = f"https://api.github.com/repos/{repository}/pulls/{number}/reviews/{review_id}"
+        return self._request("PUT", url, {"body": body}, retry=False)
+
     def reply_to_comment(self, repository, number, comment_id, body):
         url = f"https://api.github.com/repos/{repository}/pulls/{number}/comments/{comment_id}/replies"
         return self._request("POST", url, {"body": body}, retry=False)

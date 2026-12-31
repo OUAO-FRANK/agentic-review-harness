@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 from evoagent.config import Settings
 from evoagent.diff_parser import parse_unified_diff
+from evoagent.llm import ModelRequestError
 from evoagent.review.planner import ChangePlanner
 from evoagent.service import ReviewService
 
@@ -17,6 +18,13 @@ MAX_DIFF_BYTES = 96 * 1024
 
 class FlashReviewError(RuntimeError):
     """A safe status for the caller. Provider payloads must stay private."""
+
+
+class FlashUnavailable(FlashReviewError):
+    """Only provider failures may switch to a provisional static review."""
+
+    def __init__(self, reason):
+        super().__init__(f"Flash unavailable ({reason}).")
 
 
 def _settings(directory: Path, api_key: str) -> Settings:
@@ -86,6 +94,9 @@ def run_flash_review(
         report = task["report"]
         _require_flash_worker(report)
         return report
+    except ModelRequestError as exc:
+        reason = f"HTTP {exc.status}" if exc.status is not None else exc.kind
+        raise FlashUnavailable(reason) from None
     except FlashReviewError:
         raise
     except Exception:

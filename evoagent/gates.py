@@ -1,6 +1,9 @@
 """Deterministic finding and release gates shared by all run modes."""
 import ast
+import hashlib
+import json
 import re
+import time
 from collections import defaultdict
 from dataclasses import dataclass
 from itertools import chain
@@ -116,6 +119,39 @@ def scanner_matches(findings, parsed, diff, sources):
             if rule:
                 matches.add((path, start + node.lineno - 1, rule))
     return matches
+
+
+def attach_scanner_evidence(
+    findings: List[Finding], parsed: ParsedDiff, diff, sources, *, ledger=None,
+) -> int:
+    matches = scanner_matches(findings, parsed, diff, sources)
+    scans = 0
+    for finding in findings:
+        if finding.severity not in {Severity.CRITICAL, Severity.HIGH} or not finding.path.endswith(".py"):
+            continue
+        started = time.monotonic()
+        supported = (finding.path, finding.line, finding.rule_id) in matches
+        payload = {
+            "path": finding.path, "line": finding.line,
+            "rule_id": finding.rule_id, "matched_rule": supported,
+        }
+        if ledger is not None:
+            ledger.record_tool(
+                "agentic-scanner", "diff-ast-analyze",
+                {"path": finding.path, "line": finding.line}, supported,
+                int((time.monotonic() - started) * 1000), payload,
+                "" if supported else "no matching AST evidence",
+            )
+        scans += 1
+        if supported:
+            rendered = json.dumps(payload, sort_keys=True)
+            finding.evidence_refs.append({
+                "evidence_id": "diff-ast:%s" % hashlib.sha256(
+                    rendered.encode("utf-8")
+                ).hexdigest()[:16],
+                "tool": "diff-ast-analyze", **payload,
+            })
+    return scans
 
 
 def _quotes_callee(evidence, source, symbol, ends):

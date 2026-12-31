@@ -1,0 +1,139 @@
+"""Offline delivery and recovery using GitHub review receipts."""
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from diffledger.flash_review import FlashUnavailable
+from diffledger.github_review import ReviewError, review_pull_request
+from evoagent.github import GitHubClient
+from test_github_flash_review import DIFF, HEAD, REPO, pull, report
+
+
+FLASH = f"<!-- diffledger:flash:v1:{HEAD} -->"
+STATIC = f"<!-- diffledger:static:v1:{HEAD} -->"
+
+
+def receipt(marker=STATIC, review_id=71):
+    return {"id": review_id, "state": "COMMENTED", "commit_id": HEAD, "body": marker + "\nSummary",
+            "user": {"login": "github-actions[bot]", "id": 41898282}}
+
+
+class FlashReceiptTests(TestCase):
+    def setUp(self):
+        self.enterContext(patch("diffledger.github_review.time.sleep"))
+        self.client = Mock(spec=GitHubClient)
+        self.client.compare_commits.return_value = {}
+        self.client.get_pull_request.return_value = pull()
+        self.client.fetch_diff.return_value = DIFF
+        self.receipts = []
+        self.client.list_reviews.return_value = self.receipts
+        self.engine = Mock(return_value=report())
+
+    def review(self):
+        return review_pull_request(self.client, REPO, 9, HEAD, "fixture", self.engine)
+
+    def test_static_receipt_survives_retry_then_upgrades_once(self):
+        def post(repo, number, payload):
+            self.assertEqual([], payload["comments"])
+            self.assertEqual(STATIC, payload["body"].splitlines()[0])
+            self.receipts.append(dict(receipt(), body=payload["body"]))
+            raise TimeoutError()
+
+        def update(repo, number, review_id, body):
+            self.assertEqual((REPO, 9, 71), (repo, number, review_id))
+            self.assertEqual(FLASH, body.splitlines()[0])
+            self.assertIn("bill.py:1", body)
+            self.assertIn("Bad value", body)
+            self.assertNotIn("do-not-quote-secret", body)
+            self.receipts[0]["body"] = body
+            return self.receipts[0]
+
+        self.client.create_review.side_effect = post
+        self.client.update_review.side_effect = update
+        self.engine.side_effect = [FlashUnavailable("network"), FlashUnavailable("network"), report()]
+        self.assertEqual("reconciled", self.review())
+        self.assertEqual("already-static", self.review())
+        self.assertEqual("updated", self.review())
+        self.assertEqual("already-reviewed", self.review())
+        self.assertEqual(3, self.engine.call_count)
+        self.client.create_review.assert_called_once()
+        self.client.update_review.assert_called_once()
+
+    def test_upgrade_requires_the_same_receipt_even_after_a_lost_response(self):
+        old = [receipt()]
+        self.client.list_reviews.side_effect = [old, old, old, [receipt(FLASH)]]
+        self.client.update_review.side_effect = TimeoutError()
+        self.assertEqual("reconciled", self.review())
+        self.client.update_review.assert_called_once()
+        self.client.create_review.assert_not_called()
+
+    def test_upgrade_is_never_blindly_repeated_or_confirmed_by_another_id(self):
+        old = [receipt()]
+        self.client.list_reviews.side_effect = [old, old] + [[receipt(FLASH, 72)]] * 3
+        self.client.update_review.side_effect = TimeoutError()
+        with self.assertRaises(ReviewError):
+            self.review()
+        self.client.update_review.assert_called_once()
+        self.client.create_review.assert_not_called()
+
+    def test_concurrent_success_wins_even_if_our_model_was_unavailable(self):
+        self.client.list_reviews.side_effect = [[receipt()], [receipt(FLASH)]]
+        self.engine.side_effect = FlashUnavailable("network")
+        self.assertEqual("already-reviewed", self.review())
+        self.client.update_review.assert_not_called()
+        self.client.create_review.assert_not_called()
+
+    def test_version_is_rechecked_after_paginating_receipts(self):
+        def paginate(*args):
+            if self.client.list_reviews.call_count == 2:
+                self.client.get_pull_request.return_value["head"]["sha"] = "d" * 40
+            return [receipt()]
+
+        self.client.list_reviews.side_effect = paginate
+        self.assertEqual("stale", self.review())
+        self.client.update_review.assert_not_called()
+        self.client.create_review.assert_not_called()
+
+    def test_post_cannot_be_confirmed_by_a_different_receipt(self):
+        self.client.list_reviews.side_effect = [[], []] + [[receipt(FLASH, 72)]] * 3
+        self.client.create_review.return_value = receipt(FLASH, 71)
+        with self.assertRaises(ReviewError):
+            self.review()
+        self.client.create_review.assert_called_once()
+        self.client.update_review.assert_not_called()
+
+    def test_changed_or_ambiguous_static_receipt_blocks_writes(self):
+        for current in ([], [receipt(review_id=72)], [receipt(), receipt(review_id=72)]):
+            with self.subTest(current=current):
+                self.client.list_reviews.side_effect = [[receipt()], current]
+                with self.assertRaises(ReviewError):
+                    self.review()
+        self.client.update_review.assert_not_called()
+        self.client.create_review.assert_not_called()
+
+    def test_untrusted_marks_are_never_edit_targets(self):
+        self.receipts.extend([
+            dict(receipt(), user={"login": "github-actions[bot]", "id": 1}),
+            dict(receipt(), user={"login": "someone", "id": 41898282}),
+            dict(receipt(), commit_id="c" * 40),
+            dict(receipt(), body="quoted\n" + STATIC),
+            dict(receipt(), state="PENDING"),
+        ])
+        self.client.create_review.side_effect = lambda *args: self.receipts.append(receipt(FLASH, 73))
+        self.assertEqual("published", self.review())
+        self.client.create_review.assert_called_once()
+        self.client.update_review.assert_not_called()
+
+    def test_invalid_review_ids_fail_closed(self):
+        for bad_id in (None, True, 0, -1, "71"):
+            with self.subTest(review_id=bad_id), self.assertRaises(ReviewError):
+                self.receipts[:] = [receipt(review_id=bad_id)]
+                self.review()
+        self.client.update_review.assert_not_called()
+        self.client.create_review.assert_not_called()
+
+    def test_client_updates_the_review_body_with_one_put(self):
+        client = GitHubClient("fixture")
+        with patch.object(client, "_request") as request:
+            client.update_review(REPO, 9, 71, "body")
+        request.assert_called_once_with("PUT", f"https://api.github.com/repos/{REPO}/pulls/9/reviews/71",
+                                        {"body": "body"}, retry=False)

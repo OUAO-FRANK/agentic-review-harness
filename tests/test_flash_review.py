@@ -122,6 +122,64 @@ class FlashReviewTests(unittest.TestCase):
                 review(**args)
         self.send.assert_not_called()
 
+    def test_rejected_account_request_is_not_replayed_or_echoed(self):
+        from urllib.error import HTTPError
+
+        for status in (401, 402, 403, 422):
+            with self.subTest(status=status):
+                self.send.reset_mock()
+                self.send.side_effect = HTTPError("private-url", status, "private-reason", {}, io.BytesIO(b"private-body"))
+                key = "private-fixture"
+                try:
+                    review(key=key)
+                except FlashReviewError as exc:
+                    self.assertEqual(1, self.send.call_count)
+                    self.assertEqual("Flash unavailable (HTTP %d)." % status, str(exc))
+                    self.assertNotIn("private-", traceback.format_exc())
+                else:
+                    self.fail("A rejected provider request cannot produce a Flash report")
+
+    def test_worker_rejection_preserves_the_provider_status(self):
+        from urllib.error import HTTPError
+
+        def reject_worker(request, timeout):
+            if self.send.call_count == 1:
+                return response(request, timeout)
+            raise HTTPError("private", 402, "private", {}, None)
+
+        self.send.side_effect = reject_worker
+        with self.assertRaisesRegex(FlashReviewError, "HTTP 402"):
+            review()
+        self.assertEqual(2, self.send.call_count)
+
+    def test_transient_unavailability_still_allows_a_verified_retry(self):
+        from urllib.error import HTTPError
+
+        def transient(request, timeout):
+            if self.send.call_count == 1:
+                raise HTTPError("private", 503, "private", {}, None)
+            return response(request, timeout)
+
+        self.send.side_effect = transient
+        result = review()
+        self.assertEqual("agentic", result["run_mode"]["effective"])
+        self.assertGreater(self.send.call_count, 2)
+
+    def test_exhausted_failures_have_safe_diagnostics(self):
+        from urllib.error import HTTPError
+
+        for failure, expected in (
+            (HTTPError("private", 429, "private", {}, None), "HTTP 429"),
+            (TimeoutError("private"), "network"),
+            (lambda *a, **kw: io.BytesIO(b"private-content"), "response"),
+        ):
+            with self.subTest(expected=expected):
+                self.send.side_effect = failure
+                with self.assertRaises(FlashReviewError) as caught:
+                    review()
+                self.assertIn(expected, str(caught.exception))
+                self.assertNotIn("private", str(caught.exception))
+
     def test_provider_errors_never_expose_key_or_diff(self):
         self.send.side_effect = RuntimeError("fixture " + DIFF)
         try:
