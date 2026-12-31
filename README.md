@@ -138,7 +138,3 @@ python -m compileall -q diffledger evoagent scripts tests
 ```
 
 [调用链回归](tests/test_call_flow.py)验证了返回值如何到达断言，[复核测试](tests/test_candidate_policy.py)覆盖了空返工、投票冲突和无关工具证据。历史规则基线使用合成 fixture，不代表真实生产 PR 的召回率或误报水平。详见[验证方法与历史结果](docs/validation/README.md)。
-
-## 来源与许可
-
-本项目从一份已有代码快照继续开发。上游仓库、版本和许可证尚待核实。请在复用或分发前阅读[来源说明](docs/provenance.md)和[导入记录](https://github.com/OUAO-FRANK/agentic-review-harness/commit/165c031)。
