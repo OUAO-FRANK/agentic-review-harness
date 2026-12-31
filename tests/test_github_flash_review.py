@@ -85,15 +85,33 @@ class ReviewTest(TestCase):
         self.assertEqual(2, self.engine.call_count)
 
     def test_untrusted_fork_draft_closed_bot_or_stale_event_makes_no_paid_call(self):
-        for field, value in [("draft", True), ("state", "closed"), ("author_association", "NONE"),
-                             ("user", {"type": "Bot"}), ("head", {"repo": {"full_name": "other/fork"}, "sha": HEAD}),
-                             ("base", {**pull()["base"], "ref": "other"}),
-                             ("head", {**pull()["head"], "sha": "c" * 40})]:
+        for field, value in [
+            ("draft", True), ("state", "closed"), ("number", 10),
+            ("author_association", "NONE"), ("author_association", "CONTRIBUTOR"),
+            ("user", {"type": "Bot"}),
+            ("head", {"repo": {"full_name": "other/fork"}, "sha": HEAD}),
+            ("head", {"repo": None, "sha": HEAD}),
+            ("base", {**pull()["base"], "ref": "other"}),
+            ("base", {**pull()["base"], "repo": {"full_name": "other/repo"}}),
+            ("head", {**pull()["head"], "sha": "c" * 40}),
+        ]:
             with self.subTest(field=field):
                 self.client.get_pull_request.return_value = {**pull(), field: value}
                 self.assertEqual("skipped", self.run_review())
         self.client.fetch_diff.assert_not_called()
         self.engine.assert_not_called()
+        self.client.create_review.assert_not_called()
+
+    def test_lost_collaborator_access_during_inference_prevents_publication(self):
+        self.client.get_pull_request.return_value["author_association"] = "COLLABORATOR"
+
+        def revoke_access(*args):
+            self.client.get_pull_request.return_value = {**pull(), "author_association": "CONTRIBUTOR"}
+            return report()
+
+        self.engine.side_effect = revoke_access
+        self.assertEqual("stale", self.run_review())
+        self.engine.assert_called_once()
         self.client.create_review.assert_not_called()
 
     def test_new_commit_during_inference_discards_old_review(self):
