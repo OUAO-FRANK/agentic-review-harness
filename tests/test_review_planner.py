@@ -144,6 +144,34 @@ class ReviewPlannerTests(unittest.TestCase):
         self.assertEqual(64, groups[0].token_budget)
         self.assertGreater(groups[0].estimated_tokens, groups[0].token_budget)
 
+    def test_call_target_preserves_pairs_and_never_overrides_hard_limits(self):
+        paths = ["lib/a.py", "tests/test_a.py", "api/b.py", "other/c.py", "d/e.py", "vendor/f.py"]
+        change = change_for(paths)
+        planner = ChangePlanner(max_files=3, max_tokens=96)
+        self.assertEqual(planner.plan(change), planner.plan(change, target_groups=10))
+        groups = planner.plan(change, target_groups=1)
+        self.assertGreater(len(groups), 1)
+        self.assertCountEqual([p for g in groups for p in g.paths], paths[:-1])
+        self.assertTrue(any({"lib/a.py", "tests/test_a.py"}.issubset(g.paths) for g in groups))
+        self.assertTrue(all(len(g.paths) <= 3 and g.estimated_tokens <= 96 for g in groups))
+        self.assertEqual(groups, planner.plan(change_for(reversed(paths)), target_groups=1))
+        huge = planner.plan(change_for(paths, added_lines=8), target_groups=1)
+        self.assertTrue(all(g.reason == "oversized-file" and len(g.paths) == 1 for g in huge))
+
+    def test_large_removals_count_towards_group_size_even_with_few_additions(self):
+        paths = [f"{module}/{name}.py" for module in "abc" for name in "xy"]
+        change = change_for(paths)
+        costs = {"a/x.py": 190, "a/y.py": 180}
+        groups = ChangePlanner(max_tokens=300).plan(change, target_groups=2, patch_tokens=costs)
+        self.assertEqual(len(groups), 2)
+        self.assertTrue(all(len(set(group.paths) & set(costs)) == 1 for group in groups))
+        self.assertEqual(sum(g.estimated_tokens for g in groups), 370 + 4 * 32)
+
+    def test_oversized_singleton_counts_against_the_call_target(self):
+        change = change_for(["a/x.py", "b/y.py", "c/z.py"])
+        groups = ChangePlanner(max_tokens=100).plan(change, target_groups=2, patch_tokens={"a/x.py": 101})
+        self.assertEqual([group.paths for group in groups], [("a/x.py",), ("b/y.py", "c/z.py")])
+
     def test_planner_rejects_invalid_limits(self):
         with self.assertRaises(ValueError):
             ChangePlanner(max_files=0)

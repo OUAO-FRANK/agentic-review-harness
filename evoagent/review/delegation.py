@@ -84,6 +84,11 @@ def _scope_assignments(assignments, groups, worker_roles, available_skills, requ
             selected = _worker_assignments(
                 None, worker_roles, scope.group.paths, available_skills, requested_skills,
             )
+        # A partial lead plan must not leave newly grouped paths unassigned.
+        assigned = {path for item in selected for path in item["files"]}
+        missing = [path for path in scope.group.paths if path not in assigned]
+        for item in selected:
+            item["files"].extend(missing)
         values.extend(
             dict(item, assignment_id=f"{group_id}:{item['assignment_id']}", group_id=group_id)
             for item in selected

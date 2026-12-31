@@ -71,6 +71,16 @@ class FlashReviewTests(unittest.TestCase):
         self.assertEqual(execution["failed_model_calls"], 0)
         self.assertNotIn("fixture", json.dumps(report))
 
+    def test_many_small_modules_leave_room_for_final_review_under_the_existing_cap(self):
+        diff = "".join(DIFF.replace("orders.py", f"module{i}/orders.py") for i in range(23))
+        report = review(diff)
+        run = report["execution"]
+        self.assertEqual(run["coverage"]["reasons"], [])
+        self.assertEqual(run["coverage"]["reviewed"], 23)
+        self.assertLessEqual(self.send.call_count, 14)
+        self.assertEqual(run["model_call_log"][-1]["role"], "lead")
+        self.assertIn("critic", {call["role"] for call in run["model_call_log"]})
+
     def test_partial_coverage_is_not_presented_as_clean(self):
         deleted = "--- a/old.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-removed = 3\n"
         report = review(DIFF + deleted)
