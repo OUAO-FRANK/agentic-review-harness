@@ -315,6 +315,7 @@ class IncrementalReviewTests(unittest.TestCase):
         report = self.interrupted_review({
             "app/code.py": "value = eval(payload)",
             "logs/view.py": "note = 'eval(payload)'",
+            "web/view.py": "panel = render(shell=True)",
             "vendor/copy.py": "value = eval(payload)",
         }, calls=2)
         self.assertEqual([], report["files_reviewed"])
@@ -322,7 +323,7 @@ class IncrementalReviewTests(unittest.TestCase):
         self.assertEqual(("app/code.py", "SEC-EVAL"), (finding["path"], finding["rule_id"]))
         self.assertTrue(finding["gate"]["passed"])
         pending, = report["execution"]["candidates"]
-        self.assertEqual("logs/view.py", pending["raw"]["path"])
+        self.assertEqual("web/view.py", pending["raw"]["path"])
         self.assertEqual("needs-review", pending["status"])
 
     def test_interruption_cannot_bypass_the_normal_confidence_gate(self):

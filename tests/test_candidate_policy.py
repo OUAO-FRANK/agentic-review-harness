@@ -82,6 +82,47 @@ class CandidatePolicyTests(unittest.TestCase):
             with self.subTest(text=text):
                 report = self.review(Jury(selection=[0]), DIFF.replace("x = 2", text))
                 self.assertFalse(report.findings)
+                self.assertEqual([], report.execution["candidates"])
+
+    def test_python_literals_do_not_hide_a_real_call_on_the_same_line(self):
+        from evoagent.reviewer import LocalRuleReviewer, SecurityRuleReviewer
+
+        cases = [
+            ('"app/code.py": "value = eval(payload)",', False),
+            ('text = r"exec(text)"  # eval(x)', False),
+            ('text = "eval(x)" + "exec(x)"', False),
+            ('label = "使用 eval(x)" + str(eval(payload))', True),
+            ('value = eval("eval(x)")', True),
+            ('value = f"{eval(payload)}"', True),
+            ('value = eval(', True),
+        ]
+        for text, expected in cases:
+            diff = DIFF.replace("x = 2", text)
+            for scanner in (LocalRuleReviewer(), SecurityRuleReviewer()):
+                with self.subTest(text=text, scanner=scanner.name):
+                    hits = scanner.review(diff, parse_unified_diff(diff))
+                    self.assertEqual(["SEC-EVAL"] if expected else [], [hit.rule_id for hit in hits])
+
+    def test_quoted_patterns_and_other_languages_keep_their_own_semantics(self):
+        from evoagent.reviewer import LocalRuleReviewer, ReliabilityRuleReviewer
+
+        for text, rule in [
+            ("# run(command, shell=True)", None),
+            ("note = 'print(value)'", None),
+            ('note = "db.execute(f\'SELECT {name}\')"', None),
+            ("run(command, shell=True)", "SEC-SUBPROCESS-SHELL"),
+            ("db.execute(f'SELECT {name}')", "SEC-SQL-CONCAT"),
+            ('print("done")', "REL-DEBUG-PRINT"),
+        ]:
+            with self.subTest(text=text):
+                diff = DIFF.replace("x = 2", text)
+                parsed = parse_unified_diff(diff)
+                hits = LocalRuleReviewer().review(diff, parsed)
+                self.assertEqual([rule] if rule else [], [f.rule_id for f in hits])
+                self.assertEqual(rule == "REL-DEBUG-PRINT", bool(ReliabilityRuleReviewer().review(diff, parsed)))
+        js = DIFF.replace("a.py", "a.js").replace("x = 2", "const result = eval(data)")
+        hit, = LocalRuleReviewer().review(js, parse_unified_diff(js))
+        self.assertEqual("SEC-EVAL", hit.rule_id)
 
     def test_critic_disagreement_or_conflicting_votes_cannot_auto_publish_a_weak_claim(self):
         vote = dict(finding_index=0, accepted=False, objections=["no proof"])
