@@ -64,7 +64,12 @@ class LoopbackReviews:
         self.crash = crash
 
     def get_pull_request(self, repository, number):
-        return {"base": {"sha": "a" * 40}, "head": {"sha": "b" * 40}}
+        return {
+            "number": number, "state": "open", "draft": False, "user": {"type": "User"},
+            "author_association": "OWNER",
+            "base": {"sha": "a" * 40, "ref": "main", "repo": {"full_name": repository}},
+            "head": {"sha": "b" * 40, "repo": {"full_name": repository}},
+        }
 
     def fetch_diff(self, url):
         return DIFF

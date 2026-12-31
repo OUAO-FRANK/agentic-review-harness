@@ -78,7 +78,8 @@ class PublicationWorker:
                 return
             client = self.client_for_installation(job["installation_id"])
             confirmed = self.outbox.confirmed_markers(repository, number, task["tenant_id"])
-            payload = prepare_review(client, repository, number, task["report"], diff, confirmed)
+            payload = prepare_review(client, repository, number, task["report"], diff, confirmed,
+                                     webhook_revision=task["input"].get("github_revision"))
         except Exception as exc:
             self._retry(job, "Preparing GitHub review: " + type(exc).__name__)
             return
@@ -86,6 +87,10 @@ class PublicationWorker:
             self.outbox.finish(job, "SKIPPED")
             return
         markers = publication_markers(payload)
+        payload.pop("summary_findings")
+        if self.outbox.uncertain(repository, number, payload["commit_id"], task["tenant_id"]):
+            self.outbox.finish(job, "SKIPPED", error="An earlier review for this commit has no receipt")
+            return
         if set(markers) <= confirmed:
             self.outbox.finish(job, "SKIPPED")
             return
@@ -93,7 +98,7 @@ class PublicationWorker:
         payload["body"] = receipt + "\n" + payload["body"]
         for comment in payload["comments"]:
             comment["body"] += f"\n\n<!-- diffledger-run:{task_id} -->"
-        if not self.outbox.begin_send(job, self.clock(), self.lease_seconds, receipt, markers):
+        if not self.outbox.begin_send(job, self.clock(), self.lease_seconds, receipt, markers, payload["commit_id"]):
             return
         try:
             client.create_review(repository, number, payload)
@@ -122,7 +127,10 @@ class PublicationWorker:
 
     def _await_receipt(self, job, error):
         # The write may have succeeded even if a lookup cannot see it yet.
-        self.outbox.finish(job, "SENDING", self.clock() + _RECONCILE_DELAY, error)
+        if job["receipt_checks"] >= self.max_attempts:
+            self.outbox.finish(job, "UNCERTAIN", error=error)
+        else:
+            self.outbox.finish(job, "SENDING", self.clock() + _RECONCILE_DELAY, error)
 
     def _retry(self, job, error, minimum_delay=0):
         attempts = job["attempts"]

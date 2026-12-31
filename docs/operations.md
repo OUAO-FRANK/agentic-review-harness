@@ -136,7 +136,9 @@ Git 快照每一侧最多读取 1,000 个普通文件、合计 8 MiB、每文件
 - **Check**　同时设置 `allow_checks=true` 并授予 [Checks 写权限](https://docs.github.com/en/rest/checks/runs)。服务为符合条件、有 head 的 GitHub 审查记录单独的 Check 投递意图。可在任务的 `updates` 中查看进度。
 - **行内回复**　显式启用 `allow_comments=true`，提供 App slug，订阅 `pull_request_review_comment` 事件。仓库所有者、成员或协作者可在机器人行内评论下[直接回复](https://docs.github.com/en/rest/pulls/comments) `/diffledger explain`、`/diffledger false-positive` 或 `/diffledger recheck`。指令与原始评论、版本和事件身份绑定。
 
-报告和回写意图在同一数据库事务中保存。网络超时且无法确定写入结果时，发布器先核对远端回执。持续处于 `SENDING`、`sending` 或不确定状态的记录需要按 PR、版本、任务和回执逐一核实。不要直接清空记录或手工重复发送。服务和远端之间没有跨系统事务，无法绝对保证网络故障下的单次投递。
+报告和回写意图在同一数据库事务中保存。写入超时后，发布器只查询远端回执，重启后继续累计查询次数。查询次数达到上限仍无法确认时，状态转为 `UNCERTAIN`。同一租户、仓库和 PR 下该提交的后续发布会跳过，新提交可以继续处理。升级前的记录从原任务恢复提交版本，版本也无法判明时保留阻断。
+
+排查 `SENDING`、`sending` 或不确定状态时，按 PR、提交、任务和回执核实远端结果。不要直接清空记录或手工重复发送。服务和远端之间没有跨系统事务，无法绝对保证网络故障下的单次投递。
 
 ## 模型与策略灰度
 

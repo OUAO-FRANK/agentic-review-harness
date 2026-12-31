@@ -91,7 +91,8 @@ class TaskQueue:
     def submit(self, payload: dict[str, Any], message_id: str = "") -> str:
         envelope = {
             "message_id": message_id or str(payload.get("task_id") or uuid.uuid4()),
-            "attempt": 0,
+            # A new notification after lease expiry continues the same execution.
+            "attempt": payload.get("execution_attempts", 0),
             "payload": payload,
             "submitted_at": time.time(),
         }

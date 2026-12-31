@@ -19,6 +19,24 @@ def pull_revision(pull):
     return refs if all(refs) else None
 
 
+def eligible_pull(pull, repository, number, head=None):
+    """Require a pinned, open PR by a trusted person in the same repository."""
+    revision = pull_revision(pull)
+    return (
+        revision is not None and (head is None or revision[1] == head)
+        and pull.get("number") == number and pull.get("state") == "open"
+        and pull.get("draft") is False and pull["base"].get("ref") == "main"
+        and all(str((pull[ref].get("repo") or {}).get("full_name", "")).lower() == repository.lower()
+                for ref in ("head", "base"))
+        and (pull.get("user") or {}).get("type") == "User"
+        and pull.get("author_association") in {"OWNER", "MEMBER", "COLLABORATOR"}
+    )
+
+
+def matches_webhook(pull, repository, number, revision):
+    return pull_revision(pull) == tuple(revision) and eligible_pull(pull, repository, number)
+
+
 def revision_task_id(tenant, repository, number, revision):
     key = json.dumps([tenant, repository.lower(), number, *revision], separators=(",", ":"))
     return str(uuid.uuid5(uuid.NAMESPACE_URL, "diffledger:github-review:" + key))
@@ -33,6 +51,8 @@ def select_diff(client, repository, number, revision, anchor, max_bytes, *, befo
         pull = client.get_pull_request(repository, number)
         if pull_revision(pull) != revision:
             raise StalePullRequest("PR base or head moved before its review diff was captured")
+        if not eligible_pull(pull, repository, number):
+            raise StalePullRequest("PR is no longer eligible for review")
         return pull
 
     check_revision()

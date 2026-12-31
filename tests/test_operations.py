@@ -83,6 +83,77 @@ class OperationsTests(unittest.TestCase):
         self.assertEqual(service.store.dispatch.get(task_id)["status"], "sent")
         self.assertFalse(service.replay_delivery("alpha", task_id))
 
+    def test_resume_records_intent_when_the_only_slot_is_busy(self):
+        service = ReviewService(local_settings(self.root, review_engine="local", tenant_concurrency=1))
+        self.addCleanup(service.close)
+        service.queue.submit = Mock()
+        diff = "--- a/y\n+++ b/y\n@@ -1 +1 @@\n-a\n+b\n"
+        task_id = service.enqueue_review("a/b", diff)["task_id"]
+        old = service.queue.submit.call_args.args[0]
+        service._on_dead_letter(old, "failed")
+        busy = service.enqueue_review("a/b", diff)["task_id"]
+        self.assertTrue(service.resume_task(task_id)["resumed"])
+        self.assertEqual(service.store.get(task_id)["state"], "PENDING")
+        self.assertEqual(service.store.dispatch.get(task_id)["status"], "ready")
+        self.assertEqual(service.queue.submit.call_count, 2)
+        self.assertTrue(service.cancel_task(busy))
+        self.assertTrue(service.dispatcher.send())
+        service._process_queued(service.queue.submit.call_args.args[0])
+        service._on_dead_letter(old, "late failure")
+        self.assertEqual(service.store.get(task_id)["state"], "SUCCESS")
+        self.assertFalse(service.dead_letters("default"))
+
+    def test_redispatch_after_expired_retry_keeps_the_attempt_limit(self):
+        service = ReviewService(local_settings(self.root, review_engine="local", queue_max_attempts=3))
+        self.addCleanup(service.close)
+        service.queue._executor.submit = Mock()
+        service._run_queued = Mock(side_effect=TimeoutError("offline"))
+        task_id = service.enqueue_review("a/b", "--- a/y\n+++ b/y\n@@ -1 +1 @@\n-a\n+b\n")["task_id"]
+        for attempt in range(1, 4):
+            envelope = service.queue._executor.submit.call_args.args[1]
+            with patch("evoagent.task_queue.threading.Timer"):
+                service.queue._deliver(envelope)
+            record = service.store.dispatch.get(task_id)
+            self.assertEqual(record["attempts"], attempt)
+            with patch("evoagent.dispatch.time.time", return_value=record["due"] + 1):
+                self.assertEqual(service.dispatcher.send(), attempt < 3)
+        self.assertEqual(service._run_queued.call_count, 3)
+        self.assertEqual(service.store.get(task_id)["state"], "FAILED")
+        self.assertEqual(service.dead_letters("default")[0]["attempt"], 3)
+        self.assertTrue(service.replay_delivery("default", task_id))
+        self.assertEqual(service.store.dispatch.get(task_id)["attempts"], 0)
+
+    def test_dead_letters_survive_restart_and_filter_before_limiting(self):
+        settings = local_settings(self.root, review_engine="local")
+        service = ReviewService(settings)
+        try:
+            service.queue.submit = Mock()
+            task_id = service.enqueue_review("a/b", "--- a/y\n+++ b/y\n@@ -1 +1 @@\n-a\n+b\n",
+                                             tenant_id="alpha")["task_id"]
+            service._on_dead_letter(service.queue.submit.call_args.args[0], "network")
+        finally:
+            service.close()
+        restarted = ReviewService(settings)
+        self.addCleanup(restarted.close)
+        restarted.queue.submit = Mock()
+        beta = restarted.enqueue_review("a/b", "--- a/y\n+++ b/y\n@@ -1 +1 @@\n-a\n+b\n",
+                                        tenant_id="beta")["task_id"]
+        restarted._on_dead_letter(restarted.queue.submit.call_args.args[0], "newer error")
+        restarted.queue.submit.reset_mock()
+        other = [{"message_id": str(i), "payload": {"tenant_id": "beta"}} for i in range(500)]
+        restarted.queue.dead_letters = Mock(return_value=other)
+        self.assertEqual([x["message_id"] for x in restarted.dead_letters("alpha", 1)], [task_id])
+        self.assertEqual([x["message_id"] for x in restarted.dead_letters("beta", 1)], [beta])
+        self.assertFalse(restarted.replay_delivery("beta", task_id))
+        policies = Mock()
+        policies.resolve.return_value.rules = {"retention_days": 1}
+        policies.resolve.return_value.version = "v1"
+        result = restarted.store.governance.run("alpha", "ops", policies, now=10**10, apply=True)
+        self.assertEqual(result["expired"], 1)
+        self.assertFalse(restarted.dead_letters("alpha"))
+        self.assertFalse(restarted.replay_delivery("alpha", task_id))
+        restarted.queue.submit.assert_not_called()
+
     def test_only_publisher_delivers_comments_in_split_mode(self):
         with patch("evoagent.service.TaskQueue") as queue:
             publisher = ReviewService(local_settings(self.root, process_role="publisher", auto_post_review=True))

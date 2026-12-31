@@ -7,7 +7,7 @@ import uuid
 from .access import valid_repository
 from .publication import _finding_identity
 from .records import Records
-from .review.incremental import normalize_sha, pull_revision
+from .review.incremental import matches_webhook, normalize_sha, pull_revision
 
 
 def check_preview(task):
@@ -194,7 +194,8 @@ class UpdateDelivery:
         if check:
             task = self.store.get(job["task_id"], job["tenant_id"])
             if (not task or refs[1] != job["origin_sha"] or task["input"].get("policy_version") != policy.version
-                    or (task["input"].get("github_revision") and tuple(task["input"]["github_revision"]) != refs)):
+                    or (task["input"].get("github_revision")
+                        and not matches_webhook(pull, repo, number, task["input"]["github_revision"]))):
                 return self.queue.finish(job, "skipped", error="stale check")
             data = check_preview(task)
             sha = refs[1]

@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from diffledger.cli import main
+from github_fixtures import trusted_pull
 from evoagent.service import ReviewService
 from test_incremental_review import BASE, FIRST, FULL
 from test_operations import local_settings
@@ -74,7 +75,7 @@ class EntrypointTests(unittest.TestCase):
         service = ReviewService(local_settings(root, review_engine="local"))
         self.addCleanup(service.close)
         service.github = Mock()
-        ref = {"base": {"sha": BASE}, "head": {"sha": FIRST}}
+        ref = trusted_pull("org/repo", 6, BASE, FIRST)
         service.github.get_pull_request.return_value = ref
         service.github.fetch_diff.return_value = FULL
         payload = {"action": "opened", "number": 6, "repository": {"full_name": "org/repo"},

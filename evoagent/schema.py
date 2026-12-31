@@ -36,6 +36,10 @@ _MIGRATIONS = (
         "CREATE INDEX idx_evolution_prompt ON evolution_runs(tenant_id,skill_name,candidate_version)",
         "CREATE INDEX idx_evaluation_selection ON evaluation_cases(tenant_id,split,active,id)",
     )),
+    ("review-receipts", (
+        "ALTER TABLE publication_outbox ADD COLUMN receipt_checks INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE publication_outbox ADD COLUMN commit_id TEXT",
+    )),
 )
 VERSION = len(_MIGRATIONS)
 

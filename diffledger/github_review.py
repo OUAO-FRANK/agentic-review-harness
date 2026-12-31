@@ -13,7 +13,7 @@ from evoagent.diff_parser import parse_unified_diff
 from evoagent.github import GitHubClient
 from evoagent.publication import build_review_payload
 from evoagent.review.coverage import coverage
-from evoagent.review.incremental import StalePullRequest, normalize_sha, pull_revision, select_diff
+from evoagent.review.incremental import StalePullRequest, eligible_pull, normalize_sha, pull_revision, select_diff
 from evoagent.review.policy import valid_path
 from evoagent.reviewer import HARDCODED_SECRET
 
@@ -22,18 +22,6 @@ from .flash_review import FlashReviewError, MAX_DIFF_BYTES, run_flash_review
 
 class ReviewError(RuntimeError):
     """Only fixed operator messages may be printed in public Actions logs."""
-
-
-def _eligible(pull, repo, number, head):
-    revision = pull_revision(pull)
-    return (
-        revision and revision[1] == head and pull["number"] == number
-        and pull["state"] == "open" and pull.get("draft") is False
-        and pull["base"]["ref"] == "main"
-        and all((pull[ref].get("repo") or {}).get("full_name") == repo for ref in ("head", "base"))
-        and pull["user"]["type"] == "User"
-        and pull["author_association"] in {"OWNER", "MEMBER", "COLLABORATOR"}
-    )
 
 
 def _published(client, repo, number, head, marker):
@@ -142,7 +130,7 @@ def review_pull_request(client, repo, number, head, api_key, engine=run_flash_re
     if not valid_repository(repo) or type(number) is not int or number < 1 or not normalize_sha(head):
         raise ReviewError("Invalid event identity.")
     pull = client.get_pull_request(repo, number)
-    if not _eligible(pull, repo, number, head):
+    if not eligible_pull(pull, repo, number, head):
         return "skipped"
     revision = pull_revision(pull)
     marker = f"<!-- diffledger:flash:v1:{head} -->"
@@ -167,7 +155,7 @@ def review_pull_request(client, repo, number, head, api_key, engine=run_flash_re
     if _published(client, repo, number, head, marker):
         return "already-reviewed"
     current = client.get_pull_request(repo, number)
-    if not _eligible(current, repo, number, head) or pull_revision(current) != revision:
+    if not eligible_pull(current, repo, number, head) or pull_revision(current) != revision:
         return "stale"
     try:
         client.create_review(repo, number, payload)

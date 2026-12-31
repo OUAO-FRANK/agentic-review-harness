@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from evoagent.service import ReviewService
+from github_fixtures import trusted_pull
 from test_operations import local_settings
 from test_diagnostics import DIFF, SHA, sarif
 
@@ -172,6 +173,16 @@ class GitHubUpdates(unittest.TestCase):
         self.assertEqual(self.client.reply_to_comment.call_count, 1)
         jobs = self.service.store.updates.for_task(self.task, "default")
         self.assertEqual([j["status"] for j in jobs if j["kind"] == "explain"], ["uncertain"])
+
+    def test_webhook_losing_eligibility_during_preparation_stops_both_writes(self):
+        self.service.store.update_task_input(self.task, {"github_revision": ["b"*40, SHA]})
+        current = trusted_pull("Org/App", 7, "b"*40, SHA)
+        draft = dict(current, draft=True)
+        self.client.get_pull_request.side_effect = [current, draft, draft]
+        self.drain()
+        self.client.create_review.assert_not_called()
+        self.client.create_check_run.assert_not_called()
+        self.assertEqual(self.client.get_pull_request.call_count, 3)
 
     def test_stale_head_skips_both_primary_review_and_check(self):
         self.pull["head"]["sha"] = "f"*40

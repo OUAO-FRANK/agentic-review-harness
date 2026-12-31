@@ -66,18 +66,41 @@ class PublicationOutbox:
             if job["status"] != "SENDING":
                 job["status"] = "LEASED"
                 job["attempts"] += 1
+            else:
+                job["receipt_checks"] += 1
             job["owner"] = owner
             self.execute(conn, """
-                UPDATE publication_outbox SET status=?,attempts=?,owner=?,available_at=? WHERE task_id=?
-            """, (job["status"], job["attempts"], owner, now + lease_seconds, job["task_id"]))
+                UPDATE publication_outbox SET status=?,attempts=?,receipt_checks=?,owner=?,available_at=?
+                WHERE task_id=?
+            """, (job["status"], job["attempts"], job["receipt_checks"], owner, now + lease_seconds, job["task_id"]))
         return job
 
-    def begin_send(self, job, now, lease_seconds, receipt, markers):
+    def uncertain(self, repository, number, commit_id, tenant):
+        with self.connect() as conn:
+            rows = self.execute(conn, """
+                SELECT p.commit_id,t.input_json FROM publication_outbox p JOIN tasks t ON t.id=p.task_id
+                WHERE p.repository=? AND p.pull_request=? AND t.tenant_id=? AND p.status='UNCERTAIN'
+                  AND (p.commit_id=? OR p.commit_id IS NULL)
+            """, (repository, number, tenant, commit_id))
+            for row in rows:
+                if row["commit_id"]:
+                    return True
+                # Pre-upgrade writes may only have a pinned revision on the task.
+                options = row["input_json"]
+                if isinstance(options, str):
+                    options = json.loads(options)
+                revision = options.get("github_revision")
+                head = revision[1] if revision else options.get("head_sha")
+                if not head or head == commit_id:
+                    return True
+            return False
+
+    def begin_send(self, job, now, lease_seconds, receipt, markers, commit_id=None):
         with self.connect() as conn:
             return self.execute(conn, """
-                UPDATE publication_outbox SET status='SENDING',receipt=?,markers=?,available_at=?
+                UPDATE publication_outbox SET status='SENDING',receipt=?,markers=?,commit_id=?,available_at=?
                 WHERE task_id=? AND owner=? AND status='LEASED' AND available_at>?
-            """, (receipt, json.dumps(markers), now + lease_seconds,
+            """, (receipt, json.dumps(markers), commit_id, now + lease_seconds,
                   job["task_id"], job["owner"], now)).rowcount == 1
 
     def finish(self, job, status, available_at=0, error=None):
