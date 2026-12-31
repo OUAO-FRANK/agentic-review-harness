@@ -9,6 +9,7 @@ from typing import Any, Dict, Iterator, Optional
 from . import schema
 from .access import TenantAccess
 from .dispatch import DispatchStore
+from .evolution_store import EvolutionStore
 from .governance import DataPolicy
 from .repairs import RepairStore
 from .usage import UsageStore
@@ -31,7 +32,7 @@ class ReviewStoreBusy(RuntimeError):
     """A new review could not obtain the writer lock. Nothing was inserted."""
 
 
-class TaskStore(TenantAccess):
+class TaskStore(TenantAccess, EvolutionStore):
     def __init__(self, path: str):
         self.path = path
         self._lock = threading.Lock()
@@ -149,19 +150,6 @@ class TaskStore(TenantAccess):
                 )"""
             )
             conn.execute(
-                """CREATE TABLE IF NOT EXISTS skill_versions (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    skill_name TEXT NOT NULL,
-                    version INTEGER NOT NULL,
-                    prompt TEXT NOT NULL,
-                    score REAL NOT NULL,
-                    active INTEGER NOT NULL DEFAULT 0,
-                    parent_version INTEGER,
-                    created_at TEXT NOT NULL,
-                    UNIQUE(skill_name, version)
-                )"""
-            )
-            conn.execute(
                 """CREATE TABLE IF NOT EXISTS installations (
                     installation_id INTEGER PRIMARY KEY,
                     account_login TEXT NOT NULL,
@@ -177,31 +165,6 @@ class TaskStore(TenantAccess):
                     message TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     FOREIGN KEY(task_id) REFERENCES tasks(id)
-                )"""
-            )
-            conn.execute(
-                """CREATE TABLE IF NOT EXISTS evaluation_cases (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL UNIQUE,
-                    split TEXT NOT NULL,
-                    diff TEXT NOT NULL,
-                    expected_json TEXT NOT NULL,
-                    source TEXT NOT NULL,
-                    active INTEGER NOT NULL DEFAULT 1,
-                    created_at TEXT NOT NULL
-                )"""
-            )
-            conn.execute(
-                """CREATE TABLE IF NOT EXISTS evolution_runs (
-                    id TEXT PRIMARY KEY,
-                    skill_name TEXT NOT NULL,
-                    candidate_version INTEGER NOT NULL,
-                    baseline_version INTEGER,
-                    decision TEXT NOT NULL,
-                    candidate_score REAL NOT NULL,
-                    baseline_score REAL NOT NULL,
-                    metrics_json TEXT NOT NULL,
-                    created_at TEXT NOT NULL
                 )"""
             )
             conn.execute(
@@ -232,12 +195,6 @@ class TaskStore(TenantAccess):
                     metrics_json TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 )"""
-            )
-            self._ensure_column(
-                conn, "skill_artifact_versions", "tenant_id", "TEXT NOT NULL DEFAULT 'default'"
-            )
-            self._ensure_column(
-                conn, "skill_evolution_runs", "tenant_id", "TEXT NOT NULL DEFAULT 'default'"
             )
             self._ensure_column(conn, "tasks", "tenant_id", "TEXT NOT NULL DEFAULT 'default'")
             self.finding_states.initialize(conn)
@@ -670,142 +627,6 @@ class TaskStore(TenantAccess):
                 ids,
             )
 
-    def save_evaluation_case(
-        self, name: str, split: str, diff: str, expected: list,
-        source: str = "manual", active: bool = True,
-    ) -> Dict[str, Any]:
-        expected_json = json.dumps(expected, ensure_ascii=False)
-        with self._lock, self._connection() as conn:
-            existing = conn.execute(
-                "SELECT * FROM evaluation_cases WHERE name = ?", (name,)
-            ).fetchone()
-            if existing is not None:
-                if (
-                    existing["split"] != split
-                    or existing["diff"] != diff
-                    or json.loads(existing["expected_json"]) != expected
-                ):
-                    raise ValueError(
-                        "evaluation case names are immutable; use a new name for revised content"
-                    )
-                row = existing
-            else:
-                conn.execute(
-                    "INSERT INTO evaluation_cases(name,split,diff,expected_json,source,active,created_at) "
-                    "VALUES (?,?,?,?,?,?,?)",
-                    (name, split, diff, expected_json, source, int(active), utc_now()),
-                )
-                row = conn.execute(
-                    "SELECT * FROM evaluation_cases WHERE name = ?", (name,)
-                ).fetchone()
-        value = dict(row)
-        value["expected"] = json.loads(value.pop("expected_json"))
-        value["active"] = bool(value["active"])
-        return value
-
-    def list_evaluation_cases(
-        self, split: Optional[str] = None, active_only: bool = True, limit: int = 100,
-    ) -> list:
-        clauses = []
-        params = []
-        if split:
-            clauses.append("split = ?")
-            params.append(split)
-        if active_only:
-            clauses.append("active = 1")
-        query = "SELECT * FROM evaluation_cases"
-        if clauses:
-            query += " WHERE " + " AND ".join(clauses)
-        query += " ORDER BY id LIMIT ?"
-        params.append(max(1, min(limit, 500)))
-        with self._connection() as conn:
-            rows = conn.execute(query, params).fetchall()
-        values = []
-        for row in rows:
-            value = dict(row)
-            value["expected"] = json.loads(value.pop("expected_json"))
-            value["active"] = bool(value["active"])
-            values.append(value)
-        return values
-
-    def save_evolution_run(self, run: Dict[str, Any]) -> Dict[str, Any]:
-        with self._lock, self._connection() as conn:
-            conn.execute(
-                "INSERT INTO evolution_runs(id,skill_name,candidate_version,baseline_version,decision,"
-                "candidate_score,baseline_score,metrics_json,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                (
-                    run["id"], run["skill_name"], run["candidate_version"], run.get("baseline_version"),
-                    run["decision"], run["candidate_score"], run["baseline_score"],
-                    json.dumps(run["metrics"], ensure_ascii=False), run["created_at"],
-                ),
-            )
-        return run
-
-    def list_evolution_runs(self, limit: int = 50) -> list:
-        with self._connection() as conn:
-            rows = conn.execute(
-                "SELECT * FROM evolution_runs ORDER BY created_at DESC LIMIT ?",
-                (max(1, min(limit, 200)),),
-            ).fetchall()
-        values = []
-        for row in rows:
-            value = dict(row)
-            value["metrics"] = json.loads(value.pop("metrics_json"))
-            values.append(value)
-        return values
-
-    def update_evolution_run(self, run_id: str, decision: str, metrics: Dict[str, Any]) -> bool:
-        with self._lock, self._connection() as conn:
-            cursor = conn.execute(
-                "UPDATE evolution_runs SET decision = ?, metrics_json = ? WHERE id = ?",
-                (decision, json.dumps(metrics, ensure_ascii=False), run_id),
-            )
-            return cursor.rowcount == 1
-
-    def save_skill_version(self, skill_name: str, prompt: str, score: float, activate: bool = False) -> Dict[str, Any]:
-        with self._lock, self._connection() as conn:
-            row = conn.execute(
-                "SELECT COALESCE(MAX(version), 0) AS version FROM skill_versions WHERE skill_name = ?", (skill_name,)
-            ).fetchone()
-            version = int(row["version"]) + 1
-            parent = self.get_active_skill_version(skill_name)
-            if activate:
-                conn.execute("UPDATE skill_versions SET active = 0 WHERE skill_name = ?", (skill_name,))
-            conn.execute(
-                "INSERT INTO skill_versions(skill_name, version, prompt, score, active, parent_version, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (skill_name, version, prompt, score, int(activate), parent["version"] if parent else None, utc_now()),
-            )
-        return {"skill_name": skill_name, "version": version, "score": score, "active": activate}
-
-    def get_active_skill_version(self, skill_name: str) -> Optional[Dict[str, Any]]:
-        with self._connection() as conn:
-            row = conn.execute(
-                "SELECT * FROM skill_versions WHERE skill_name = ? AND active = 1 ORDER BY version DESC LIMIT 1",
-                (skill_name,),
-            ).fetchone()
-        return dict(row) if row else None
-
-    def list_skill_versions(self, skill_name: str) -> list:
-        with self._connection() as conn:
-            rows = conn.execute(
-                "SELECT * FROM skill_versions WHERE skill_name = ? ORDER BY version DESC", (skill_name,)
-            ).fetchall()
-        return [dict(item) for item in rows]
-
-    def activate_skill_version(self, skill_name: str, version: int) -> bool:
-        with self._lock, self._connection() as conn:
-            exists = conn.execute(
-                "SELECT 1 FROM skill_versions WHERE skill_name = ? AND version = ?", (skill_name, version)
-            ).fetchone()
-            if not exists:
-                return False
-            conn.execute("UPDATE skill_versions SET active = 0 WHERE skill_name = ?", (skill_name,))
-            conn.execute(
-                "UPDATE skill_versions SET active = 1 WHERE skill_name = ? AND version = ?", (skill_name, version)
-            )
-        return True
-
     def save_skill_artifact(
         self, skill_name: str, artifact: Dict[str, Any], score: float,
         activate: bool = False, tenant_id: str = "default",
@@ -915,20 +736,13 @@ class TaskStore(TenantAccess):
         return run
 
     def list_skill_evolution_runs(
-        self, limit: int = 50, tenant_id: Optional[str] = None,
+        self, limit: int = 50, tenant_id: str = "default",
     ) -> list:
         with self._connection() as conn:
-            if tenant_id is None:
-                rows = conn.execute(
-                    "SELECT * FROM skill_evolution_runs ORDER BY created_at DESC LIMIT ?",
-                    (max(1, min(limit, 200)),),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT * FROM skill_evolution_runs WHERE tenant_id=? "
-                    "ORDER BY created_at DESC LIMIT ?",
-                    (tenant_id, max(1, min(limit, 200))),
-                ).fetchall()
+            rows = conn.execute(
+                "SELECT * FROM skill_evolution_runs WHERE tenant_id=? ORDER BY created_at DESC LIMIT ?",
+                (tenant_id, max(1, min(limit, 200))),
+            ).fetchall()
         values = []
         for row in rows:
             value = dict(row)
@@ -1096,7 +910,7 @@ class TaskStore(TenantAccess):
                     "(SELECT 1 FROM tasks t WHERE t.id=f.task_id AND t.tenant_id=?)", (tenant_id,)
                 ).fetchone()["n"]
             active_skills = conn.execute(
-                "SELECT COUNT(*) AS n FROM skill_versions WHERE active = 1"
+                "SELECT COUNT(*) AS n FROM skill_versions" + state_prefix + "active=1", params
             ).fetchone()["n"]
             if tenant_id is None:
                 active_skills += conn.execute(

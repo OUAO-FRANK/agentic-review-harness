@@ -16,6 +16,28 @@ from test_diagnostics import DIFF, SHA, sarif
 
 
 class WorkflowHTTP(unittest.TestCase):
+    def test_evolution_routes_keep_cases_runs_and_rollback_in_the_signed_in_team(self):
+        from unittest.mock import patch
+
+        from evoagent.auth import Principal
+
+        case = {"name": "our-example", "diff": DIFF}
+        activate = "/v1/skills/llm-review/versions/1/activate"
+        with patch.object(ApiHandler, "_principal", return_value=Principal("a", "amy", "one", "admin")):
+            self.request("/v1/evaluation/cases", case, 201)
+            self.request("/v1/evolution/propose", {
+                "skill_name": "llm-review", "prompt": "Review the diff. Output JSON with severity, fix and test."
+            }, 201)
+            fingerprint = self.request("/v1/evolution/status")["validation_dataset_fingerprint"]
+            self.assertEqual(len(self.request("/v1/evolution/runs")["runs"]), 1)
+            self.assertTrue(self.request(activate, {})["activated"])
+        with patch.object(ApiHandler, "_principal", return_value=Principal("b", "ben", "two", "admin")):
+            self.assertNotIn("our-example", {x["name"] for x in self.request("/v1/evaluation/cases")["cases"]})
+            self.assertNotEqual(fingerprint, self.request("/v1/evolution/status")["validation_dataset_fingerprint"])
+            self.assertFalse(self.request("/v1/evolution/runs")["runs"])
+            self.assertFalse(self.request(activate, {}, 404)["activated"])
+            self.request("/v1/evaluation/cases", {**case, "diff": DIFF.replace("app.py", "blue.py")}, 201)
+
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         settings = local_settings(self.root, review_engine="local")

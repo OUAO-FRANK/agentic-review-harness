@@ -112,10 +112,6 @@ class Settings:
     alert_failure_rate: float = 0.20
     alert_min_samples: int = 10
     alert_window_seconds: int = 900
-    alert_webhook_url: str = ""
-    alert_smtp_host: str = ""
-    alert_email_to: str = ""
-    continuous_eval_seconds: int = 0
     agent_token_budget: int = 8000
     agent_time_budget_seconds: int = 60
     agent_context_window_tokens: int = 32768
@@ -127,9 +123,6 @@ class Settings:
     enabled_agents: str = "lead,security,correctness-reliability,critic"
     llm_input_cost_per_million: float = 0.0
     llm_output_cost_per_million: float = 0.0
-    evaluation_min_public_prs: int = 300
-    evaluation_min_f1_improvement: float = 0.03
-    evaluation_min_high_risk_improvement: float = 0.05
 
     def resolved_llm(self) -> Dict[str, object]:
         """Resolve a named provider to the existing OpenAI-compatible transport."""
@@ -233,8 +226,6 @@ class Settings:
         prices = self.llm_input_cost_per_million, self.llm_output_cost_per_million
         if not all(math.isfinite(price) and price >= 0 for price in prices):
             raise ValueError("LLM token prices must be finite and non-negative")
-        if self.evaluation_min_public_prs < 300:
-            raise ValueError("EVOAGENT_EVALUATION_MIN_PUBLIC_PRS must be at least 300")
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
@@ -335,12 +326,6 @@ class Settings:
             alert_failure_rate=float(get("EVOAGENT_ALERT_FAILURE_RATE", "0.20")),
             alert_min_samples=_int("EVOAGENT_ALERT_MIN_SAMPLES", 10),
             alert_window_seconds=_int("EVOAGENT_ALERT_WINDOW_SECONDS", 900),
-            alert_webhook_url=get("EVOAGENT_ALERT_WEBHOOK_URL", ""),
-            alert_smtp_host=get("EVOAGENT_ALERT_SMTP_HOST", ""),
-            alert_email_to=get("EVOAGENT_ALERT_EMAIL_TO", ""),
-            continuous_eval_seconds=_non_negative_int(
-                "EVOAGENT_CONTINUOUS_EVAL_SECONDS", 0
-            ),
             agent_token_budget=_int("EVOAGENT_AGENT_TOKEN_BUDGET", 8000),
             agent_time_budget_seconds=_int("EVOAGENT_AGENT_TIME_BUDGET_SECONDS", 60),
             agent_context_window_tokens=_int(
@@ -370,14 +355,5 @@ class Settings:
             ),
             llm_output_cost_per_million=float(
                 get("EVOAGENT_LLM_OUTPUT_COST_PER_MILLION", "0")
-            ),
-            evaluation_min_public_prs=_int(
-                "EVOAGENT_EVALUATION_MIN_PUBLIC_PRS", 300
-            ),
-            evaluation_min_f1_improvement=float(
-                get("EVOAGENT_EVALUATION_MIN_F1_IMPROVEMENT", "0.03")
-            ),
-            evaluation_min_high_risk_improvement=float(
-                get("EVOAGENT_EVALUATION_MIN_HIGH_RISK_IMPROVEMENT", "0.05")
             ),
         )

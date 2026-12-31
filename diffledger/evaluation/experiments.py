@@ -299,11 +299,12 @@ class SkillEvolutionExperimentSuite:
         max_metric_regression: float = 0.0, max_rounds: int = 3,
         repeats: int = 1, bootstrap_iterations: int = 2000,
         random_seed: int = 20260819, require_production_ready: bool = True,
-        repairer=None,
+        repairer=None, *, min_high_risk_improvement: float | None = None,
     ):
         self.reviewer_factory = reviewer_factory
         self.minimum_real_cases = int(minimum_real_cases)
         self.min_validation_f1_improvement = float(min_validation_f1_improvement)
+        self.min_high_risk_improvement = min_high_risk_improvement
         self.max_metric_regression = float(max_metric_regression)
         self.max_rounds = max(1, int(max_rounds))
         self.repeats = max(1, int(repeats))
@@ -416,18 +417,20 @@ class SkillEvolutionExperimentSuite:
 
     def _validation_gate(self, baseline: dict, candidate: dict) -> dict:
         before, after = baseline["metrics"], candidate["metrics"]
-        improvement = after["f1"] >= (
-            before["f1"] + self.min_validation_f1_improvement
-        )
+        f1_delta = round(after["f1"] - before["f1"], 4)
+        high_delta = round(after["high_risk_recall"] - before["high_risk_recall"], 4)
+        high_passed = self.min_high_risk_improvement is None or high_delta >= self.min_high_risk_improvement
         regressions = {
             name: round(float(after[name]) - float(before[name]), 4)
             for name in SKILL_PROTECTED_METRICS
             if float(after[name]) + self.max_metric_regression < float(before[name])
         }
         return {
-            "passed": bool(improvement and not regressions),
-            "f1_improvement": round(after["f1"] - before["f1"], 4),
+            "passed": f1_delta >= self.min_validation_f1_improvement and high_passed and not regressions,
+            "f1_improvement": f1_delta,
             "minimum_f1_improvement": self.min_validation_f1_improvement,
+            "high_risk_recall_improvement": high_delta,
+            "minimum_high_risk_improvement": self.min_high_risk_improvement,
             "protected_metric_regressions": regressions,
         }
 
@@ -641,7 +644,9 @@ class SkillEvolutionExperimentSuite:
                 "max_rounds": self.max_rounds,
                 "repeats": self.repeats,
                 "random_seed": self.random_seed,
+                "minimum_real_cases": self.minimum_real_cases,
                 "minimum_validation_f1_improvement": self.min_validation_f1_improvement,
+                "minimum_high_risk_improvement": self.min_high_risk_improvement,
                 "maximum_protected_metric_regression": self.max_metric_regression,
                 "repair_evaluation": (
                     "enabled" if self.repairer is not None else "not-configured"

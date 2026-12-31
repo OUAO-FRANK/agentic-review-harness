@@ -16,6 +16,26 @@ _MIGRATIONS = (
         "CREATE INDEX IF NOT EXISTS idx_github_window ON github_updates(tenant_id,finished)",
         "CREATE INDEX IF NOT EXISTS idx_review_window ON publication_outbox(finished)",
     )),
+    ("tenant-evolution", (
+        """CREATE TABLE IF NOT EXISTS evaluation_cases (
+            id INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL, name TEXT NOT NULL,
+            split TEXT NOT NULL, diff TEXT NOT NULL, expected_json TEXT NOT NULL,
+            source TEXT NOT NULL, active BOOLEAN NOT NULL, created_at TEXT NOT NULL,
+            UNIQUE(tenant_id,name))""",
+        """CREATE TABLE IF NOT EXISTS skill_versions (
+            id INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL, skill_name TEXT NOT NULL,
+            version INTEGER NOT NULL, prompt TEXT NOT NULL, score DOUBLE PRECISION NOT NULL,
+            active BOOLEAN NOT NULL, parent_version INTEGER, created_at TEXT NOT NULL,
+            UNIQUE(tenant_id,skill_name,version))""",
+        """CREATE TABLE IF NOT EXISTS evolution_runs (
+            id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, skill_name TEXT NOT NULL,
+            candidate_version INTEGER NOT NULL, baseline_version INTEGER, decision TEXT NOT NULL,
+            candidate_score DOUBLE PRECISION NOT NULL, baseline_score DOUBLE PRECISION NOT NULL,
+            metrics_json TEXT NOT NULL, created_at TEXT NOT NULL)""",
+        "CREATE INDEX idx_evolution_history ON evolution_runs(tenant_id,created_at)",
+        "CREATE INDEX idx_evolution_prompt ON evolution_runs(tenant_id,skill_name,candidate_version)",
+        "CREATE INDEX idx_evaluation_selection ON evaluation_cases(tenant_id,split,active,id)",
+    )),
 )
 VERSION = len(_MIGRATIONS)
 
@@ -46,7 +66,17 @@ def begin(conn, *, postgres=False):
     else:
         # Python's legacy sqlite transaction handling does not begin on DDL.
         conn.execute("BEGIN IMMEDIATE")
-    return version(conn, postgres)
+    previous = version(conn, postgres)
+    if previous < 4:
+        # Archive unowned rows before bootstrap can give them the default tenant.
+        existing = tables(conn, postgres)
+        for table in ("evaluation_cases", "skill_versions", "evolution_runs",
+                      "skill_artifact_versions", "skill_evolution_runs"):
+            if table in existing:
+                columns = conn.execute(f"SELECT * FROM {table} WHERE 1=0").description
+                if "tenant_id" not in {column[0] for column in columns}:
+                    conn.execute(f"ALTER TABLE {table} RENAME TO legacy_{table}")
+    return previous
 
 
 def finish(conn, previous, *, postgres=False):
@@ -59,6 +89,9 @@ def finish(conn, previous, *, postgres=False):
         insert = insert.replace("?", "%s")
     for index in range(previous, VERSION):
         name, statements = _MIGRATIONS[index]
+        if postgres and name == "tenant-evolution":
+            statements = [sql.replace("id INTEGER PRIMARY KEY", "id BIGSERIAL PRIMARY KEY")
+                          for sql in statements]
         for sql in statements:
             conn.execute(sql)
         conn.execute(insert, (index+1, name, datetime.now(timezone.utc).isoformat()))

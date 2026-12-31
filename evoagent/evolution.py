@@ -238,7 +238,7 @@ class EvolutionEngine:
         for case in DEFAULT_EVALUATION_CASES:
             self.store.save_evaluation_case(
                 case["name"], case.get("split", "validation"), case["diff"],
-                case["expected"], "builtin", True
+                case["expected"], "builtin", True, shared=True
             )
 
     @staticmethod
@@ -289,12 +289,12 @@ class EvolutionEngine:
 
     def add_evaluation_case(
         self, name: str, diff: str, expected: list, split: str = "validation",
-        source: str = "manual",
+        source: str = "manual", tenant_id: str = "default",
     ) -> dict:
         name = name.strip()
         split = split.strip().lower()
         self.validate_case(name, diff, expected, split)
-        return self.store.save_evaluation_case(name, split, diff, expected, source[:120], True)
+        return self.store.save_evaluation_case(name, split, diff, expected, source[:120], True, tenant_id)
 
     def safety_evaluate(self, prompt: str) -> Dict[str, Any]:
         normalized = prompt.strip()
@@ -310,9 +310,9 @@ class EvolutionEngine:
             "missing_terms": [token for token in required if token not in lowered],
         }
 
-    def status(self) -> Dict[str, Any]:
-        cases = self.store.list_evaluation_cases("validation", True, self.max_cases)
-        holdout = self.store.list_evaluation_cases("holdout", True, self.max_cases)
+    def status(self, tenant_id: str = "default") -> Dict[str, Any]:
+        cases = self.store.list_evaluation_cases("validation", True, self.max_cases, tenant_id)
+        holdout = self.store.list_evaluation_cases("holdout", True, self.max_cases, tenant_id)
         return {
             "model_configured": self.reviewer_factory is not None,
             "validation_cases": len(cases),
@@ -333,19 +333,20 @@ class EvolutionEngine:
 
     def propose(
         self, skill_name: str, prompt: str, regression_score: Optional[float] = None,
+        tenant_id: str = "default",
     ) -> Dict[str, Any]:
         skill_name = skill_name.strip()
         if not skill_name or len(skill_name) > 120:
             raise ValueError("skill_name is required and must be at most 120 characters")
         with self._lock:
-            return self._propose(skill_name, prompt, regression_score)
+            return self._propose(skill_name, prompt, regression_score, tenant_id)
 
     def _propose(
         self, skill_name: str, prompt: str, regression_score: Optional[float],
-        activation_policy: str = "auto",
+        tenant_id: str, activation_policy: str = "auto",
     ) -> Dict[str, Any]:
         safety = self.safety_evaluate(prompt)
-        active = self.store.get_active_skill_version(skill_name)
+        active = self.store.get_active_skill_version(skill_name, tenant_id)
         if active and prompt.strip() == active["prompt"].strip():
             return {
                 "version": {
@@ -364,8 +365,8 @@ class EvolutionEngine:
                 "run_id": None,
             }
         baseline_prompt = active["prompt"] if active else DEFAULT_PROMPT
-        cases = self.store.list_evaluation_cases("validation", True, self.max_cases)
-        holdout_cases = self.store.list_evaluation_cases("holdout", True, self.max_cases)
+        cases = self.store.list_evaluation_cases("validation", True, self.max_cases, tenant_id)
+        holdout_cases = self.store.list_evaluation_cases("holdout", True, self.max_cases, tenant_id)
 
         decision = "deferred"
         reason = ""
@@ -432,10 +433,11 @@ class EvolutionEngine:
                 reason = "; ".join(reasons)
 
         version = self.store.save_skill_version(
-            skill_name, prompt.strip(), candidate_metrics["score"], decision == "activated"
+            skill_name, prompt.strip(), candidate_metrics["score"], decision == "activated", tenant_id
         )
         run = {
             "id": str(uuid.uuid4()),
+            "tenant_id": tenant_id,
             "skill_name": skill_name,
             "candidate_version": version["version"],
             "baseline_version": active["version"] if active else None,
@@ -477,15 +479,16 @@ class EvolutionEngine:
             "run_id": run["id"],
         }
 
-    def rollback(self, skill_name: str, version: int) -> bool:
+    def rollback(self, skill_name: str, version: int, tenant_id: str = "default") -> bool:
         with self._lock:
-            return self.store.activate_skill_version(skill_name, version)
+            return self.store.activate_skill_version(skill_name, version, tenant_id)
 
     def auto_propose(
         self, skill_name: str = "llm-review", tenant_id: Optional[str] = None,
     ) -> Dict[str, Any]:
+        tenant_id = tenant_id or "default"
         cases = self.store.list_failure_cases(True, 100, tenant_id)
-        active = self.store.get_active_skill_version(skill_name)
+        active = self.store.get_active_skill_version(skill_name, tenant_id)
         base = active["prompt"] if active else DEFAULT_PROMPT
         if self.candidate_generator is not None and cases:
             generated = self.candidate_generator.generate(cases, base)
@@ -497,19 +500,20 @@ class EvolutionEngine:
                     "candidate_change": generated,
                     "failure_cases_used": len(cases), "run_id": None,
                 }
-            result = self._propose(skill_name, candidate, None, activation_policy="shadow")
+            result = self._propose(skill_name, candidate, None, tenant_id, activation_policy="shadow")
             result["candidate_change"] = generated
             result["failure_cases_used"] = len(cases)
             result["rollback_point"] = (
                 {"skill_name": skill_name, "version": active["version"]}
                 if active else None
             )
+            status = self.status(tenant_id)
             result["evaluation_data"] = {
-                "validation_sha256": self.status()["validation_dataset_fingerprint"],
-                "holdout_sha256": self.status()["holdout_dataset_fingerprint"],
+                "validation_sha256": status["validation_dataset_fingerprint"],
+                "holdout_sha256": status["holdout_dataset_fingerprint"],
             }
             if result.get("run_id"):
-                runs = self.store.list_evolution_runs(200)
+                runs = self.store.list_evolution_runs(200, tenant_id)
                 run = next((item for item in runs if item["id"] == result["run_id"]), None)
                 if run:
                     metrics = dict(run["metrics"])
@@ -525,7 +529,7 @@ class EvolutionEngine:
                         "source_code_changes_allowed": False,
                     }
                     self.store.update_evolution_run(
-                        result["run_id"], result["decision"], metrics
+                        result["run_id"], result["decision"], metrics, tenant_id
                     )
             return result
         counts = {}
@@ -576,7 +580,7 @@ class EvolutionEngine:
         candidate = base.rstrip() + (
             "\n\nLearned constraints:\n- " + "\n- ".join(additions)
         )
-        result = self.propose(skill_name, candidate)
+        result = self.propose(skill_name, candidate, tenant_id=tenant_id)
         result["failure_cases_used"] = len(cases)
         result["learned_categories"] = counts
         result["learned_rule_ids"] = learned_rule_ids

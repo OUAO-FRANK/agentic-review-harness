@@ -18,9 +18,15 @@ class Records:
             VALUES (?,?,?,?,{value},?)""", (tenant, actor, action, resource, json.dumps(detail, ensure_ascii=False),
                                            datetime.now(timezone.utc).isoformat()))
 
+    def _latest_primary_revision(self):
+        # A shadow is created on completion, possibly after a newer PR revision arrived.
+        shadow = ("t.input_json->>'shadow_of'" if self.placeholder == "%s" else
+                  "json_extract(t.input_json,'$.shadow_of')")
+        return f"{shadow} IS NULL ORDER BY t.created_at DESC,t.id DESC LIMIT 1"
+
     def latest_revision_input(self, conn, tenant, repository, number):
-        return self._sql(conn, """SELECT input_json,id FROM tasks WHERE tenant_id=?
-            AND LOWER(repository)=? AND pull_request=? ORDER BY created_at DESC,id DESC LIMIT 1""",
+        return self._sql(conn, f"""SELECT t.input_json,t.id FROM tasks t WHERE t.tenant_id=?
+            AND LOWER(t.repository)=? AND t.pull_request=? AND {self._latest_primary_revision()}""",
             (tenant, repository.lower(), number)).fetchone()
 
     def lock_scope(self, conn, scope):

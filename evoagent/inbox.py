@@ -87,10 +87,21 @@ class ReviewInbox(Records):
             keys.append(key)
         execution["case_ids"] = keys
 
+    def _active_filter(self):
+        # Use the same revision rule for totals, pagination and decisions.
+        head = ("COALESCE(t.input_json->'github_revision'->>1,t.input_json->>'head_sha',t.input_json->>'diff_sha256')"
+                if self.placeholder == "%s" else
+                "COALESCE(json_extract(t.input_json,'$.github_revision[1]'),json_extract(t.input_json,'$.head_sha'),"
+                "json_extract(t.input_json,'$.diff_sha256'))")
+        return f"""c.state IN ('open','claimed','deferred') AND (c.pull_request IS NULL OR
+            (SELECT t.id=c.task_id OR {head}=c.head_sha FROM tasks t
+             WHERE t.tenant_id=c.tenant_id AND LOWER(t.repository)=LOWER(c.repository)
+               AND t.pull_request=c.pull_request AND {self._latest_primary_revision()}))"""
+
     def counts(self, tenant):
         with self.connect() as conn:
-            return dict(self._sql(conn, """SELECT
-                (SELECT COUNT(*) FROM review_cases WHERE tenant_id=? AND state IN ('open','claimed','deferred')) AS active,
+            return dict(self._sql(conn, f"""SELECT
+                (SELECT COUNT(*) FROM review_cases c WHERE tenant_id=? AND {self._active_filter()}) AS active,
                 (SELECT COUNT(*) FROM review_labels WHERE tenant_id=? AND state='pending') AS pending""",
                 (tenant, tenant)).fetchone())
 
@@ -113,13 +124,13 @@ class ReviewInbox(Records):
         return list(cases.values())
 
     def list_cases(self, tenant, task_id=None, *, active=False, limit=100):
-        sql = "SELECT * FROM review_cases WHERE tenant_id=?"
+        sql = "SELECT * FROM review_cases c WHERE tenant_id=?"
         args = [tenant]
         if task_id:
             sql += " AND task_id=?"
             args.append(task_id)
         if active:
-            sql += " AND state IN ('open','claimed','deferred')"
+            sql += " AND " + self._active_filter()
         with self.connect() as conn:
             rows = self._sql(conn, sql+" ORDER BY updated DESC LIMIT ?", (*args, min(max(limit,1),500))).fetchall()
             return self._cases(conn, rows)

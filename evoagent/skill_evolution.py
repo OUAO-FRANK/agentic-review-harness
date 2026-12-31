@@ -251,8 +251,8 @@ class SkillEvolutionEngine:
         return self.metrics_non_regressing(candidate, baseline)
 
     def status(self, skill_name: str = "evolved-review", tenant_id: str = "default") -> dict:
-        validation = self.store.list_evaluation_cases("validation", True, self.max_cases)
-        holdout = self.store.list_evaluation_cases("holdout", True, self.max_cases)
+        validation = self.store.list_evaluation_cases("validation", True, self.max_cases, tenant_id)
+        holdout = self.store.list_evaluation_cases("holdout", True, self.max_cases, tenant_id)
         active = self.store.get_active_skill_artifact(skill_name, tenant_id)
         return {
             "tenant_id": tenant_id, "skill_name": skill_name, "format": "agent-skill",
@@ -287,8 +287,8 @@ class SkillEvolutionEngine:
                 "candidate": {}, "baseline": {}, "candidate_holdout": {},
                 "baseline_holdout": {}, "gates": {}, "run_id": None,
             }
-        validation = self.store.list_evaluation_cases("validation", True, self.max_cases)
-        holdout = self.store.list_evaluation_cases("holdout", True, self.max_cases)
+        validation = self.store.list_evaluation_cases("validation", True, self.max_cases, tenant_id)
+        holdout = self.store.list_evaluation_cases("holdout", True, self.max_cases, tenant_id)
         baseline_metrics = self._empty_metrics(len(validation))
         candidate_metrics = self._empty_metrics(len(validation))
         baseline_holdout = self._empty_metrics(len(holdout))
@@ -380,8 +380,8 @@ class SkillEvolutionEngine:
         skill_name = skill_name.strip().lower()
         if not SKILL_NAME.fullmatch(skill_name):
             raise ValueError("invalid Agent Skill name")
-        failures = self.store.list_failure_cases(True, 100, tenant_id)
         tenant_id = tenant_id or "default"
+        failures = self.store.list_failure_cases(True, 100, tenant_id)
         active = self.store.get_active_skill_artifact(skill_name, tenant_id)
         artifact = (
             validate_artifact(active["artifact"], skill_name)

@@ -156,11 +156,69 @@ def restore(directory, path=None, database_url=None):
     return result
 
 
+def _import_legacy_evolution(store, tenant):
+    """Attribute a verified single-owner archive before any service seeds the new tables."""
+    from .evolution import DEFAULT_EVALUATION_CASES
+
+    if not re.fullmatch(r"[\w@.-]{1,128}", tenant) or tenant in (".", ".."):
+        raise ValueError("invalid legacy evolution tenant")
+    postgres = store.placeholder == "%s"
+    with store.connect() as conn:
+        schema.begin(conn, postgres=postgres)
+        existing = schema.tables(conn, postgres)
+        tables = ("evaluation_cases", "skill_versions", "evolution_runs")
+        if not all(f"legacy_{table}" in existing for table in tables):
+            raise ValueError("missing legacy evolution tables")
+        tables += tuple(t for t in ("skill_artifact_versions", "skill_evolution_runs")
+                        if f"legacy_{t}" in existing)
+        if any(conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() for table in tables):
+            raise ValueError("legacy import requires empty evolution tables before service startup")
+        # Keep numeric case IDs referenced by historical evaluation results.
+        store._sql(conn, """INSERT INTO evaluation_cases
+            (tenant_id,id,name,split,diff,expected_json,source,active,created_at)
+            SELECT ?,id,name,split,diff,CAST(expected_json AS TEXT),source,active,CAST(created_at AS TEXT)
+            FROM legacy_evaluation_cases""", (tenant,))
+        store._sql(conn, """INSERT INTO skill_versions
+            (tenant_id,skill_name,version,prompt,score,active,parent_version,created_at)
+            SELECT ?,skill_name,version,prompt,score,active,parent_version,CAST(created_at AS TEXT)
+            FROM legacy_skill_versions""", (tenant,))
+        store._sql(conn, """INSERT INTO evolution_runs
+            (tenant_id,id,skill_name,candidate_version,baseline_version,decision,candidate_score,
+             baseline_score,metrics_json,created_at)
+            SELECT ?,id,skill_name,candidate_version,baseline_version,decision,candidate_score,
+                   baseline_score,CAST(metrics_json AS TEXT),CAST(created_at AS TEXT)
+            FROM legacy_evolution_runs""", (tenant,))
+        if "legacy_skill_artifact_versions" in existing:
+            store._sql(conn, """INSERT INTO skill_artifact_versions
+                (tenant_id,skill_name,version,artifact_json,artifact_sha256,score,active,parent_version,created_at)
+                SELECT ?,skill_name,version,artifact_json,artifact_sha256,score,active,parent_version,created_at
+                FROM legacy_skill_artifact_versions""", (tenant,))
+        if "legacy_skill_evolution_runs" in existing:
+            store._sql(conn, """INSERT INTO skill_evolution_runs
+                (tenant_id,id,skill_name,candidate_version,baseline_version,decision,candidate_score,
+                 baseline_score,metrics_json,created_at)
+                SELECT ?,id,skill_name,candidate_version,baseline_version,decision,candidate_score,
+                       baseline_score,metrics_json,created_at FROM legacy_skill_evolution_runs""", (tenant,))
+        # A legacy source label alone cannot make a private case visible to other teams.
+        for fixture in DEFAULT_EVALUATION_CASES:
+            row = store._sql(conn, """SELECT id,expected_json FROM evaluation_cases
+                WHERE source='builtin' AND active AND name=? AND split=? AND diff=?""",
+                (fixture["name"], fixture.get("split", "validation"), fixture["diff"])).fetchone()
+            if row and json.loads(row["expected_json"]) == fixture["expected"]:
+                store._sql(conn, "UPDATE evaluation_cases SET tenant_id='' WHERE id=?", (row["id"],))
+        if postgres:
+            conn.execute("""SELECT setval(pg_get_serial_sequence('evaluation_cases','id'),
+                COALESCE(MAX(id),1),COUNT(*)>0) FROM evaluation_cases""")
+        store.write_audit(conn, tenant, "operator", "evolution.import", "legacy", {})
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Inspect, migrate and recover the DiffLedger database.")
     actions = parser.add_subparsers(dest="command", required=True)
     actions.add_parser("status")
-    actions.add_parser("migrate")
+    actions.add_parser("migrate").add_argument(
+        "--legacy-evolution-tenant", help="Import unscoped legacy evolution data owned by this one tenant"
+    )
     actions.add_parser("backup").add_argument("directory")
     recovery = actions.add_parser("restore")
     recovery.add_argument("directory")
@@ -180,9 +238,9 @@ def main(argv=None):
     else:
         if args.command == "migrate":
             from .postgres_store import create_store
-            store = create_store(url, path)
-            if url:
-                store.close()
+            with closing(create_store(url, path)) as store:
+                if args.legacy_evolution_tenant is not None:
+                    _import_legacy_evolution(store, args.legacy_evolution_tenant)
         result = status(path, url)
     print(json.dumps(result, indent=2))
 
