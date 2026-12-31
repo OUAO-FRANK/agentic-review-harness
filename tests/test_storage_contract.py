@@ -19,6 +19,56 @@ TENANT = "tenant-a"
 
 
 class ReviewStorageContract:
+    def test_late_shadow_does_not_change_the_current_inbox_revision(self):
+        from test_inbox import undecided
+
+        undecided(self.store, "first", TENANT, "a"*40)
+        fresh = undecided(self.store, "second", TENANT, "b"*40)
+        self.store.create("third", "team/app", 4, {"shadow_of": "first", "head_sha": "a"*40}, TENANT)
+        peer = self.open_store().inbox
+        self.assertEqual(peer.counts(TENANT)["active"], 1)
+        self.assertEqual([case["id"] for case in peer.list_cases(TENANT, active=True)], fresh.execution["case_ids"])
+
+    def test_tenant_evolution_preserves_shared_examples_and_prioritizes_new_local_cases(self):
+        from evoagent.evolution import EvolutionEngine
+        from evoagent.skill_evolution import SkillEvolutionEngine
+
+        engine = EvolutionEngine(self.store)
+        before = engine.status()["validation_dataset_fingerprint"]
+        diff = "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-old\n+count = 1\n"
+        engine.add_evaluation_case("new", diff, [])
+        self.assertNotEqual(before, engine.status()["validation_dataset_fingerprint"])
+        self.assertEqual(before, engine.status(TENANT)["validation_dataset_fingerprint"])
+        for i in range(6):
+            current = engine.add_evaluation_case(f"case-{i}", diff, [], tenant_id=TENANT)
+        selected = self.store.list_evaluation_cases("validation", True, 5, TENANT)
+        self.assertEqual([row["name"] for row in selected], [f"case-{i}" for i in range(5, 0, -1)])
+        self.assertEqual(engine.status(TENANT)["validation_dataset_fingerprint"],
+                         engine._dataset_fingerprint(selected))
+        engine.add_evaluation_case("new", diff, [], "holdout", tenant_id=TENANT)
+        skills = SkillEvolutionEngine(self.store)
+        self.assertEqual(skills.status(tenant_id=TENANT)["holdout_cases"], 3)
+        self.assertEqual(skills.status()["holdout_cases"], 2)
+        replay = skills.propose("team-review", skills.empty_artifact("team-review"), TENANT)
+        self.assertEqual(replay["candidate_holdout"]["cases"], 3)
+        self.assertFalse(self.store.list_skill_evolution_runs())
+        self.assertEqual(self.store.list_skill_evolution_runs(tenant_id=TENANT)[0]["id"], replay["run_id"])
+        run = engine.propose("llm-review", "Review diff JSON severity fix test", tenant_id=TENANT)
+        self.assertFalse(self.store.list_evolution_runs())
+        self.assertFalse(self.store.update_evolution_run(run["run_id"], "activated", {}))
+        stored, = self.store.list_evolution_runs(tenant_id=TENANT)
+        self.assertIn(current["id"], stored["metrics"]["reproducibility"]["validation_case_ids"])
+        self.assertFalse(engine.rollback("llm-review", 1))
+        self.assertTrue(engine.rollback("llm-review", 1, TENANT))
+        self.assertEqual(self.store.dashboard_stats("other")["active_skill_versions"], 0)
+        self.assertEqual(self.store.dashboard_stats(TENANT)["active_skill_versions"], 1)
+        self.store.save_skill_version("llm-review", "local", 1, True)
+        peer = self.open_store()
+        self.assertEqual(peer.get_active_skill_version("llm-review")["version"], 1)
+        self.assertEqual(peer.active_review_prompt(TENANT), ("Review diff JSON severity fix test", {}))
+        self.assertEqual(peer.active_review_prompt("default"), ("local", {}))
+        self.assertFalse(peer.list_skill_versions("llm-review", "other"))
+
     def test_joint_checkpoint_rolls_back_both_snapshots_on_interruption(self):
         self.store.create("joint", REPOSITORY, 1, {})
         self.store.save_checkpoint("joint", "lead", {"round": 1})

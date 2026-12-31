@@ -360,16 +360,16 @@ class ApiHandler(BaseHTTPRequestHandler):
                 self._send_json(403, {"error": "holdout cases are not exposed through the API"})
                 return
             self._send_json(200, {
-                "cases": self.service.store.list_evaluation_cases(split, True, 100)
+                "cases": self.service.store.list_evaluation_cases(split, True, 100, principal.tenant_id)
             })
             return
         if path == "/v1/evolution/runs":
             self._send_json(200, {
-                "runs": self.service.store.list_evolution_runs(self._limit(query, 50))
+                "runs": self.service.store.list_evolution_runs(self._limit(query, 50), principal.tenant_id)
             })
             return
         if path == "/v1/evolution/status":
-            status = self.service.evolution.status()
+            status = self.service.evolution.status(principal.tenant_id)
             status["provider"] = self.service.llm_config.get("provider", "local")
             status["model"] = self.service.llm_config.get("model", "")
             self._send_json(200, status)
@@ -652,7 +652,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                 self._send_json(202 if ok else 404, {"replayed": ok})
                 return
             if path == "/v1/evaluation/cases":
-                self._principal("manage")
+                principal = self._principal("manage")
                 payload = self._read_json(body)
                 result = self.service.evolution.add_evaluation_case(
                     str(payload.get("name", "")),
@@ -660,6 +660,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                     payload.get("expected_findings", []),
                     str(payload.get("split", "validation")),
                     "api",
+                    principal.tenant_id,
                 )
                 self._send_json(201, result)
                 return
@@ -669,19 +670,16 @@ class ApiHandler(BaseHTTPRequestHandler):
                 result = self.service.evolution.auto_propose(
                     str(payload.get("skill_name", "llm-review")), principal.tenant_id
                 )
-                if result["decision"] == "activated":
-                    self.service.reload_skills()
                 self._send_json(201, result)
                 return
             if path == "/v1/evolution/propose":
-                self._principal("manage")
+                principal = self._principal("manage")
                 payload = self._read_json(body)
                 result = self.service.evolution.propose(
                     str(payload.get("skill_name", "")), str(payload.get("prompt", "")),
                     float(payload["regression_score"]) if "regression_score" in payload else None,
+                    principal.tenant_id,
                 )
-                if result["decision"] == "activated":
-                    self.service.reload_skills()
                 self._send_json(201, result)
                 return
             if path == "/v1/skill-evolution/auto":
@@ -738,10 +736,8 @@ class ApiHandler(BaseHTTPRequestHandler):
                 return
             match = ROLLBACK.match(path)
             if match:
-                self._principal("manage")
-                ok = self.service.evolution.rollback(match.group(1), int(match.group(2)))
-                if ok:
-                    self.service.reload_skills()
+                principal = self._principal("manage")
+                ok = self.service.evolution.rollback(match.group(1), int(match.group(2)), principal.tenant_id)
                 self._send_json(200 if ok else 404, {"activated": ok})
                 return
             self._send_json(404, {"error": "not found"})

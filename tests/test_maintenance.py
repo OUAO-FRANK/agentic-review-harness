@@ -82,6 +82,55 @@ class MaintenanceTests(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT count(*) FROM schema_migrations").fetchone()[0], VERSION)
             self.assertIn("idx_latest_pr", {row[1] for row in conn.execute("PRAGMA index_list(tasks)")})
 
+    def test_unowned_evolution_is_archived_until_an_explicit_offline_import(self):
+        from unittest.mock import patch
+
+        from evoagent.evolution import EvolutionEngine
+        from evoagent.maintenance import main
+
+        with closing(sqlite3.connect(self.db)) as conn, conn:
+            conn.executescript("""
+                CREATE TABLE evaluation_cases(id INTEGER PRIMARY KEY, name TEXT UNIQUE, split TEXT,
+                    diff TEXT, expected_json TEXT, source TEXT, active INTEGER, created_at TEXT);
+                CREATE TABLE skill_versions(id INTEGER PRIMARY KEY, skill_name TEXT, version INTEGER,
+                    prompt TEXT, score REAL, active INTEGER, parent_version INTEGER, created_at TEXT);
+                CREATE TABLE evolution_runs(id TEXT PRIMARY KEY, skill_name TEXT, candidate_version INTEGER,
+                    baseline_version INTEGER, decision TEXT, candidate_score REAL, baseline_score REAL,
+                    metrics_json TEXT, created_at TEXT);
+                CREATE TABLE skill_evolution_runs(id TEXT PRIMARY KEY, skill_name TEXT, candidate_version INTEGER,
+                    baseline_version INTEGER, decision TEXT, candidate_score REAL, baseline_score REAL,
+                    metrics_json TEXT, created_at TEXT);
+                CREATE TABLE skill_artifact_versions(id INTEGER PRIMARY KEY, skill_name TEXT, version INTEGER,
+                    artifact_json TEXT, artifact_sha256 TEXT, score REAL, active INTEGER,
+                    parent_version INTEGER, created_at TEXT, UNIQUE(skill_name,version));
+                INSERT INTO evaluation_cases VALUES(21,'old','validation','private diff','[]','api',1,'2025');
+                INSERT INTO skill_versions VALUES(1,'llm-review',4,'local prompt',1,1,3,'2025');
+                INSERT INTO evolution_runs VALUES('run','llm-review',4,3,'activated',1,.5,'{}','2025');
+                INSERT INTO skill_evolution_runs VALUES('old','demo',1,NULL,'activated',1,0,'{}','2025');
+                INSERT INTO skill_artifact_versions VALUES(1,'demo',1,'{}','digest',1,1,NULL,'2025');
+            """)
+        store = TaskStore(str(self.db))
+        self.assertFalse(store.list_evaluation_cases())
+        self.assertFalse(store.list_evolution_runs())
+        self.assertFalse(store.list_skill_evolution_runs())
+        self.assertFalse(store.list_active_skill_artifacts())
+        self.assertIsNone(store.get_active_skill_version("llm-review"))
+        with patch.dict(os.environ, {"EVOAGENT_DB_PATH": str(self.db), "EVOAGENT_DATABASE_URL": ""}), \
+                patch("builtins.print"):
+            main(["migrate", "--legacy-evolution-tenant", "blue"])
+            with self.assertRaisesRegex(ValueError, "empty"):
+                main(["migrate", "--legacy-evolution-tenant", "red"])
+        EvolutionEngine(store)
+        self.assertEqual(store.get_active_skill_version("llm-review", "blue")["version"], 4)
+        self.assertEqual(store.list_evolution_runs(tenant_id="blue")[0]["id"], "run")
+        self.assertEqual(store.list_skill_evolution_runs(tenant_id="blue")[0]["id"], "old")
+        self.assertEqual(store.list_active_skill_artifacts("blue")[0]["skill_name"], "demo")
+        self.assertEqual(store.list_evaluation_cases(tenant_id="blue")[0]["id"], 21)
+        self.assertNotIn("private diff", str(store.list_evaluation_cases()))
+        self.assertIsNone(store.get_active_skill_version("llm-review", "red"))
+        self.assertFalse(store.list_evolution_runs(tenant_id="red"))
+        self.assertEqual(store.list_audit("blue")[0]["action"], "evolution.import")
+
     def test_backup_is_consistent_and_restore_is_exclusive(self):
         original = TaskStore(str(self.db))
         history(original)

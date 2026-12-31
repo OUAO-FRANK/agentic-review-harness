@@ -103,6 +103,34 @@ class AdvancedFeatureTests(unittest.TestCase):
 
         self.assertEqual(1, result["failure_cases_used"])
         self.assertEqual({"false_positive": 1}, result["learned_categories"])
+        self.assertFalse(store.list_skill_versions("llm-review"))
+        self.assertFalse(store.list_evolution_runs(tenant_id="tenant-b"))
+        self.assertEqual(len(store.list_skill_versions("llm-review", "tenant-a")), 1)
+        self.assertEqual(EvolutionEngine(store).auto_propose()["failure_cases_used"], 0)
+
+    def test_active_review_prompt_and_structured_policy_follow_the_task_tenant(self):
+        service = enable_agentic_service(ReviewService(settings(self.path)))
+        self.addCleanup(service.close)
+        db = service.store
+        for tenant in ("default", "blue", "green"):
+            for name in ("llm-review", "another"):
+                run = service.evolution.propose(name, f"{tenant} diff JSON severity fix test", tenant_id=tenant)
+                self.assertTrue(service.evolution.rollback(name, 1, tenant))
+                db.update_evolution_run(run["run_id"], "activated", {
+                    "structured_candidate": {"candidate": {"owner": tenant, "name": name}},
+                }, tenant)
+        service.reload_skills()
+        for tenant in ("blue", "green", "default", "blue"):
+            reviewer = service._review_harness({}, service.policies.resolve(tenant, "org/app")).reviewer
+            self.assertTrue(reviewer.prompt_overlay.startswith(tenant + " "))
+            self.assertEqual(reviewer.structured_config, {"owner": tenant, "name": "llm-review"})
+        neutral = service._review_harness({}, service.policies.resolve("unconfigured", "org/app"))
+        self.assertEqual(neutral.reviewer.prompt_overlay, "")
+        options = {"release": {"model": service.chat_client.model}, "shadow_of": "other"}
+        shadow = service._review_harness(options, service.policies.resolve("green", "org/app"))
+        self.assertEqual(shadow.reviewer.structured_config["owner"], "green")
+        self.assertIsNone(shadow.reviewer.memory_manager)
+        self.assertIsNotNone(neutral.reviewer.memory_manager)
 
     def test_replay_evaluation_activates_only_an_improved_prompt(self):
         store = TaskStore(self.path)

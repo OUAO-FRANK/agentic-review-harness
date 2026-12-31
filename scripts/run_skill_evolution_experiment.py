@@ -12,6 +12,7 @@ if ROOT not in sys.path:
 from diffledger.evaluation.experiments import SkillEvolutionExperimentSuite  # noqa: E402
 from diffledger.evaluation.experiments import prepare_controlled_experiment_cases  # noqa: E402
 from diffledger.evaluation.scoring import load_jsonl  # noqa: E402
+from evoagent.config import load_dotenv  # noqa: E402
 from evoagent.llm import JsonChatClient  # noqa: E402
 from evoagent.skill_evolution import (  # noqa: E402
     AgentSkillReplayReviewer,
@@ -48,8 +49,15 @@ def main() -> None:
     parser.add_argument("--timeout", type=int, default=120)
     parser.add_argument("--token-budget", type=int, default=12000)
     parser.add_argument("--time-budget", type=int, default=240)
-    parser.add_argument("--minimum-real-cases", type=int, default=300)
-    parser.add_argument("--minimum-validation-f1-improvement", type=float, default=.01)
+    thresholds = dict(os.environ)
+    load_dotenv(target=thresholds)
+    parser.add_argument("--minimum-real-cases", type=int,
+                        default=thresholds.get("EVOAGENT_EVALUATION_MIN_PUBLIC_PRS", 300))
+    parser.add_argument("--minimum-validation-f1-improvement", type=float,
+                        default=thresholds.get("EVOAGENT_EVALUATION_MIN_F1_IMPROVEMENT", .01))
+    parser.add_argument("--minimum-high-risk-improvement", type=float,
+                        default=thresholds.get("EVOAGENT_EVALUATION_MIN_HIGH_RISK_IMPROVEMENT"),
+                        help="Minimum increase in high-risk recall on validation data")
     parser.add_argument("--maximum-metric-regression", type=float, default=0.0)
     parser.add_argument("--max-rounds", type=int, default=3)
     parser.add_argument("--repeats", type=int, default=3)
@@ -70,6 +78,12 @@ def main() -> None:
         parser.error("--base-url, --api-key and --model are required")
     if args.token_budget < 1024:
         parser.error("--token-budget must be at least 1024")
+    if args.minimum_real_cases < 300:
+        parser.error("--minimum-real-cases must be at least 300")
+    if not 0 <= args.minimum_validation_f1_improvement <= 1:
+        parser.error("--minimum-validation-f1-improvement must be between 0 and 1")
+    if args.minimum_high_risk_improvement is not None and not 0 <= args.minimum_high_risk_improvement <= 1:
+        parser.error("--minimum-high-risk-improvement must be between 0 and 1")
 
     client = JsonChatClient(
         args.base_url, args.api_key, args.model,
@@ -87,6 +101,7 @@ def main() -> None:
         reviewer_factory,
         minimum_real_cases=args.minimum_real_cases,
         min_validation_f1_improvement=args.minimum_validation_f1_improvement,
+        min_high_risk_improvement=args.minimum_high_risk_improvement,
         max_metric_regression=args.maximum_metric_regression,
         max_rounds=args.max_rounds,
         repeats=args.repeats,

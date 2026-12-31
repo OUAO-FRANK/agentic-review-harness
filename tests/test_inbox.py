@@ -63,6 +63,38 @@ class InboxTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "stale"):
             inbox.act("team", case_id, "ava", "reject", "ok", SHA)
 
+    def test_new_revision_hides_stale_cases_from_counts_and_paged_inbox(self):
+        inbox = self.store.inbox
+        first, = undecided(self.store, "old", "team").execution["case_ids"]
+        inbox.act("team", first, "ava", "claim", "", SHA)
+        current, = undecided(self.store, "new", "team", "b"*40).execution["case_ids"]
+        self.assertEqual(1, inbox.counts("team")["active"])
+        self.assertEqual([current], [c["id"] for c in inbox.list_cases("team", active=True, limit=1)])
+        inbox.act("team", current, "ava", "accept", "confirmed", "b"*40)
+        self.assertFalse(inbox.list_cases("team", active=True))
+        self.assertEqual(0, inbox.counts("team")["active"])
+        history, = inbox.list_cases("team", task_id="old")
+        self.assertEqual("claim", history["history"][0]["action"])
+
+    def test_late_shadow_cannot_replace_the_newer_primary_revision(self):
+        db = self.store
+        db.create("a", "team/app", 4, {"head_sha": SHA, "shadow_task_id": "replay",
+                                       "shadow_release": {}}, "team", diff=DIFF)
+        current, = undecided(db, "b", "team", "b"*40).execution["case_ids"]
+        old = ReviewReport("team/app", 4, "partial", "unknown", execution={
+            "candidates": [{"status": "needs-review", "reason": "needs caller", "raw": {}}],
+        })
+        # Finishing the older review inserts its shadow after the new head.
+        db.succeed("a", old, TraceEvent(1, TaskState.SUCCESS, "ok", "2100-01-01T00:00:00+00:00"))
+        self.assertEqual(db.get("replay")["input"]["shadow_of"], "a")
+        stale, = old.execution["case_ids"]
+        active = db.inbox.list_cases("team", active=True, limit=1)
+        self.assertEqual([c["id"] for c in active], [current])
+        with self.assertRaisesRegex(ValueError, "stale"):
+            db.inbox.act("team", stale, "ava", "claim", "", SHA)
+        db.inbox.act("team", current, "ava", "accept", "verified", "b"*40)
+        self.assertEqual(db.inbox.counts("team")["active"], 0)
+
     def test_one_of_two_operators_claims_a_case(self):
         case_id, = undecided(self.store, "r1", "team").execution["case_ids"]
 

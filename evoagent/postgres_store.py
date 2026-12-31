@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 from . import schema
 from .access import TenantAccess
 from .dispatch import DispatchStore
+from .evolution_store import EvolutionStore
 from .governance import DataPolicy
 from .repairs import RepairStore
 from .usage import UsageStore
@@ -26,7 +27,7 @@ from .task_history import feedback_list, initialize_task_history_indexes, read_t
 from .task_payload import insert_review, stage_review, write_task_payload
 
 
-class PostgresTaskStore(TenantAccess):
+class PostgresTaskStore(TenantAccess, EvolutionStore):
     def __init__(self, url: str):
         try:
             from psycopg_pool import ConnectionPool
@@ -73,21 +74,8 @@ class PostgresTaskStore(TenantAccess):
                 id BIGSERIAL PRIMARY KEY, task_id TEXT NOT NULL, category TEXT NOT NULL,
                 payload_json JSONB NOT NULL, resolved BOOLEAN NOT NULL DEFAULT FALSE,
                 created_at TIMESTAMPTZ NOT NULL)""",
-            """CREATE TABLE IF NOT EXISTS skill_versions (
-                id BIGSERIAL PRIMARY KEY, skill_name TEXT NOT NULL, version INTEGER NOT NULL,
-                prompt TEXT NOT NULL, score DOUBLE PRECISION NOT NULL, active BOOLEAN NOT NULL DEFAULT FALSE,
-                parent_version INTEGER, created_at TIMESTAMPTZ NOT NULL, UNIQUE(skill_name, version))""",
             """CREATE TABLE IF NOT EXISTS installations (
                 installation_id BIGINT PRIMARY KEY, account_login TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL)""",
-            """CREATE TABLE IF NOT EXISTS evaluation_cases (
-                id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE, split TEXT NOT NULL,
-                diff TEXT NOT NULL, expected_json JSONB NOT NULL, source TEXT NOT NULL,
-                active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ NOT NULL)""",
-            """CREATE TABLE IF NOT EXISTS evolution_runs (
-                id TEXT PRIMARY KEY, skill_name TEXT NOT NULL, candidate_version INTEGER NOT NULL,
-                baseline_version INTEGER, decision TEXT NOT NULL, candidate_score DOUBLE PRECISION NOT NULL,
-                baseline_score DOUBLE PRECISION NOT NULL, metrics_json JSONB NOT NULL,
-                created_at TIMESTAMPTZ NOT NULL)""",
             """CREATE TABLE IF NOT EXISTS skill_artifact_versions (
                 id BIGSERIAL PRIMARY KEY, tenant_id TEXT NOT NULL DEFAULT 'default',
                 skill_name TEXT NOT NULL, version INTEGER NOT NULL,
@@ -101,8 +89,6 @@ class PostgresTaskStore(TenantAccess):
                 baseline_version INTEGER, decision TEXT NOT NULL,
                 candidate_score DOUBLE PRECISION NOT NULL, baseline_score DOUBLE PRECISION NOT NULL,
                 metrics_json JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL)""",
-            "ALTER TABLE skill_artifact_versions ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default'",
-            "ALTER TABLE skill_evolution_runs ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default'",
             "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default'",
             "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS cancel_requested BOOLEAN NOT NULL DEFAULT FALSE",
             "ALTER TABLE installations ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default'",
@@ -389,129 +375,6 @@ class PostgresTaskStore(TenantAccess):
         with self._connect() as conn:
             conn.execute("UPDATE failure_cases SET resolved=TRUE WHERE id=ANY(%s)", (ids,))
 
-    def save_evaluation_case(
-        self, name: str, split: str, diff: str, expected: list,
-        source: str = "manual", active: bool = True,
-    ) -> Dict[str, Any]:
-        with self._connect() as conn:
-            row = conn.execute(
-                "INSERT INTO evaluation_cases(name,split,diff,expected_json,source,active,created_at) "
-                "VALUES (%s,%s,%s,%s::jsonb,%s,%s,%s) ON CONFLICT(name) DO NOTHING RETURNING *",
-                (name, split, diff, json.dumps(expected, ensure_ascii=False), source, active, utc_now()),
-            ).fetchone()
-            if row is None:
-                row = conn.execute(
-                    "SELECT * FROM evaluation_cases WHERE name=%s", (name,)
-                ).fetchone()
-                if (
-                    row["split"] != split
-                    or row["diff"] != diff
-                    or row["expected_json"] != expected
-                ):
-                    raise ValueError(
-                        "evaluation case names are immutable; use a new name for revised content"
-                    )
-        value = dict(row)
-        value["expected"] = value.pop("expected_json")
-        value["created_at"] = value["created_at"].isoformat()
-        return value
-
-    def list_evaluation_cases(
-        self, split: Optional[str] = None, active_only: bool = True, limit: int = 100,
-    ) -> list:
-        clauses = []
-        params = []
-        if split:
-            clauses.append("split=%s")
-            params.append(split)
-        if active_only:
-            clauses.append("active=TRUE")
-        query = "SELECT * FROM evaluation_cases"
-        if clauses:
-            query += " WHERE " + " AND ".join(clauses)
-        query += " ORDER BY id LIMIT %s"
-        params.append(max(1, min(limit, 500)))
-        with self._connect() as conn:
-            rows = conn.execute(query, params).fetchall()
-        values = [dict(row) for row in rows]
-        for value in values:
-            value["expected"] = value.pop("expected_json")
-            value["created_at"] = value["created_at"].isoformat()
-        return values
-
-    def save_evolution_run(self, run: Dict[str, Any]) -> Dict[str, Any]:
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO evolution_runs(id,skill_name,candidate_version,baseline_version,decision,"
-                "candidate_score,baseline_score,metrics_json,created_at) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s)",
-                (
-                    run["id"], run["skill_name"], run["candidate_version"], run.get("baseline_version"),
-                    run["decision"], run["candidate_score"], run["baseline_score"],
-                    json.dumps(run["metrics"], ensure_ascii=False), run["created_at"],
-                ),
-            )
-        return run
-
-    def list_evolution_runs(self, limit: int = 50) -> list:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM evolution_runs ORDER BY created_at DESC LIMIT %s",
-                (max(1, min(limit, 200)),),
-            ).fetchall()
-        values = [dict(row) for row in rows]
-        for value in values:
-            value["metrics"] = value.pop("metrics_json")
-            value["created_at"] = value["created_at"].isoformat()
-        return values
-
-    def update_evolution_run(self, run_id: str, decision: str, metrics: Dict[str, Any]) -> bool:
-        with self._connect() as conn:
-            cursor = conn.execute(
-                "UPDATE evolution_runs SET decision=%s,metrics_json=%s::jsonb WHERE id=%s",
-                (decision, json.dumps(metrics, ensure_ascii=False), run_id),
-            )
-            return cursor.rowcount == 1
-
-    def get_active_skill_version(self, skill_name: str) -> Optional[Dict[str, Any]]:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM skill_versions WHERE skill_name=%s AND active=TRUE ORDER BY version DESC LIMIT 1",
-                (skill_name,),
-            ).fetchone()
-        return dict(row) if row else None
-
-    def save_skill_version(self, skill_name: str, prompt: str, score: float, activate: bool = False) -> Dict[str, Any]:
-        active = self.get_active_skill_version(skill_name)
-        with self._connect() as conn:
-            conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (skill_name,))
-            row = conn.execute(
-                "SELECT COALESCE(MAX(version),0) AS version FROM skill_versions WHERE skill_name=%s",
-                (skill_name,),
-            ).fetchone()
-            version = int(row["version"]) + 1
-            if activate:
-                conn.execute("UPDATE skill_versions SET active=FALSE WHERE skill_name=%s", (skill_name,))
-            conn.execute(
-                "INSERT INTO skill_versions(skill_name,version,prompt,score,active,parent_version,created_at) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s)",
-                (skill_name, version, prompt, score, activate, active["version"] if active else None, utc_now()),
-            )
-        return {"skill_name": skill_name, "version": version, "score": score, "active": activate}
-
-    def list_skill_versions(self, skill_name: str) -> list:
-        with self._connect() as conn:
-            return list(conn.execute("SELECT * FROM skill_versions WHERE skill_name=%s ORDER BY version DESC", (skill_name,)).fetchall())
-
-    def activate_skill_version(self, skill_name: str, version: int) -> bool:
-        with self._connect() as conn:
-            exists = conn.execute("SELECT 1 FROM skill_versions WHERE skill_name=%s AND version=%s", (skill_name, version)).fetchone()
-            if not exists:
-                return False
-            conn.execute("UPDATE skill_versions SET active=FALSE WHERE skill_name=%s", (skill_name,))
-            conn.execute("UPDATE skill_versions SET active=TRUE WHERE skill_name=%s AND version=%s", (skill_name, version))
-        return True
-
     def save_skill_artifact(
         self, skill_name: str, artifact: Dict[str, Any], score: float,
         activate: bool = False, tenant_id: str = "default",
@@ -622,20 +485,13 @@ class PostgresTaskStore(TenantAccess):
         return run
 
     def list_skill_evolution_runs(
-        self, limit: int = 50, tenant_id: Optional[str] = None,
+        self, limit: int = 50, tenant_id: str = "default",
     ) -> list:
         with self._connect() as conn:
-            if tenant_id is None:
-                rows = conn.execute(
-                    "SELECT * FROM skill_evolution_runs ORDER BY created_at DESC LIMIT %s",
-                    (max(1, min(limit, 200)),),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT * FROM skill_evolution_runs WHERE tenant_id=%s "
-                    "ORDER BY created_at DESC LIMIT %s",
-                    (tenant_id, max(1, min(limit, 200))),
-                ).fetchall()
+            rows = conn.execute(
+                "SELECT * FROM skill_evolution_runs WHERE tenant_id=%s ORDER BY created_at DESC LIMIT %s",
+                (tenant_id, max(1, min(limit, 200))),
+            ).fetchall()
         values = [dict(row) for row in rows]
         for value in values:
             value["metrics"] = value.pop("metrics_json")
@@ -800,6 +656,7 @@ class PostgresTaskStore(TenantAccess):
                 ).fetchone()["n"]
             skills = conn.execute(
                 "SELECT COUNT(*) AS n FROM skill_versions WHERE active=TRUE"
+                + (" AND tenant_id=%s" if tenant_id is not None else ""), params
             ).fetchone()["n"]
             if tenant_id is None:
                 skills += conn.execute(

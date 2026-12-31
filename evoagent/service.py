@@ -85,10 +85,9 @@ class ReviewService:
             "1.0.0", "Reliability and observability review",
         )
         if self.llm_config:
-            active = self.store.get_active_skill_version("llm-review")
             self.registry.register(
                 "llm-review",
-                self._build_llm_reviewer(active["prompt"] if active else ""),
+                self._build_llm_reviewer(),
                 "1.0.0", "Context-aware AI code review via %s" % self.llm_config["provider"],
             )
         self.registry.reload()
@@ -235,7 +234,7 @@ class ReviewService:
             extra_headers=dict(self.llm_config.get("headers") or {}),
         )
 
-    def _build_agentic_reviewer(self) -> AgenticReviewer | LocalRuleReviewer:
+    def _build_agentic_reviewer(self, prompt="", structured_config=None) -> AgenticReviewer | LocalRuleReviewer:
         if self.settings.review_engine == "local":
             return LocalRuleReviewer()
         enabled = {
@@ -246,18 +245,6 @@ class ReviewService:
         })
         if unknown:
             raise ValueError("unsupported enabled Agent role(s): %s" % ", ".join(sorted(unknown)))
-        active_prompt = self.store.get_active_skill_version("llm-review")
-        structured_config = {}
-        if active_prompt:
-            run = next((
-                item for item in self.store.list_evolution_runs(200)
-                if int(item.get("candidate_version") or 0) == int(active_prompt["version"])
-                and (item.get("metrics") or {}).get("structured_candidate")
-            ), None)
-            if run:
-                structured_config = (
-                    run["metrics"]["structured_candidate"].get("candidate") or {}
-                )
         return AgenticReviewer(
             self.store, self.chat_client,
             self.settings.agent_token_budget,
@@ -271,7 +258,7 @@ class ReviewService:
             ],
             None,
             self.settings.repair_test_command,
-            active_prompt["prompt"] if active_prompt else "",
+            prompt,
             structured_config,
             self.memory,
             self.context_manager,
@@ -279,13 +266,6 @@ class ReviewService:
         )
 
     def reload_skills(self) -> list:
-        if self.llm_config:
-            active = self.store.get_active_skill_version("llm-review")
-            self.registry.register(
-                "llm-review",
-                self._build_llm_reviewer(active["prompt"] if active else ""),
-                "1.0.0", "Context-aware AI code review via %s" % self.llm_config["provider"],
-            )
         self.registry.reload()
         skills = self.registry.list()
         self.reviewer = self._build_agentic_reviewer()
@@ -590,13 +570,17 @@ class ReviewService:
         model = options.get("release", {}).get("model")
         if model and "models" in policy.rules and model not in policy.rules["models"]:
             raise ValueError("configured model is not allowed by policy")
-        if not model or (model == getattr(self.chat_client, "model", None) and not options.get("shadow_of")):
+        # The shared harness has no tenant prompt. Read the current version on workers too.
+        prompt, config = self.store.active_review_prompt(policy.tenant) if self.chat_client else ("", {})
+        override = model and model != getattr(self.chat_client, "model", None)
+        if not (prompt or config or override or (model and options.get("shadow_of"))):
             return self.harness
-        if not self.chat_client or (model != self.chat_client.model and model not in policy.rules.get("models", [])):
+        if not self.chat_client or (override and model not in policy.rules.get("models", [])):
             raise ValueError("review model unavailable")
-        reviewer = self._build_agentic_reviewer()
-        reviewer.client = copy(self.chat_client)
-        reviewer.client.model = model
+        reviewer = self._build_agentic_reviewer(prompt, config)
+        if override:
+            reviewer.client = copy(self.chat_client)
+            reviewer.client.model = model
         if options.get("shadow_of"):
             reviewer.memory_manager = None
         return ReviewHarness(self.store, reviewer, self.settings.max_steps, self.settings.timeout_seconds,
