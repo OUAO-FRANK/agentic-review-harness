@@ -169,6 +169,85 @@ class ReviewIntegrityTests(unittest.TestCase):
         wrong = dict(CLAIM, evidence="x = price(item)\ntotal -= x", call_chain=[site])
         self.assertFalse(self.review(Worker({"findings": [wrong]}), diff).findings)
 
+    def test_python_lookalikes_cannot_confirm_a_high_risk_call(self):
+        for index, source in enumerate((
+            "# x = price(item)", 'help = "x = price(item)"', "def price(item): pass",
+            "class price(item): pass", "x = other(item)  # price(item)", "price(item",
+        )):
+            with self.subTest(source=source):
+                site = {"path": "a.py", "line": 1, "symbol": "price"}
+                claim = dict(CLAIM, evidence=source, call_chain=[site])
+                result = self.review(Worker({"findings": [claim]}), DIFF.replace("x = 2", source), task=str(index))
+                self.assertFalse(result.findings)
+                self.assertEqual("needs-review", result.execution["candidates"][0]["status"])
+
+    def test_python_call_checks_include_unchanged_hunk_context(self):
+        diff = '--- a/a.py\n+++ b/a.py\n@@ -9,3 +9,3 @@\n text = """\n-old\n+price(item)\n """\n'
+        site = {"path": "a.py", "line": 10, "symbol": "price"}
+        claim = dict(CLAIM, line=10, evidence="price(item)", call_chain=[site])
+        report = self.review(Worker({"findings": [claim]}), diff)
+        self.assertFalse(report.findings)
+        self.assertEqual("needs-review", report.execution["candidates"][0]["status"])
+
+    def test_python_chain_verifies_each_site_and_preserves_real_calls(self):
+        diff = ("--- a/a.py\n+++ b/a.py\n@@ -9 +9,4 @@\n-old\n"
+                "+    x = store.price(\n+        item)\n+    save(x)\n+    # save(x)\n")
+        first = {"path": "a.py", "line": 9, "symbol": "store.price"}
+        second = {"path": "a.py", "line": 11, "symbol": "save"}
+        for i, (start, end, accepted) in enumerate((
+            (first, second, True),
+            (dict(first, symbol="price"), second, True),
+            (dict(first, symbol="other.price"), second, False),
+            (first, dict(second, line=12), False),
+            (first, dict(second, line=10), False),
+        )):
+            with self.subTest(start=start, end=end):
+                claim = dict(CLAIM, line=9, evidence="x = store.price(", call_chain=[start, end])
+                result = self.review(Worker({"findings": [claim]}), diff, task=str(i))
+                self.assertEqual(accepted, bool(result.findings))
+
+    def test_head_source_decides_when_hunk_hides_string_delimiters(self):
+        from evoagent.diff_parser import parse_unified_diff
+        from evoagent.gates import FindingGate
+        from evoagent.review.adjudication import worker_findings
+
+        diff = DIFF.replace("-1 +1", "-2 +2").replace("x = 2", "price(item)")
+        parsed = parse_unified_diff(diff)
+        site = {"path": "a.py", "line": 2, "symbol": "price"}
+        claim = dict(CLAIM, line=2, evidence="price(item)", call_chain=[site])
+        findings = worker_findings({"findings": [claim]}, parsed, "security")
+        gate = FindingGate()
+        self.assertTrue(gate.apply(findings, parsed).accepted)
+        for text, accepted in (('help = """\nprice(item)\n"""', False), ("# cost\nprice(item)", True),
+                               ("# cost\nprice(other)", False), ("bad syntax\nprice(item)", False)):
+            with self.subTest(text=text):
+                result = gate.apply(findings, parsed, diff=diff, sources={"a.py": text})
+                self.assertEqual(accepted, bool(result.accepted))
+
+    def test_unrelated_cross_file_call_cannot_complete_a_python_chain(self):
+        site = {"path": "a.py", "line": 1, "symbol": "price"}
+        caller = {"path": "b.py", "line": 1, "symbol": "checkout"}
+        claim = dict(CLAIM, evidence="price(item)", call_chain=[site, caller])
+        diff = DIFF.replace("x = 2", "price(item)") + DIFF.replace("a.py", "b.py")
+        for index, (other, accepted) in enumerate((("checkout(item)", True), ('label = "checkout(item)"', False))):
+            with self.subTest(other=other):
+                report = self.review(Worker({"findings": [claim]}), diff.replace("x = 2", other), task=str(index))
+                self.assertEqual(accepted, bool(report.findings))
+
+    def test_same_name_elsewhere_on_the_line_cannot_confirm_a_quoted_example(self):
+        site = {"path": "a.py", "line": 1, "symbol": "price"}
+        claim = dict(CLAIM, evidence="price(item)", call_chain=[site])
+        for index, (source, accepted) in enumerate((
+            ("x = price(safe)  # price(item)", False),
+            ('s = "price(item)"; x = price(safe)', False),
+            ('x = price("price(item)")', False),
+            ('s = "price(item)"; x = price(item)', True),
+            ('总额 = store.price(item)', True),
+        )):
+            with self.subTest(source=source):
+                result = self.review(Worker({"findings": [claim]}), DIFF.replace("x = 2", source), task=str(index))
+                self.assertEqual(accepted, bool(result.findings))
+
     def test_scanner_ast_still_confirms_a_long_line_with_a_bounded_quote(self):
         diff = DIFF.replace("x = 2", "x = eval(user_input)  # " + "long comment " * 25)
         report = self.review(Worker(), diff)

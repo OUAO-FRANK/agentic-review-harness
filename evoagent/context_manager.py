@@ -5,7 +5,6 @@ maps every hunk to a compact semantic record, ranks hunks for the active role, a
 reduces the result to a bounded model-facing view.  Historical memories and tool
 observations are treated as untrusted context, never as proof.
 """
-from dataclasses import dataclass
 import hashlib
 import json
 import math
@@ -13,7 +12,7 @@ import re
 import threading
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from .diff_parser import HUNK_HEADER, file_header_path, iter_diff_lines
+from .diff_parser import DiffHunk, iter_diff_lines, parse_hunks
 
 SYMBOL = re.compile(
     r"(?:def|class|function|func|interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)"
@@ -64,28 +63,6 @@ def _clip(value: str, limit: int) -> str:
     left = max(1, int(limit * 0.7))
     right = max(1, limit - left - 15)
     return value[:left] + "\n...<omitted>...\n" + value[-right:]
-
-
-@dataclass(frozen=True)
-class DiffHunk:
-    index: int
-    path: str
-    header: str
-    lines: Tuple[str, ...]
-    old_start: int
-    new_start: int
-
-    @property
-    def content(self) -> str:
-        return "\n".join((self.header, *self.lines))
-
-    @property
-    def added(self) -> int:
-        return sum(line.startswith("+") for line in self.lines)
-
-    @property
-    def deleted(self) -> int:
-        return sum(line.startswith("-") for line in self.lines)
 
 
 class ContextManager:
@@ -177,7 +154,7 @@ class ContextManager:
         max_tokens: Optional[int] = None, *, truncated_paths: set[str] | None = None,
     ) -> Dict[str, Any]:
         budget = max(256, min(int(max_tokens or self.diff_token_budget), self.input_token_budget))
-        hunks = self._parse_hunks(diff)
+        hunks = parse_hunks(diff)
         focus = {str(path).replace("\\", "/").lower() for path in focus_files if path}
         domains = {str(value).lower() for value in risk_domains if value}
         mapped = [self._map_hunk(hunk, focus, domains) for hunk in hunks]
@@ -392,44 +369,6 @@ class ContextManager:
             "memory_recall": memory,
             "compressions": events,
         }
-
-    @staticmethod
-    def _parse_hunks(diff: str) -> List[DiffHunk]:
-        hunks: List[DiffHunk] = []
-        path = ""
-        header = ""
-        lines: List[str] = []
-        old_start = new_start = 0
-
-        def flush() -> None:
-            if header:
-                hunks.append(DiffHunk(
-                    len(hunks), path or "unknown", header, tuple(lines), old_start, new_start,
-                ))
-
-        for kind, raw in iter_diff_lines(diff):
-            if kind in {"boundary", "old-file", "new-file"}:
-                flush()
-                header = ""
-                lines = []
-                if kind == "boundary":
-                    path = ""
-                elif kind == "new-file":
-                    path = file_header_path(raw)
-            elif kind == "hunk":
-                flush()
-                header = raw
-                lines = []
-                match = HUNK_HEADER.match(raw)
-                assert match is not None
-                old_start = int(match.group("old"))
-                new_start = int(match.group("new"))
-            elif kind == "body" and header:
-                lines.append(raw)
-        flush()
-        if not hunks and diff.strip():
-            hunks.append(DiffHunk(0, path or "unknown", "@@ unparsed diff @@", tuple(diff.splitlines()), 0, 0))
-        return hunks
 
     def _map_hunk(self, hunk: DiffHunk, focus: set, domains: set) -> Dict[str, Any]:
         lowered = hunk.content.lower()
