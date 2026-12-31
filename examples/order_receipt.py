@@ -1,7 +1,4 @@
 def save_order(database, order):
-    """Return True only when the order has been saved."""
-    try:
-        database.save(order)
-    except Exception:
-        pass
+    """Return True after saving the order, propagating any write error."""
+    database.save(order)
     return True
