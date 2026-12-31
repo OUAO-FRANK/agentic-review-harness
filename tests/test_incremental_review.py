@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from agentic_fake import enable_agentic_service
+from github_fixtures import trusted_pull
 
 from evoagent.config import Settings
 from evoagent.github_updates import check_preview
@@ -38,17 +39,55 @@ class IncrementalReviewTests(unittest.TestCase):
         return self.service.handle_github_pull_request({
             "action": "synchronize", "number": 1, "repository": {"full_name": "org/repo"},
             "before": before,
-            "pull_request": {
-                "base": {"sha": base}, "head": {"sha": head},
-                "diff_url": "https://github.com/org/repo/pull/1.diff",
-            },
+            "pull_request": trusted_pull("org/repo", 1, base, head),
         }, delivery, delivery)
 
     def complete(self, head, base=BASE, **totals):
         self.service.github.get_pull_request.return_value = {
-            "base": {"sha": base}, "head": {"sha": head}, **totals,
+            **trusted_pull("org/repo", 1, base, head), **totals,
         }
         self.service._process_queued(self.service.queue.submit.call_args.args[0])
+
+    def test_webhook_rejects_untrusted_events_before_scheduling(self):
+        valid = trusted_pull("org/repo", 1, BASE, FIRST)
+        for i, changes in enumerate((
+            {"draft": True}, {"user": {"type": "Bot"}}, {"author_association": "CONTRIBUTOR"},
+            {"head": {**valid["head"], "repo": {"full_name": "other/fork"}}},
+            {"base": {**valid["base"], "ref": "other"}}, {"number": 2}, {"state": "closed"},
+            {"head": {**valid["head"], "sha": None}},
+        )):
+            event = {"action": "opened", "repository": {"full_name": "org/repo"},
+                     "number": 1, "pull_request": {**valid, **changes}}
+            with self.subTest(i=i):
+                result = self.service.handle_github_pull_request(event, str(i), str(i))
+                self.assertTrue(result["ignored"])
+        self.service.queue.submit.assert_not_called()
+        self.assertFalse(self.service.store.list_tasks())
+
+    def test_worker_rechecks_eligibility_before_fetching(self):
+        self.trigger(FIRST, "opened")
+        with self.assertRaises(PermanentTaskError):
+            self.complete(FIRST, draft=True)
+        self.service.github.fetch_diff.assert_not_called()
+
+    def test_retry_with_an_already_captured_diff_checks_eligibility_again(self):
+        task_id = self.trigger(FIRST, "opened")["task_id"]
+        self.service.store.save_task_payload(task_id, FULL, input_updates={"diff_pending": False})
+        with self.assertRaises(PermanentTaskError):
+            self.complete(FIRST, draft=True)
+        self.service.github.fetch_diff.assert_not_called()
+
+    def test_reopen_after_cancel_renews_once_and_preserves_original_delivery(self):
+        original = self.trigger(FIRST, "first")["task_id"]
+        self.assertTrue(self.service.cancel_task(original, "default"))
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            rows = list(pool.map(lambda n: self.trigger(FIRST, f"repeat-{n}"), range(3)))
+        self.assertEqual(1, len({r["task_id"] for r in rows}))
+        self.assertNotEqual(original, rows[0]["task_id"])
+        self.assertEqual(2, self.service.queue.submit.call_count)
+        self.assertEqual(original, self.trigger(FIRST, "first")["task_id"])
+        self.complete(FIRST)
+        self.assertEqual("SUCCESS", self.trigger(FIRST, "after")["state"])
 
     def test_cancel_during_remote_snapshot_stops_before_head_or_review(self):
         from dataclasses import replace
@@ -110,14 +149,12 @@ class IncrementalReviewTests(unittest.TestCase):
             self.trigger(NEXT, "conflict")
         self.assertEqual(1, len(self.service.store.list_tasks()))
 
-    def test_concurrent_identical_webhook_without_shas_also_gets_one_task(self):
+    def test_concurrent_webhooks_without_shas_never_schedule_unpinned_reviews(self):
         with ThreadPoolExecutor(max_workers=4) as pool:
             responses = list(pool.map(lambda n: self.trigger(None, "no-refs"), range(4)))
-        task_id = responses[0]["task_id"]
-        self.assertTrue(task_id)
-        self.assertEqual({task_id}, {event["task_id"] for event in responses})
-        self.assertEqual(1, len(self.service.store.list_tasks()))
-        self.service.queue.submit.assert_called_once()
+        self.assertTrue(all(row["ignored"] for row in responses))
+        self.assertFalse(self.service.store.list_tasks())
+        self.service.queue.submit.assert_not_called()
 
     def test_new_head_uses_only_delta_and_force_push_reviews_full_diff(self):
         self.trigger(FIRST, "first")

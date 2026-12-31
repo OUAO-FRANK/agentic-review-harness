@@ -142,6 +142,36 @@ class OutboxTests(unittest.TestCase):
         self.assertEqual("LEASED", self.store.publications.get("a")["status"])
         self.assertEqual("PUBLISHED", self.store.publications.get("b")["status"])
 
+    def test_pre_upgrade_send_is_scoped_to_its_original_revision(self):
+        self.enqueue("legacy")
+        self.store.update_task_input("legacy", {"github_revision": ["a"*40, "b"*40]})
+        outbox = self.store.publications
+        job = outbox.claim(self.now, 10)
+        outbox.begin_send(job, self.now, 10, "receipt", [])
+        outbox.finish(job, "UNCERTAIN")
+        self.assertTrue(outbox.uncertain("org/repo", 1, "b"*40, "default"))
+        self.assertFalse(outbox.uncertain("org/repo", 1, "c"*40, "default"))
+
+    def test_missing_receipt_releases_new_revision_but_never_resends_same_commit(self):
+        self.enqueue("a")
+        self.remote.timeout = True
+        self.remote.visible = False
+        self.worker().run_one()
+        self.remote.timeout = False
+        for _ in range(3):
+            self.now += 31
+            self.worker().run_one()
+        self.assertEqual("UNCERTAIN", self.store.publications.get("a")["status"])
+        self.enqueue("same")
+        self.assertTrue(self.worker().run_one())
+        self.assertEqual(1, self.remote.writes)
+        self.assertEqual("SKIPPED", self.store.publications.get("same")["status"])
+        self.enqueue("new")
+        self.remote.get_pull_request = lambda *_: dict(REVISION, head={"sha": "c" * 40})
+        self.assertTrue(self.worker().run_one())
+        self.assertEqual("PUBLISHED", self.store.publications.get("new")["status"])
+        self.assertEqual(2, self.remote.writes)
+
     def test_restart_after_timeout_waits_for_remote_receipt_without_posting_again(self):
         self.enqueue("a")
         self.enqueue("b")

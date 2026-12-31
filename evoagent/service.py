@@ -28,7 +28,9 @@ from .observability import AlertManager, Observability
 from .postgres_store import create_store
 from .publication_outbox import PublicationWorker
 from .review.coverage import inventory
-from .review.incremental import StalePullRequest, normalize_sha, pull_revision, select_diff
+from .review.incremental import (
+    StalePullRequest, eligible_pull, matches_webhook, normalize_sha, pull_revision, select_diff,
+)
 from .review.policy import CAPACITY, Policies
 from .review.diagnostics import import_sarif
 from .review.workspace import Workspace
@@ -451,19 +453,23 @@ class ReviewService:
         self._enqueue_task(task_id, tenant_id, initial=True)
         return {"task_id": task_id, "state": "PENDING", "queue": self.queue.backend}
 
-    def _enqueue_task(self, task_id: str, tenant_id: str, *, initial: bool = False) -> None:
+    def _enqueue_task(self, task_id: str, tenant_id: str, *, initial: bool = False, dead_only=False) -> bool:
         try:
-            if (initial and self.dispatcher.thread is not None
+            if not initial:
+                if not dead_only and not self.store.dispatch.get(task_id):
+                    # Tasks created before the delivery table was introduced.
+                    self.queue.submit({"task_id": task_id, "tenant_id": tenant_id}, message_id=task_id)
+                    return True
+                if not self.store.dispatch.requeue(task_id, tenant_id, dead_only=dead_only):
+                    return False
+            if (self.dispatcher.thread is not None
                     and self.queue.backend == "memory-acked" and any(self.dispatcher.limits.values())):
                 # The intent is durable. Let one dispatcher choose the oldest eligible
                 # job so arriving HTTP requests cannot keep taking the last slot.
                 self.dispatcher.wake.set()
-            elif self.store.dispatch.get(task_id):
-                if not self.dispatcher.send(task_id, resume=not initial):
-                    return
-            else:
-                # Tasks created before the delivery table was introduced.
-                self.queue.submit({"task_id": task_id, "tenant_id": tenant_id}, message_id=task_id)
+            elif not self.dispatcher.send(task_id):
+                # Another dispatcher won or the committed request must wait for capacity.
+                return True
         except Exception:
             if initial:
                 error = "Could not enqueue review"
@@ -472,6 +478,7 @@ class ReviewService:
                 )
             raise
         metrics.inc("reviews_enqueued_total")
+        return True
 
     def _process_queued(self, payload: Dict[str, Any]) -> None:
         task_id = payload["task_id"]
@@ -491,6 +498,8 @@ class ReviewService:
         metrics.observe("queue_wait", max(0, job["started"] - job["created"]))
         try:
             with self.dispatcher.running(job):
+                if job["attempts"] > self.settings.queue_max_attempts:
+                    raise PermanentTaskError("Review retry limit exhausted")
                 self._run_queued(task, payload)
         except ObsoleteExecution:
             return
@@ -510,6 +519,13 @@ class ReviewService:
         if diff is None and diff_url:
             diff = self._capture_review_diff(task, diff_url, installation_id)
             task = self.store.get(task_id, task["tenant_id"])
+        elif diff is not None and diff_url and options.get("github_revision"):
+            # A retry can reuse the snapshot, but the PR may no longer be eligible.
+            repository, number = task["repository"], task["pull_request"]
+            client = self.github_client_for_installation(installation_id)
+            if not matches_webhook(client.get_pull_request(repository, number), repository, number,
+                                   options["github_revision"]):
+                raise PermanentTaskError("PR changed or is no longer eligible for review")
         if diff is None:
             raise PermanentTaskError("task payload no longer exists")
 
@@ -627,29 +643,8 @@ class ReviewService:
     def _on_dead_letter(self, payload: Dict[str, Any], error: str) -> None:
         task_id = payload.get("task_id", "")
         tenant_id = payload.get("tenant_id", "default")
-        if "execution_generation" in payload and not self.store.dispatch.dead(
-            task_id, payload["execution_generation"], tenant_id
-        ):
-            return
-        task = self.store.get(task_id, tenant_id) if task_id else None
-        if task and task.get("state") not in {
-            TaskState.SUCCESS.value, TaskState.FAILED.value, TaskState.CANCELLED.value,
-        }:
-            step = max(
-                [int(item.get("step", 0)) for item in task.get("trace", [])] or [0]
-            ) + 1
-            self.store.fail(
-                task_id, error,
-                TraceEvent(
-                    step, TaskState.FAILED,
-                    "Task entered the dead-letter queue: %s" % error, utc_now(),
-                ),
-            )
-        self.store.create_alert(
-            tenant_id, "dlq:%s" % (task_id or "unknown"), "critical",
-            "Task %s entered the dead-letter queue: %s" % (task_id, error),
-        )
-        metrics.inc("dead_letters_total")
+        if self.store.dispatch.dead(task_id, payload.get("execution_generation"), tenant_id, error):
+            metrics.inc("dead_letters_total")
 
     def handle_github_comment(self, payload, delivery_id, digest):
         return accept_comment(self, payload, delivery_id, digest)
@@ -692,26 +687,29 @@ class ReviewService:
             task = self.store.get(previous["task_id"], tenant_id)
             return {"duplicate": True, "task_id": previous["task_id"], "state": task["state"]}
         action = payload.get("action")
-        if action not in {"opened", "reopened", "synchronize"}:
+        if action not in {"opened", "reopened", "synchronize", "ready_for_review"}:
             self.store.claim_webhook(delivery_id, tenant_id, "pull_request", payload_sha256)
             return {"ignored": True, "reason": "unsupported pull_request action: %s" % action}
-        self._require_agentic_model()
         pull = payload.get("pull_request") or {}
         repository = (payload.get("repository") or {}).get("full_name", "")
         number = payload.get("number")
-        diff_url = pull.get("diff_url")
-        if not valid_repository(repository) or not diff_url:
+        if not valid_repository(repository):
             raise ValueError("invalid GitHub pull_request payload")
         self._validate_pr(number)
         self._authorize_repository(tenant_id, repository)
+        if not eligible_pull(pull, repository, number):
+            self.store.claim_webhook(delivery_id, tenant_id, "pull_request", payload_sha256)
+            return {"ignored": True, "reason": "PR is not eligible for review"}
+        self._require_agentic_model()
         revision = pull_revision(pull)
         github = {
-            "diff_url": diff_url, "github_issue_url": pull.get("issue_url", ""),
+            "diff_url": f"https://api.github.com/repos/{repository}/pulls/{number}",
+            "github_issue_url": pull.get("issue_url", ""),
             "installation_id": installation_id,
         }
         task_id, created = self._create_deferred_task(
             repository, number, "github-webhook", tenant_id,
-            {**github, "github_revision": list(revision) if revision else None,
+            {**github, "github_revision": list(revision),
              "github_before_sha": normalize_sha(payload.get("before"))},
             revision=revision, delivery=(delivery_id, payload_sha256),
         )
@@ -796,18 +794,10 @@ class ReviewService:
         return {"recorded": True, "category": category}
 
     def dead_letters(self, tenant_id, limit=100):
-        rows = [item for item in self.queue.dead_letters(500)
-                if (item.get("payload") or {}).get("tenant_id") == tenant_id]
-        return rows[:max(1, min(limit, 500))]
+        return self.store.dispatch.dead_letters(tenant_id, limit)
 
     def replay_delivery(self, tenant_id, message_id):
-        if not any(row["message_id"] == message_id for row in self.dead_letters(tenant_id, 500)):
-            return False
-        if not self.store.get(message_id, tenant_id):
-            return False
-        if self.store.dispatch.get(message_id):
-            return self.dispatcher.send(message_id, resume="dead")
-        return self.queue.replay_dead_letter(message_id)
+        return self._enqueue_task(message_id, tenant_id, dead_only=True)
 
     def mode_info(self):
         if self.settings.review_engine == "local":
@@ -826,7 +816,8 @@ class ReviewService:
             raise ValueError("review cancelled, request a new review")
         if not task["input"].get("diff_url") and self.store.get_task_payload(task_id) is None:
             raise ValueError("task payload is no longer available")
-        self._enqueue_task(task_id, task["tenant_id"])
+        if not self._enqueue_task(task_id, task["tenant_id"]):
+            raise ValueError("review is already running or no longer resumable")
         return {"task_id": task_id, "state": "PENDING", "resumed": True}
 
     def cancel_task(self, task_id: str, tenant_id: Optional[str] = None) -> bool:

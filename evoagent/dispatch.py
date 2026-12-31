@@ -1,12 +1,12 @@
 """Durable review delivery. The database owns a run, the queue only wakes a worker."""
 
-from contextlib import contextmanager
-from contextvars import ContextVar
-from datetime import datetime, timezone
 import json
 import logging
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import UTC, datetime
 
 from .records import Records
 
@@ -76,7 +76,7 @@ class DispatchStore(Records):
     def stats(self, tenant, window_seconds):
         now = time.time()
         since = now - window_seconds
-        cutoff = datetime.fromtimestamp(since, timezone.utc).isoformat()
+        cutoff = datetime.fromtimestamp(since, UTC).isoformat()
         with self.connect() as conn:
             tasks = self._sql(conn, """SELECT state,COUNT(*) AS n FROM tasks WHERE tenant_id=?
                 AND state IN ('SUCCESS','FAILED') AND updated_at>=? GROUP BY state""",
@@ -129,20 +129,37 @@ class DispatchStore(Records):
             row = self._sql(conn, "SELECT * FROM review_dispatch WHERE task_id=?", (task_id,)).fetchone()
             return dict(row) if row else None
 
-    def reserve(self, seconds, *, task_id=None, resume=False, now=None,
+    def requeue(self, task_id, tenant_id, *, dead_only=False):
+        """Commit the operator's intent even when there is no free slot yet."""
+        now = time.time()
+        condition = "status='dead' AND generation>0" if dead_only else (
+            "status!='done' AND (status!='running' OR due<=?)"
+        )
+        args = (now, task_id, tenant_id) if dead_only else (now, task_id, tenant_id, now)
+        with self.connect() as conn:
+            # Retention cannot erase the input between this check and the reset.
+            self.lock_scope(conn, "retention:" + tenant_id)
+            changed = self._sql(conn, f"""UPDATE review_dispatch
+                SET status='ready',due=?,generation=generation+1,attempts=0,last_error=NULL
+                WHERE task_id=? AND tenant_id=? AND {condition}
+                AND EXISTS (SELECT 1 FROM tasks t WHERE t.id=review_dispatch.task_id
+                    AND NOT t.cancel_requested AND t.state NOT IN ('SUCCESS','CANCELLED'))
+                AND NOT EXISTS (SELECT 1 FROM review_expiry e WHERE e.task_id=review_dispatch.task_id)""",
+                args).rowcount
+            if not changed:
+                return False
+            self._sql(conn, """UPDATE tasks SET state='PENDING',error=NULL,updated_at=?
+                WHERE id=? AND tenant_id=?""",
+                (datetime.fromtimestamp(now, UTC).isoformat(), task_id, tenant_id))
+            return True
+
+    def reserve(self, seconds, *, task_id=None, now=None,
                 tenant_limit=0, repository_limit=0, per_minute=0, scoped=False):
         """Lease before queue I/O. A lost queue receipt is recoverable after the lease."""
         now = time.time() if now is None else now
-        if resume and not task_id:
-            raise ValueError("Resume requires a task")
         due = "status NOT IN ('done','dead') AND due <= ?"
         condition = due
         args = [now]
-        if resume == 'dead':
-            condition = "status = 'dead'"
-            args = []
-        elif resume:
-            condition = "status != 'done' AND (status != 'running' OR due <= ?)"
         if task_id:
             condition += " AND task_id=?"
             args.append(task_id)
@@ -291,11 +308,51 @@ class DispatchStore(Records):
         if not changed.rowcount:
             raise ObsoleteExecution("Execution superseded by another worker")
 
-    def dead(self, task_id, generation, tenant_id):
+    def dead(self, task_id, generation, tenant_id, error="Delivery failed"):
+        """Fence late callbacks and commit the failed task, trace and dead letter together."""
+        now = time.time()
+        timestamp = datetime.fromtimestamp(now, UTC).isoformat()
+        error = error[:2000]
         with self.connect() as conn:
-            return bool(self._sql(conn, """UPDATE review_dispatch SET status='dead'
-                WHERE task_id=? AND tenant_id=? AND generation=? AND status='sent'""",
-                (task_id, tenant_id, generation)).rowcount)
+            if generation is None:
+                # Older producers had no dispatch row. Never take over a versioned run.
+                changed = self._sql(conn, """INSERT INTO review_dispatch
+                    (task_id,tenant_id,repository,status,generation,attempts,created,due,last_error)
+                    SELECT id,tenant_id,LOWER(repository),'dead',1,1,?,?,? FROM tasks
+                    WHERE id=? AND tenant_id=? AND state NOT IN ('SUCCESS','CANCELLED') AND NOT cancel_requested
+                    AND NOT EXISTS (SELECT 1 FROM review_expiry e WHERE e.task_id=tasks.id)
+                    ON CONFLICT(task_id) DO NOTHING""", (now, now, error, task_id, tenant_id))
+            else:
+                changed = self._sql(conn, """UPDATE review_dispatch SET status='dead',due=?,last_error=?
+                    WHERE task_id=? AND tenant_id=? AND generation=? AND status='sent'""",
+                    (now, error, task_id, tenant_id, generation))
+            if not changed.rowcount:
+                return False
+            failed = self._sql(conn, """UPDATE tasks SET state='FAILED',error=?,updated_at=?
+                WHERE id=? AND tenant_id=? AND state NOT IN ('FAILED','SUCCESS','CANCELLED')""",
+                (error, timestamp, task_id, tenant_id))
+            if failed.rowcount:
+                self._sql(conn, """INSERT INTO trace_events(task_id,step,state,message,created_at)
+                    SELECT ?,COALESCE(MAX(step),0)+1,'FAILED',?,? FROM trace_events WHERE task_id=?""",
+                    (task_id, "Task entered the dead-letter queue: " + error, timestamp, task_id))
+            self._sql(conn, """INSERT INTO alerts
+                (tenant_id,alert_key,severity,message,created_at,updated_at)
+                VALUES (?,?,'critical',?,?,?) ON CONFLICT DO NOTHING""",
+                (tenant_id, "dlq:" + task_id, f"Task {task_id} entered the dead-letter queue: {error}"[:1000],
+                 timestamp, timestamp))
+            return True
+
+    def dead_letters(self, tenant_id, limit):
+        with self.connect() as conn:
+            rows = self._sql(conn, """SELECT d.task_id,d.generation,d.attempts,d.created,d.due,
+                COALESCE(d.last_error,t.error) AS error FROM review_dispatch d JOIN tasks t ON t.id=d.task_id
+                WHERE d.tenant_id=? AND d.status='dead' AND d.generation>0 AND NOT t.cancel_requested
+                AND NOT EXISTS (SELECT 1 FROM review_expiry e WHERE e.task_id=d.task_id)
+                ORDER BY d.due DESC,d.task_id LIMIT ?""", (tenant_id, max(1, min(limit, 500)))).fetchall()
+        return [{"message_id": row["task_id"], "attempt": row["attempts"], "error": row["error"],
+                 "submitted_at": row["created"], "failed_at": row["due"],
+                 "payload": {"task_id": row["task_id"], "tenant_id": tenant_id,
+                             "execution_generation": row["generation"]}} for row in rows]
 
 
 class Dispatcher:
@@ -310,12 +367,14 @@ class Dispatcher:
         self.wake = threading.Event()
         self.thread = None
 
-    def send(self, task_id=None, *, resume=False):
-        job = self.store.reserve(self.lease, task_id=task_id, resume=resume, **self.limits)
+    def send(self, task_id=None):
+        job = self.store.reserve(self.lease, task_id=task_id, **self.limits)
         if not job:
             return False
         payload = {"task_id": job["task_id"], "tenant_id": job["tenant_id"],
                    "execution_generation": job["generation"]}
+        if job["attempts"]:
+            payload["execution_attempts"] = job["attempts"]
         try:
             self.queue.submit(payload, message_id=job["task_id"])
         except Exception as exc:

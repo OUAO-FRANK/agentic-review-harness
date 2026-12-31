@@ -41,7 +41,8 @@ class ReviewRevisionStore(Records):
         params = (task_id, tenant, repository.lower(), number, *revision)
         replace = """UPDATE review_revisions SET task_id=?
             WHERE tenant_id=? AND repository=? AND pull_request=? AND base_sha=? AND head_sha=?
-            AND EXISTS (SELECT 1 FROM review_expiry e WHERE e.task_id=review_revisions.task_id)"""
+            AND (EXISTS (SELECT 1 FROM review_expiry e WHERE e.task_id=review_revisions.task_id)
+                 OR EXISTS (SELECT 1 FROM tasks t WHERE t.id=review_revisions.task_id AND t.state='CANCELLED'))"""
         if conn.execute(replace.replace("?", self.placeholder), params).rowcount:
             return
         # An active binding must still cause the entire competing insert to roll back.
@@ -50,10 +51,11 @@ class ReviewRevisionStore(Records):
         conn.execute(sql.replace("?", self.placeholder), params)
 
     def current_id(self, tenant, repository, number, revision):
-        """Expiry ends reuse. Contending deliveries derive the same replacement key."""
+        """Expiry or cancellation ends reuse. Concurrent deliveries share one replacement key."""
         import uuid
         from .review.incremental import revision_task_id
-        sql = """SELECT r.task_id,e.expired FROM review_revisions r
+        sql = """SELECT r.task_id,e.expired,t.state FROM review_revisions r
+            JOIN tasks t ON t.id=r.task_id
             LEFT JOIN review_expiry e ON e.task_id=r.task_id
             WHERE r.tenant_id=? AND r.repository=? AND r.pull_request=? AND r.base_sha=? AND r.head_sha=?"""
         with self.connect() as conn:
@@ -61,7 +63,7 @@ class ReviewRevisionStore(Records):
                                (tenant, repository.lower(), number, *revision)).fetchone()
         if not row:
             return revision_task_id(tenant, repository, number, revision)
-        if row["expired"] is None:
+        if row["expired"] is None and row["state"] != "CANCELLED":
             return row["task_id"]
         return str(uuid.uuid5(uuid.NAMESPACE_URL, "diffledger:renew:" + row["task_id"]))
 

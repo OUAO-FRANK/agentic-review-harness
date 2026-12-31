@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock
 
-from evoagent.publication import build_review_payload, filter_unpublished, prepare_review
+from evoagent.publication import build_review_payload, filter_unpublished, prepare_review, publication_markers
 
 
 REPORT = {
@@ -57,10 +57,32 @@ class PublicationTests(unittest.TestCase):
         comment = build_review_payload(REPORT, "b" * 40, {("src/app.py", 8)})["comments"][0]
         client.list_review_comments.side_effect = [[], [comment]]
         sent = prepare_review(client, "org/repo", 7, REPORT, diff)
-        self.assertIsNone(prepare_review(client, "org/repo", 7, REPORT, diff))
-        self.assertEqual({"body", "comments", "commit_id", "event"}, set(sent))
+        self.assertIsNone(prepare_review(client, "org/repo", 7, REPORT, diff, publication_markers(sent)))
+        self.assertEqual({"body", "comments", "commit_id", "event", "summary_findings"}, set(sent))
         self.assertEqual("b" * 40, sent["commit_id"])
         self.assertEqual([comment], sent["comments"])
+
+    def test_duplicate_inline_comment_does_not_hide_new_summary_findings(self):
+        client = Mock()
+        client.get_pull_request.return_value = {"base": {"sha": "a" * 40}, "head": {"sha": "b" * 40}}
+        diff = "--- a/src/app.py\n+++ b/src/app.py\n@@ -8 +8 @@\n-old\n+dispatch(request)\n"
+        client.fetch_diff.return_value = diff
+        client.list_review_comments.return_value = []
+        original = dict(REPORT, findings=REPORT["findings"][:1])
+        sent = prepare_review(client, "org/repo", 7, original, diff)
+        client.list_review_comments.return_value = sent["comments"]
+        confirmed = set(publication_markers(sent))
+        new = prepare_review(client, "org/repo", 7, REPORT, diff, confirmed)
+        self.assertIsNotNone(new)
+        self.assertFalse(new["comments"])
+        self.assertIn("Unavailable line", new["body"])
+        confirmed.update(publication_markers(new))
+        self.assertIsNone(prepare_review(client, "org/repo", 7, REPORT, diff, confirmed))
+        extra = dict(REPORT["findings"][1], line=7, title="Later problem")
+        third = dict(REPORT, findings=[*REPORT["findings"], extra])
+        latest = prepare_review(client, "org/repo", 7, third, diff, confirmed)
+        self.assertIn("Later problem", latest["body"])
+        self.assertNotIn("Unavailable line", latest["body"])
 
     def test_changed_head_or_diff_skips_publication(self):
         client = Mock()

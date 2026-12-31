@@ -24,6 +24,7 @@ from evoagent.api import ApiHandler
 from evoagent.service import ReviewService
 from scripts.benchmark_delivery import CRASH_CODE, LoopbackReviews, Receiver
 from evoagent.task_queue import TaskQueue
+from github_fixtures import trusted_pull
 from test_operations import local_settings
 
 DSN = os.environ.get("DIFFLEDGER_TEST_POSTGRES_DSN")
@@ -142,6 +143,33 @@ class SplitPlatformTests(unittest.TestCase):
             self.assertEqual(store.dispatch.get(task_id)["status"], "done")
         self.assertFalse(worker.queue.dead_letters())
 
+    def test_redis_failure_and_competing_replays_commit_one_recovery(self):
+        self.settings = replace(self.settings, queue_max_attempts=2)
+        api, peer = self.service("api"), self.service("api")
+        worker = self.service("worker")
+        worker.start()
+        with patch.object(worker, "_run_queued", side_effect=TimeoutError("offline")) as run:
+            key = api.enqueue_review("org/app", DIFF, 5)["task_id"]
+            self.wait_until(lambda: api.store.dispatch.get(key)["status"] == "dead")
+            self.assertEqual(run.call_count, 2)
+        self.assertEqual(api.store.get(key)["state"], "FAILED")
+        letter, = peer.dead_letters("default")
+        self.assertEqual((letter["message_id"], letter["attempt"]), (key, 2))
+        self.assertFalse(peer.replay_delivery("other", key))
+        start = threading.Barrier(2)
+
+        def replay(client):
+            start.wait(timeout=10)
+            return client.replay_delivery("default", key)
+
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sum(pool.map(replay, [api, peer])), 1)
+        self.wait_until(lambda: api.store.get(key)["state"] == "SUCCESS")
+        worker._on_dead_letter(letter["payload"], "stale failure")
+        self.assertEqual(peer.store.get(key)["state"], "SUCCESS")
+        self.assertEqual(peer.store.dispatch.get(key)["attempts"], 1)
+        self.assertEqual(api.dead_letters("default"), [])
+
     def test_cancel_and_reissue_before_worker_start_ignore_the_old_stream_entries(self):
         api = self.service("api")
         api.start()
@@ -205,8 +233,8 @@ class SplitPlatformTests(unittest.TestCase):
 
         api = role("api")
         body = json.dumps({"action": "opened", "number": 42, "repository": {"full_name": "org/app"},
-                           "pull_request": {"diff_url": "loopback", "issue_url": "loopback",
-                                            "base": {"sha": "a"*40}, "head": {"sha": "b"*40}}}).encode()
+                           "pull_request": {**trusted_pull("org/app", 42, "a"*40, "b"*40),
+                                            "issue_url": "loopback"}}).encode()
         headers = {"Content-Type": "application/json", "X-GitHub-Event": "pull_request",
                    "X-Hub-Signature-256": "sha256=" + hmac.digest(signing.encode(), body, "sha256").hex()}
 

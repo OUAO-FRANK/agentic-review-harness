@@ -4,10 +4,10 @@ import hashlib
 import re
 
 from .diff_parser import parse_unified_diff
+from .review.incremental import matches_webhook, pull_revision
 
 
 _MARKER = re.compile(r"<!-- (agentic-review:(?:finding|fix):[0-9a-f]{16}) -->")
-_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 def _fingerprint(value):
@@ -22,7 +22,7 @@ def _finding_identity(finding):
     )))
 
 
-def build_review_payload(report, commit_id, changed_lines=None):
+def build_review_payload(report, commit_id, changed_lines=None, confirmed_markers=()):
     comments = []
     summary_findings = []
     changed_lines = set(changed_lines or ())
@@ -48,8 +48,11 @@ def build_review_payload(report, commit_id, changed_lines=None):
             body += details
             comments.append({"path": path, "line": line, "side": "RIGHT", "body": body})
         else:
+            marker = "summary-finding:" + _fingerprint(commit_id + "\0" + identity + "\0" + details)
+            if marker in confirmed_markers:
+                continue
             summary_findings.append({
-                "finding_id": identity, "path": path, "line": line,
+                "finding_id": identity, "marker": marker, "path": path, "line": line,
                 "body": details,
             })
     summary = report.get("summary") or "Automated review"
@@ -84,16 +87,16 @@ def filter_unpublished(comments, existing_comments, confirmed_markers=()):
     return unpublished
 
 
-def _revision(pull):
-    return tuple((pull.get(ref) or {}).get("sha") for ref in ("base", "head"))
+def prepare_review(client, repository, number, report, reviewed_diff, confirmed_markers=(), *,
+                   webhook_revision=None):
+    def current_revision():
+        pull = client.get_pull_request(repository, number)
+        if webhook_revision and not matches_webhook(pull, repository, number, webhook_revision):
+            return None
+        return None if pull.get("state") == "closed" else pull_revision(pull)
 
-
-def prepare_review(client, repository, number, report, reviewed_diff, confirmed_markers=()):
-    pull = client.get_pull_request(repository, number)
-    revision = _revision(pull)
-    if pull.get("state") == "closed" or not all(
-        isinstance(sha, str) and _SHA.fullmatch(sha) for sha in revision
-    ):
+    revision = current_revision()
+    if not revision:
         return
     url = "https://api.github.com/repos/%s/pulls/%d" % (repository, number)
     scope = (report.get("collaboration") or {}).get("review_scope")
@@ -111,25 +114,25 @@ def prepare_review(client, repository, number, report, reviewed_diff, confirmed_
         (item.path, item.line) for item in parse_unified_diff(full_diff).added_lines
         if (item.path, item.line, item.content) in reviewed_lines
     }
-    payload = build_review_payload(report, revision[1], changed_lines)
+    payload = build_review_payload(report, revision[1], changed_lines, confirmed_markers)
     if incremental:
         payload["body"] = "Incremental review from `%s` to `%s`.\n\n%s" % (
             scope["anchor_sha"][:12], scope["head_sha"][:12], payload["body"],
         )
-    payload.pop("summary_findings")
     if payload["comments"]:
         payload["comments"] = filter_unpublished(
             payload["comments"], client.list_review_comments(repository, number), confirmed_markers,
         )
-        if not payload["comments"]:
-            return
-    current = client.get_pull_request(repository, number)
-    if current.get("state") == "closed" or _revision(current) != revision:
+    if report.get("findings") and not payload["comments"] and not payload["summary_findings"]:
+        return
+    if current_revision() != revision:
         return
     return payload
 
 
 def publication_markers(payload):
-    if payload["comments"]:
-        return sorted({marker for comment in payload["comments"] for marker in _markers(comment["body"])})
+    markers = {marker for comment in payload["comments"] for marker in _markers(comment["body"])}
+    markers.update(item["marker"] for item in payload.get("summary_findings", ()))
+    if markers:
+        return sorted(markers)
     return ["summary:" + _fingerprint(payload["commit_id"] + "\0" + payload["body"])]

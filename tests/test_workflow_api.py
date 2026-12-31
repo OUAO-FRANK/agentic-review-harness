@@ -286,10 +286,11 @@ class WorkflowHTTP(unittest.TestCase):
         self.request("/github/setup?installation_id=-1", status=400)
 
     def test_pull_request_routes_only_to_the_bound_installation_tenant(self):
+        from github_fixtures import trusted_pull
         from unittest.mock import patch
 
         event = {"action": "opened", "number": 8, "repository": {"full_name": "org/app"},
-                 "pull_request": {"base": {"sha": "b"*40}, "head": {"sha": SHA}, "diff_url": "fixture"}}
+                 "pull_request": trusted_pull("org/app", 8, "b" * 40, SHA)}
         receive = self.service.handle_github_pull_request
         with patch.object(self.service.queue, "submit"):
             for value in (None, {}, {"id": True}, {"id": "42"}, {"id": -3}, {"id": 0}, {"id": 42}):

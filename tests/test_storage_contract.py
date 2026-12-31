@@ -495,6 +495,36 @@ class ReviewStorageContract:
         self.assertIsNone(peer.publications.get("queued"))
         self.assertFalse(peer.request_cancel("queued", TENANT))
 
+    def test_dead_letter_and_task_fail_or_commit_together_once(self):
+        db = self.store
+        db.create("job", REPOSITORY, 2, {}, TENANT, queued=True)
+        peer = self.open_store()
+        job = db.dispatch.reserve(30)
+        self.assertTrue(db.dispatch.sent(job, 30))
+        sql = db.dispatch._sql
+
+        def interrupt(conn, query, args=()):
+            if "INSERT INTO trace_events" in query:
+                raise OSError("trace write interrupted")
+            return sql(conn, query, args)
+
+        with patch.object(db.dispatch, "_sql", side_effect=interrupt), self.assertRaises(OSError):
+            db.dispatch.dead("job", job["generation"], TENANT)
+        self.assertEqual(peer.dispatch.get("job")["status"], "sent")
+        self.assertEqual(peer.get("job")["state"], "PENDING")
+        ready = Barrier(2)
+
+        def finish(store):
+            ready.wait(timeout=10)
+            return store.dispatch.dead("job", job["generation"], TENANT)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sum(pool.map(finish, [db, peer])), 1)
+        self.assertEqual(peer.dispatch.get("job")["status"], "dead")
+        self.assertEqual(peer.get("job")["state"], "FAILED")
+        self.assertEqual([e["state"] for e in peer.get("job")["trace"]], ["FAILED"])
+        self.assertEqual(len(db.list_alerts(TENANT)), 1)
+
     def test_expired_notification_must_reenter_admission_control(self):
         self.store.create("first", REPOSITORY, 2, {}, TENANT, queued=True)
         self.store.create("second", REPOSITORY, 3, {}, TENANT, queued=True)
