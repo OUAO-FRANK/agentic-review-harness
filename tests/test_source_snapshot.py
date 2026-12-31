@@ -155,15 +155,21 @@ class SnapshotTests(unittest.TestCase):
 
     def test_remote_reader_uses_immutable_refs_and_does_not_expose_excluded_source(self):
         remote = Mock()
-        remote.get_file.side_effect = lambda repo, path, ref, **kwargs: {
-            "path": path, "type": "file", "decoded_content": self.history.git("show", f"{ref}:{path}")}
+
+        def get_file(repo, path, ref, **kwargs):
+            if path not in ("src/items.py", "src/main.py"):
+                raise FileNotFoundError(path)
+            return {"path": path, "type": "file", "decoded_content": self.history.git("show", f"{ref}:{path}")}
+
+        remote.get_file.side_effect = get_file
         policy = Policies.load(None).resolve("team", "org/app")
         diff = self.history.diff(self.base, self.one)
         snapshot = capture(policy, diff, self.base, self.one, github=remote)
         self.assertEqual(snapshot.mode, "github")
         self.assertEqual({c.args[2] for c in remote.get_file.call_args_list}, {self.base, self.one})
         self.assertIn("src/items.py", snapshot.head)
-        self.assertIn("changed-files-only", snapshot.gaps)
+        self.assertEqual(snapshot.head["src/main.py"], snapshot.base["src/main.py"])
+        self.assertIn("bounded-source-search", snapshot.gaps)
 
     def service(self, engine="local"):
         from agentic_fake import enable_agentic_service

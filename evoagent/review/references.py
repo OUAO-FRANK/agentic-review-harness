@@ -7,13 +7,13 @@ import ast
 from collections import defaultdict
 import posixpath
 
-from .expressions import Unknown, literal, python_return
+from .expressions import Projection, Unknown, literal, projected, python_parameters
 from .script_calls import SCRIPT_EXTENSIONS, script_calls
 
 
 def _resolve(importer, name, level, sources):
     directory = posixpath.dirname(importer).split("/") if "/" in importer else []
-    if level > len(directory) + 1:
+    if level > len(directory):
         return None
     parts = directory[:len(directory) + 1 - level] if level else []
     module = "/".join(parts + name.split("."))
@@ -36,83 +36,150 @@ def _function_imports(function, imported):
     return {name: ref for name, ref in imported.items() if name not in hidden}
 
 
-def _binding(node, imported):
-    if not isinstance(node, ast.Call) or node.keywords:
-        return None
-    callee = node.func
-    if isinstance(callee, ast.Name):
-        ref = imported.get(callee.id)
-        if ref and ref[1] and ref[2] < node.lineno:
+def _reference(node, imported):
+    """Return the stable import behind a name, module attribute or local alias."""
+    if isinstance(node, ast.Name):
+        ref = imported.get(node.id)
+        if ref and ref[2] < node.lineno:
             return ref
-    if isinstance(callee, ast.Attribute) and isinstance(callee.value, ast.Name):
-        ref = imported.get(callee.value.id)
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        ref = imported.get(node.value.id)
         if ref and ref[1] is None and ref[2] < node.lineno:
-            return ref[0], callee.attr, ref[2]
+            return ref[0], node.attr, ref[2]
     return None
 
 
-def _calls(path, statements, imported, env, *, test=False, blocker=None, depth=0):
-    if depth > 8:
-        return
-    # Traverse statements in execution order. Stop once local values might have changed.
-    for statement in statements:
-        try:
+def _assignment(node):
+    if isinstance(node, ast.Assign) and len(node.targets) == 1:
+        target = node.targets[0]
+    elif (isinstance(node, ast.AnnAssign) and node.value is not None
+          and isinstance(node.annotation, ast.Name) and node.annotation.id in {"int", "str", "bool"}):
+        target = node.target
+    else:
+        return None
+    return target.id if isinstance(target, ast.Name) else None
+
+
+def _bind_import(statement, imported, *namespaces):
+    # A later import may replace an alias created by an ordinary assignment.
+    for alias in statement.names:
+        name = alias.asname or alias.name.split(".")[0]
+        if name in imported and imported[name][2] != statement.lineno:
+            del imported[name]
+        for namespace in namespaces:
+            namespace.pop(name, None)
+
+
+def _calls(path, statements, imported, env, *, test=False, blocker=None, wrapper=False):
+    """Follow a single effect-free path from the first call to a return or assertion.
+
+    The projection is symbolic until both versions of the changed function have
+    been interpreted. A second call or a branch on that unknown value stops it.
+    """
+    observed = None
+    branches = []
+    tests = {}
+
+    def observe(node):
+        nonlocal observed
+        ref = _reference(node.func, imported)
+        if observed or not ref or not ref[1] or node.keywords:
+            raise Unknown
+        source, symbol, imported_at = ref
+        observed = source, symbol, {
+            "path": path, "line": node.lineno, "args": [literal(arg, env) for arg in node.args],
+            "test": test, "blocker": blocker, "import_line": imported_at,
+        }
+
+    def finish(value, **details):
+        source, symbol, call = observed
+        if value.steps:
+            call["flow"] = [dict(step, path=path) for step in value.steps]
+        return source, symbol, {**call, **details}
+
+    remaining = list(reversed(statements))
+    try:
+        while remaining:
+            statement = remaining.pop()
             if isinstance(statement, ast.If):
                 taken = bool(literal(statement.test, env))
-                for value, branch in ((True, statement.body), (False, statement.orelse)):
-                    guard = blocker
-                    if taken != value:
-                        guard = {"path": path, "line": statement.lineno, "taken": taken}
-                    yield from _calls(path, branch, imported.copy(), env.copy(), test=test,
-                                      blocker=guard, depth=depth+1)
-                return
+                guard = {"path": path, "line": statement.lineno, "taken": taken}
+                branches.append({"line": statement.lineno, "taken": taken})
+                if len(branches) > 8:
+                    raise Unknown
+                if not (wrapper or observed or blocker):
+                    # A statically skipped call is useful counterevidence, never a live value.
+                    skipped = statement.orelse if taken else statement.body
+                    yield from _calls(path, skipped, imported.copy(), env.copy(), test=test, blocker=guard)
+                remaining.extend(reversed(statement.body if taken else statement.orelse))
+                continue
             if isinstance(statement, ast.FunctionDef):
-                if (not depth and not statement.decorator_list and statement.name.startswith("test_")
-                        and not (statement.args.args or statement.args.kwonlyargs or statement.args.posonlyargs)
+                if wrapper or test or branches or observed or blocker:
+                    raise Unknown
+                tests.pop(statement.name, None)
+                if (not statement.decorator_list and statement.name.startswith("test_")
+                        and not (statement.args.args or statement.args.kwonlyargs or statement.args.posonlyargs
+                                 or statement.args.vararg or statement.args.kwarg)
                         and (posixpath.basename(path).startswith("test_") or path.endswith("_test.py"))):
-                    scope = _function_imports(statement, imported)
-                    yield from _calls(path, statement.body, scope, env.copy(), test=True, depth=1)
+                    tests[statement.name] = statement
                 imported.pop(statement.name, None)
+                env.pop(statement.name, None)
                 continue
             if isinstance(statement, (ast.ImportFrom, ast.Import)):
-                if depth:
-                    return
+                if wrapper or test or branches or observed:
+                    raise Unknown
+                _bind_import(statement, imported, tests, env)
                 continue
-            expected = {}
-            if isinstance(statement, ast.Assign) and len(statement.targets) == 1:
-                target = statement.targets[0]
-                if not isinstance(target, ast.Name):
+            if target := _assignment(statement):
+                tests.pop(target, None)
+                ref = _reference(statement.value, imported)
+                if ref:
+                    imported[target] = ref
+                    env.pop(target, None)
+                else:
+                    env[target] = projected(statement.value, env, observe)
+                    imported.pop(target, None)
+                continue
+            if wrapper and isinstance(statement, ast.Return):
+                value = projected(statement.value, env, observe)
+                if isinstance(value, Projection):
+                    yield finish(value, branches=branches, return_line=statement.lineno)
+                return
+            if not wrapper and isinstance(statement, ast.Assert):
+                check = statement.test
+                if not (isinstance(check, ast.Compare) and len(check.ops) == 1
+                        and isinstance(check.ops[0], ast.Eq)):
+                    raise Unknown
+                left = projected(check.left, env, observe)
+                right = projected(check.comparators[0], env, observe)
+                if isinstance(right, Projection):
+                    left, right = right, left
+                if isinstance(left, Projection) and not isinstance(right, Projection):
+                    consumer = {"path": path, "line": statement.lineno, "kind": "assert"}
+                    yield finish(left, expected=right, test=True, consumer=consumer)
                     return
-                node = statement.value
-                if not isinstance(node, ast.Call):
-                    env[target.id] = literal(node, env)
-                    imported.pop(target.id, None)
-                    continue
-            elif isinstance(statement, ast.Assert):
-                expression = statement.test
-                if (not isinstance(expression, ast.Compare) or len(expression.ops) != 1
-                        or not isinstance(expression.ops[0], ast.Eq)):
-                    return
-                expected = {"expected": literal(expression.comparators[0], env)}
-                node = expression.left
-            elif isinstance(statement, ast.Expr):
+                break
+            if isinstance(statement, ast.Expr):
                 if isinstance(statement.value, ast.Constant):
                     continue
-                node = statement.value
-            else:
-                return
-            ref = _binding(node, imported)
-            if not ref:
-                return
-            source, symbol, imported_at = ref
-            yield source, symbol, {
-                "path": path, "line": node.lineno, "args": [literal(arg, env) for arg in node.args],
-                "test": test or bool(expected), "blocker": blocker, "import_line": imported_at, **expected,
-            }
-            # Do not assume arbitrary effects from a previous call have not changed state.
-            return
-        except (Unknown, TypeError, IndexError):
-            return
+                if not wrapper and isinstance(statement.value, ast.Call):
+                    observe(statement.value)
+                    break
+            raise Unknown
+        else:
+            # Tests run after module initialization, not at their declaration.
+            # Never use stale globals or collect tests after an unknown effect.
+            if not observed:
+                for function in tests.values():
+                    scope = _function_imports(function, imported)
+                    values = _function_imports(function, env)
+                    yield from _calls(path, function.body, scope, values, test=True)
+    except (Unknown, TypeError, IndexError):
+        pass
+    # A reached call can still witness a new exception. A wrapper must prove
+    # that its result reaches the caller before inheriting the caller's assertion.
+    if observed and not wrapper:
+        yield observed
 
 
 def _python(path, text, sources, definitions, forwarders):
@@ -158,20 +225,36 @@ def _python(path, text, sources, definitions, forwarders):
     if not imported:
         return
     yield from _calls(path, tree.body, imported.copy(), {})
-    # Index only transparent return calls. Evaluate arguments and branch choices
-    # later, when a changed definition actually needs its upstream caller.
-    if any(not isinstance(top, (ast.Import, ast.ImportFrom, ast.FunctionDef))
-           and not (isinstance(top, ast.Expr) and isinstance(top.value, ast.Constant))
-           for top in tree.body):
-        return
+    # Keep only modules whose aliases can be resolved without running initializers.
+    # These are possible edges; only the selected return path can prove a hop.
+    for top in tree.body:
+        if isinstance(top, (ast.Import, ast.ImportFrom)):
+            _bind_import(top, imported)
+            continue
+        if isinstance(top, ast.FunctionDef):
+            imported.pop(top.name, None)
+            continue
+        if isinstance(top, ast.Expr) and isinstance(top.value, ast.Constant):
+            continue
+        target = _assignment(top)
+        if not target or target in imported or not (ref := _reference(top.value, imported)):
+            return
+        imported[target] = ref
     for fn in tree.body:
         if not isinstance(fn, ast.FunctionDef) or fn.name in rebound:
             continue
+        if not any(isinstance(node, ast.Return) and node.value for node in ast.walk(fn)):
+            continue
         scope = _function_imports(fn, imported)
+        possible = scope.copy()
+        seen = set()
         for node in ast.walk(fn):
-            if isinstance(node, ast.Return) and (ref := _binding(node.value, scope)):
-                source, name, line = ref
-                forwarders[source, name].append(((path, fn.name), node.value, line))
+            if (target := _assignment(node)) and (alias := _reference(node.value, possible)):
+                possible[target] = alias
+            ref = _reference(node, possible)
+            if ref and ref[1] and ref[:2] not in seen:
+                seen.add(ref[:2])
+                forwarders[ref[:2]].append(((path, fn.name), scope))
 
 
 class SourceQueries:
@@ -210,7 +293,7 @@ class SourceQueries:
 
     def _forwarded(self, candidate, target, trail=()):
         """Each hop requires a unique declaration and the actual selected return."""
-        for wrapper, call, line in self.forwarders.get(target, ()):
+        for wrapper, imports in self.forwarders.get(target, ()):
             path, name = wrapper
             if path in trail or path == target[0] or len(trail) >= 4:
                 self.gaps.add("call-chain-limit")
@@ -225,16 +308,21 @@ class SourceQueries:
                 if root.get("blocker") or root["path"] in (*trail, path, target[0]):
                     continue
                 try:
-                    expression, env, outcome = python_return(function, root["args"])
-                    if expression is not call:
+                    env = python_parameters(function, root["args"])
+                    reached = next(_calls(path, function.body, imports.copy(), env, wrapper=True), None)
+                    if not reached or reached[:2] != target:
                         continue
-                    args = [literal(arg, env) for arg in call.args]
                 except (Unknown, IndexError, TypeError, RecursionError):
                     continue
-                hop = {"path": path, "symbol": name, "line": call.lineno, "import_line": line,
-                       "branches": outcome["branches"], "args": args}
-                yield {**root, "entry_args": root.get("entry_args", root["args"]),
-                       "args": args, "via": [*root.get("via", ()), hop]}
+                call = reached[2]
+                hop = {key: call[key] for key in ("path", "line", "import_line", "branches", "args", "return_line")}
+                hop["symbol"] = name
+                linked = {**root, "entry_args": root.get("entry_args", root["args"]),
+                          "args": call["args"], "via": [*root.get("via", ()), hop]}
+                if call.get("flow"):
+                    # Invocation travels inward while values flow back out.
+                    linked["flow"] = [*call["flow"], *root.get("flow", ())]
+                yield linked
 
     def lookup(self, candidate, path, symbol, operation, *, trail=()):
         # A forwarding result is valid only for the same remaining depth and exclusions.
