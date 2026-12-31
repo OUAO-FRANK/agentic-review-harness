@@ -5,7 +5,7 @@ import unittest
 
 from evoagent.agentic_core import AgenticReviewer
 from evoagent.context_manager import ContextManager, estimate_tokens
-from evoagent.diff_parser import parse_unified_diff
+from evoagent.diff_parser import parse_hunks, parse_unified_diff
 from evoagent.memory import MemoryManager
 from evoagent.store import TaskStore
 
@@ -70,6 +70,80 @@ class CapturingClient:
 
 
 class ContextManagerTests(unittest.TestCase):
+    def test_sparse_excerpt_identifies_the_original_added_line(self):
+        diff = (
+            "--- a/t.py\n+++ b/t.py\n@@ -99,0 +100,302 @@\n"
+            + "".join(f"+n{i} = {i}\n" for i in range(300))
+            + "+value = retry()\n+done(value)\n"
+        )
+        manager = ContextManager()
+        truncated = set()
+        view = manager.compress_diff(diff, max_tokens=512, truncated_paths=truncated)
+        rendered = manager.render_diff_view(view)
+        self.assertIn("...\n+399 | n299 = 299\n+400 | value = retry()\n+401 | done(value)", rendered)
+        self.assertNotIn("@@ -99,0 +100,302 @@", rendered)
+        self.assertEqual({"t.py"}, truncated)
+        self.assertEqual(1, view["compression"]["truncated_hunks"])
+        self.assertLessEqual(estimate_tokens(view), 512)
+
+    def test_excerpt_tracks_both_sides_across_gaps_and_no_newline_markers(self):
+        diff = (
+            "--- a/t.py\n+++ b/t.py\n@@ -8,104 +31,104 @@\n"
+            " unchanged\n-retry(before)\n+retry(after)\n"
+            + "".join(f" unchanged_{i} = {i}\n" for i in range(100))
+            + " end\n-commit(old)\n\\ No newline at end of file\n+commit(new)\n"
+            "\\ No newline at end of file\n"
+        )
+        manager = ContextManager()
+        view = manager.compress_diff(diff, max_tokens=512)
+        text = manager.render_diff_view(view)
+        self.assertIn("=31 | unchanged\n-9 | retry(before)\n+32 | retry(after)", text)
+        self.assertIn("...\n=133 | end\n-111 | commit(old)", text)
+        self.assertIn("+134 | commit(new)", text)
+        self.assertLessEqual(estimate_tokens(view), 512)
+
+    def test_uncompressed_hunk_remains_verbatim(self):
+        diff = "--- a/t.py\n+++ b/t.py\n@@ -9 +12 @@\n-foo()\n+bar()\n"
+        truncated = set()
+        view = ContextManager().compress_diff(diff, truncated_paths=truncated)
+        self.assertEqual(parse_hunks(diff)[0].content, view["selected_hunks"][0]["content"])
+        self.assertFalse(view["compression"]["applied"])
+        self.assertFalse(truncated)
+
+    def test_oversized_context_line_does_not_hide_the_following_change(self):
+        diff = "--- a/t.py\n+++ b/t.py\n@@ -22 +22,2 @@\n " + "中" * 2000 + "\n+retry()\n"
+        manager = ContextManager()
+        view = manager.compress_diff(diff, max_tokens=512)
+        self.assertIn("...\n+23 | retry()", manager.render_diff_view(view))
+        self.assertLessEqual(estimate_tokens(view), 512)
+
+    def test_fitting_to_a_small_budget_never_splits_a_numbered_row(self):
+        diff = "--- a/t.py\n+++ b/t.py\n@@ -40,0 +41,500 @@\n" + "+retry()\n" * 500
+        manager = ContextManager()
+        for budget in (400, 512, 256):
+            with self.subTest(budget=budget):
+                truncated = set()
+                view = manager.compress_diff(diff, max_tokens=budget, truncated_paths=truncated)
+                self.assertLessEqual(estimate_tokens(view), budget)
+                self.assertEqual({"t.py"}, truncated)
+                self.assertTrue(view["compression"]["applied"])
+                if budget >= 400:
+                    rows = view["selected_hunks"][0]["content"].splitlines()
+                    self.assertIn("+41 | retry()", rows)
+                    self.assertEqual("...", rows[-1])
+                    for number, row in enumerate(rows[1:-1], 41):
+                        self.assertEqual(f"+{number} | retry()", row)
+
+    def test_managed_task_clips_a_diff_only_between_lines(self):
+        manager = ContextManager()
+        diff = "--- a/t.py\n+++ b/t.py\n@@ -0,0 +1,500 @@\n" + "+retry()\n" * 500
+        rendered = manager.render_diff_view(manager.compress_diff(diff, max_tokens=1800))
+        task = json.dumps({"diff": rendered})
+        compact = json.loads(manager._compact_task(task, 512))["diff"]
+        self.assertLess(len(compact), len(rendered))
+        self.assertTrue(compact.endswith("\n...<omitted>..."))
+        self.assertTrue(rendered.startswith(compact.rsplit("\n", 1)[0] + "\n"))
+
     def test_token_estimate_preserves_ascii_unicode_and_serialized_costs(self):
         class IteratedText(str):
             def __iter__(self):

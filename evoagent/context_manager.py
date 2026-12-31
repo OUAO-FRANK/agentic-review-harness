@@ -18,6 +18,7 @@ SYMBOL = re.compile(
     r"(?:def|class|function|func|interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)"
 )
 WORD = re.compile(r"[A-Za-z_$][A-Za-z0-9_$./:-]{1,}")
+_TOKEN_OVERHEAD = 4
 
 # Signals are intentionally language-agnostic.  They are ranking hints, not
 # findings, so false positives only move a hunk earlier in the context.
@@ -51,7 +52,7 @@ def estimate_tokens(value: Any) -> int:
     non_ascii = len(value) - ascii_chars
     # Code tokenizers average roughly 3-4 ASCII chars/token; CJK is closer to
     # one character/token.  The fixed overhead covers JSON punctuation.
-    return max(1, math.ceil(ascii_chars / 3.2 + non_ascii + 4))
+    return max(1, math.ceil(ascii_chars / 3.2 + non_ascii + _TOKEN_OVERHEAD))
 
 
 def _clip(value: str, limit: int) -> str:
@@ -60,6 +61,13 @@ def _clip(value: str, limit: int) -> str:
         return value
     if limit < 20:
         return value[:limit]
+    if value.startswith(("# semantic-diff-v1 ", "# excerpt ", "@@ ")):
+        # A detached suffix would lose its file, hunk and line coordinates.
+        marker = "...<omitted>..."
+        end = value.rfind("\n", 0, limit - len(marker))
+        if end < 0 and value.startswith("# semantic-diff-v1 "):
+            return ("# semantic-diff-v1 " + marker)[:limit]
+        return value[:end + 1] + marker
     left = max(1, int(limit * 0.7))
     right = max(1, limit - left - 15)
     return value[:left] + "\n...<omitted>...\n" + value[-right:]
@@ -205,10 +213,13 @@ class ContextManager:
         base["compression"] = {
             "applied": original_tokens > budget or len(selected_indices) < len(hunks),
             "total_hunks": len(hunks), "selected_hunks": len(selected_indices),
-            "omitted_hunks": max(0, len(hunks) - len(selected_indices)),
+            "omitted_hunks": len(hunks), "truncated_hunks": len(hunks),
             "map_chunks": len(chunks), "algorithm": "risk-ranked-hunk-map-reduce",
         }
-        self._fit_diff_payload(base, budget)
+        # Reserve the final counters, including their widest possible digit counts.
+        base["compressed_estimated_tokens"] = budget
+        self._fit_diff_payload(base, budget, selected, domains)
+        base.pop("compressed_estimated_tokens")
         # Fitting can clip or remove trailing entries, even from a single selected hunk.
         intact = {h.index for h, entry in zip(selected, base["selected_hunks"], strict=False)
                   if entry["content"] == h.content}
@@ -456,47 +467,60 @@ class ContextManager:
                     important.update(range(max(0, index - 1), min(len(hunk.lines), index + 2)))
         if not important:
             important.update(index for index, line in enumerate(hunk.lines) if line[:1] in {"+", "-"})
-        selected = []
-        for index in sorted(important):
-            candidate = hunk.lines[index]
-            if estimate_tokens("\n".join((hunk.header, *selected, candidate))) > budget:
+        # Sparse rows are not a unified hunk. Advance both coordinates over omitted
+        # rows too, and never present a deletion as a new-side finding location.
+        selected = ["# excerpt (+new added, -old deleted, =new context)"]
+        remaining = budget - estimate_tokens(selected[0] + "\n...")
+        old, new = hunk.old_start, hunk.new_start
+        previous = -1
+        for index, line in enumerate(hunk.lines):
+            kind = line[:1]
+            number = old if kind == "-" else new
+            old += kind in ("-", " ")
+            new += kind in ("+", " ")
+            if index not in important or kind not in ("+", "-", " "):
+                continue
+            prefix = "\n...\n" if index != previous + 1 else "\n"
+            row = f"{prefix}{'=' if kind == ' ' else kind}{number} | {line[1:]}"
+            # Charge the fixed overhead once per excerpt, not once per line.
+            cost = estimate_tokens(row) - _TOKEN_OVERHEAD
+            if cost > remaining:
+                continue
+            selected.append(row)
+            remaining -= cost
+            previous = index
+            if remaining <= 0:
                 break
-            selected.append(candidate)
-        omitted = max(0, len(hunk.lines) - len(selected))
-        return "\n".join((hunk.header, *selected, "... %d hunk line(s) semantically omitted ..." % omitted))
+        if previous < len(hunk.lines) - 1:
+            selected.append("\n...")
+        return "".join(selected)
 
-    @staticmethod
-    def _fit_diff_payload(payload: Dict[str, Any], budget: int) -> None:
+    def _fit_diff_payload(
+        self, payload: Dict[str, Any], budget: int, hunks: Sequence[DiffHunk], domains: set,
+    ) -> None:
         summaries = payload["omitted_hunk_summaries"]
         while estimate_tokens(payload) > budget and summaries:
             summaries.pop()
-        while estimate_tokens(payload) > budget and payload["selected_hunks"]:
-            entry = payload["selected_hunks"][-1]
-            content = entry.get("content", "")
-            if len(content) > 300:
-                entry["content"] = _clip(content, max(240, len(content) // 2))
-            elif len(payload["selected_hunks"]) > 1:
-                removed = payload["selected_hunks"].pop()
-                summaries.insert(0, {
-                    "path": removed["path"], "header": removed["header"],
-                    "risk_score": removed["risk_score"],
-                    "risk_signals": removed["risk_signals"],
-                })
+        entries = payload["selected_hunks"]
+        if estimate_tokens(payload) > budget and len(payload["aggregate"]["files"]) > 12:
+            aggregate = payload["aggregate"]
+            aggregate["file_count"] = len(aggregate["files"])
+            aggregate["files"] = aggregate["files"][:12]
+            payload["focus"]["files"] = payload["focus"]["files"][:12]
+        while entries and estimate_tokens(payload) > budget:
+            # Rebuild from the source rows instead of slicing through a line number.
+            entry = entries[-1]
+            size = estimate_tokens(entry["content"])
+            if size > 32:
+                entry["content"] = self._semantic_excerpt(hunks[len(entries) - 1], max(32, size // 2), domains)
             else:
-                break
+                entries.pop()
         if estimate_tokens(payload) > budget:
-            files = list(payload.get("aggregate", {}).get("files") or [])
-            payload["aggregate"]["file_count"] = len(files)
-            payload["aggregate"]["files"] = files[:12]
-            payload["focus"]["files"] = list(payload["focus"].get("files") or [])[:12]
-        while estimate_tokens(payload) > budget and payload["selected_hunks"]:
-            entry = payload["selected_hunks"][-1]
-            if len(str(entry.get("content", ""))) > 120:
-                entry["content"] = _clip(str(entry["content"]), 120)
-            elif len(payload["selected_hunks"]) > 1:
-                payload["selected_hunks"].pop()
-            else:
-                break
+            # Even metadata alone can exceed a tiny budget with very long paths.
+            aggregate = payload["aggregate"]
+            aggregate.setdefault("file_count", len(aggregate["files"]))
+            aggregate.update(files=[], risk_signal_counts={})
+            payload["focus"] = {"files": [], "risk_domains": []}
         payload["compression"]["selected_hunks"] = len(payload["selected_hunks"])
         payload["compression"]["omitted_hunks"] = max(
             0, payload["compression"]["total_hunks"] - len(payload["selected_hunks"])

@@ -54,9 +54,10 @@ class RepositoryToolSuite:
     def __init__(
         self, root: str, diff: str, parsed: ParsedDiff,
         ledger: Optional[ExecutionLedger] = None,
-        test_command: str = "", *, sources=None,
+        test_command: str = "", *, sources=None, analysis=None,
     ):
         self.sources = sources
+        self.analysis = analysis or {"decisions": []}
         candidate = os.path.abspath(root) if root and sources is None else ""
         self.root = candidate if candidate and os.path.isdir(candidate) else ""
         self.diff = diff

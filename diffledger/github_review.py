@@ -183,16 +183,15 @@ def _source_check(client, repo, diff, revision):
 
 def _review(client, engine, repo, number, diff, revision, api_key):
     parsed = parse_unified_diff(diff)
+    expected = dict(base_sha=revision[0], head_sha=revision[1], diff_sha256=hashlib.sha256(diff.encode()).hexdigest())
     if any(ChangePlanner.is_reviewable(row.path) for row in parsed.added_lines):
         report = engine(repo, number, diff, *revision, api_key)
-        run = report["execution"]
-        reviewed = run["revision"]
-        if ((reviewed["base_sha"], reviewed["head_sha"]) != revision
-                or reviewed["diff_sha256"] != hashlib.sha256(diff.encode()).hexdigest()):
-            raise ReviewError("Report does not match the requested changes.")
     else:
-        run = dict(llm_calls=0, failed_model_calls=0, total_tokens=0, coverage=coverage(diff, ()))
-        report = {"findings": [], "execution": run}
+        report = {"findings": [], "execution": dict(revision=expected, llm_calls=0, failed_model_calls=0,
+                                                    total_tokens=0, coverage=coverage(diff, ()))}
+    run = report["execution"]
+    if any(run["revision"].get(key) != value for key, value in expected.items()):
+        raise ReviewError("Report does not match the requested changes.")
 
     verified, removals, incomplete = _source_check(client, repo, diff, revision)
     if not run["llm_calls"]:

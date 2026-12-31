@@ -31,9 +31,8 @@ def _patch_sources(paths, diff, locations):
         yield path, line, "\n".join(rows)
 
 
-def _python_calls(paths, locations, diff, sources):
-    """Index real calls, not text resembling calls in comments, literals or declarations."""
-    calls = defaultdict(set)
+def _python_trees(paths, locations, diff, sources):
+    """Prefer the actual head file over a potentially incomplete patch fragment."""
     available = paths.intersection(sources)
     fragments = _patch_sources(paths - available, diff, locations) if paths - available else ()
     whole_files = ((path, 1, sources[path]) for path in available)
@@ -46,6 +45,13 @@ def _python_calls(paths, locations, diff, sources):
             # An incomplete fragment cannot prove a high-risk finding on its own.
             continue
         lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        yield path, start, lines, tree
+
+
+def _python_calls(paths, locations, diff, sources):
+    """Index actual calls, excluding lookalikes in comments, literals and declarations."""
+    calls = defaultdict(set)
+    for path, start, lines, tree in _python_trees(paths, locations, diff, sources):
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
@@ -69,6 +75,47 @@ def _python_calls(paths, locations, diff, sources):
             elif isinstance(target, ast.Name):
                 calls[path, line, target.id].add(end)
     return calls
+
+
+def scanner_matches(findings, parsed, diff, sources):
+    """A generic AST node on a line does not corroborate the scanner's specific rule."""
+    from .reviewer import HARDCODED_SECRET
+
+    paths = {f.path for f in findings if f.path.endswith(".py") and f.severity in {Severity.HIGH, Severity.CRITICAL}}
+    matches = set()
+    locations = {(row.path, row.line): row.content for row in parsed.added_lines}
+    for path, start, _, tree in _python_trees(paths, locations, diff, sources or {}):
+        for node in ast.walk(tree):
+            rule = None
+            if isinstance(node, ast.Call):
+                name = node.func
+                if isinstance(name, ast.Name) and name.id in {"eval", "exec"}:
+                    rule = "SEC-EVAL"
+                elif (isinstance(name, ast.Attribute) and name.attr in {"execute", "query"} and node.args
+                      and isinstance(node.args[0], (ast.JoinedStr, ast.BinOp))):
+                    rule = "SEC-SQL-CONCAT"
+                elif isinstance(name, ast.Name) and name.id == "open" and node.args:
+                    match node.args[0]:
+                        case ast.BinOp(ast.Name("base"), ast.Div(), ast.Name("user_path")):
+                            rule = "SEC-PATH-TRAVERSAL"
+                elif (isinstance(name, ast.Attribute) and name.attr == "load"
+                      and isinstance(name.value, ast.Name) and name.value.id == "yaml"
+                      and len(node.args) == 1 and not node.keywords):
+                    rule = "SEC-YAML-LOAD"
+                function = name.id if isinstance(name, ast.Name) else getattr(name, "attr", "")
+                if function in {"run", "Popen", "call", "check_call", "check_output"}:
+                    for keyword in node.keywords:
+                        if (keyword.arg == "shell" and isinstance(keyword.value, ast.Constant)
+                                and keyword.value.value is True):
+                            matches.add((path, start + keyword.lineno - 1, "SEC-SUBPROCESS-SHELL"))
+            elif (isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+                  and isinstance(node.value.value, str) and len(node.value.value) >= 4
+                  and any(isinstance(t, ast.Name) and HARDCODED_SECRET.match(f"{t.id}={node.value.value!r}")
+                          for t in node.targets)):
+                rule = "SEC-HARDCODED-SECRET"
+            if rule:
+                matches.add((path, start + node.lineno - 1, rule))
+    return matches
 
 
 def _quotes_callee(evidence, source, symbol, ends):
@@ -119,8 +166,7 @@ class GateResult:
 
 class FindingGate:
     STRONG_EVIDENCE_TOOLS = {
-        "ast_analyze", "symbol", "git_context", "run_scanners",
-        "semgrep", "bandit", "eslint", "typecheck", "test", "diff-ast-analyze",
+        "ast_analyze", "symbol", "semgrep", "bandit", "eslint", "typecheck", "diff-ast-analyze",
     }
 
     def __init__(self, minimum_confidence: float = 0.55):
@@ -157,6 +203,8 @@ class FindingGate:
             strong_refs = [
                 item for item in valid_refs
                 if str(item.get("tool")) in self.STRONG_EVIDENCE_TOOLS
+                and (item.get("path"), item.get("line")) == location
+                and item.get("rule_id", finding.rule_id) == finding.rule_id
             ]
             if not exact_line:
                 reasons.append("falsifier: " + verdict.reason)

@@ -1,17 +1,16 @@
 """Hierarchical four-role review engine with a Lead and bounded worker roles."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict
-import ast
 import hashlib
 import json
-import textwrap
 import threading
 import time
 from typing import Any, Dict, List, Optional, Set
 
 from .diff_parser import ParsedDiff
 from .context_manager import ContextManager
-from .gates import FindingGate
+from .gates import FindingGate, scanner_matches
+from .review.behavior import source_evidence
 from .llm import JsonChatClient
 from .models import ComponentKind, Finding, Severity
 from .modes import component, resolve_mode
@@ -327,7 +326,9 @@ class AgenticReviewer(Reviewer):
             ledger.budget = self.store.usage.bind(task_id, tenant_id, limits, self.default_time_budget)
         root = "" if workspace else str(task_input.get("repository_root") or "")
         sources = workspace.snapshot.head if workspace else None
-        suite = RepositoryToolSuite(root, diff, parsed, ledger, self.review_test_command, sources=sources)
+        analysis = workspace.analysis if workspace and workspace.snapshot.base and sources else None
+        suite = RepositoryToolSuite(root, diff, parsed, ledger, self.review_test_command,
+                                    sources=sources, analysis=analysis)
         enabled = set(task_input.get("enabled_agents") or self.enabled_roles)
         scanners = self.scanners + (
             list(self.scanner_provider(tenant_id)) if self.scanner_provider else []
@@ -394,7 +395,7 @@ class AgenticReviewer(Reviewer):
             if groups is not None:
                 ledger.trace("review-pipeline", "planned", groups=len(groups))
                 worker_suite = RepositoryToolSuite(
-                    root, worker_diff, worker_parsed, ledger, self.review_test_command, sources=sources,
+                    root, worker_diff, worker_parsed, ledger, self.review_test_command, sources=sources, analysis=analysis,
                 )
             return self._agentic(
                 task_id, worker_diff, worker_parsed, worker_suite, ledger, enabled, scanners, memory_context,
@@ -419,17 +420,28 @@ class AgenticReviewer(Reviewer):
         except RuntimeBudgetExceeded as exc:
             if not workspace:
                 raise
-            checkpoint = self.store.load_checkpoints(task_id).get("agentic-lead-session", {})
+            checkpoints = self.store.load_checkpoints(task_id)
+            checkpoint = checkpoints.get("agentic-lead-session", {})
             session = checkpoint.get("state", {}).get("session", {})
             partial = list(session.get("worker_results", {}).values())
-            candidates = [{"raw": f, "status": "needs-review", "reason": "interrupted-review",
+            partial.extend(session.get("revision_results", {}).values())
+            # Finished groups keep their coverage, but their unverified claims remain pending.
+            covered = set()
+            for key, saved in checkpoints.items():
+                if not key.startswith("review-group-") or saved["status"] != "completed":
+                    continue
+                group = saved["state"]
+                clipped = {path for row in group["worker_results"].values()
+                           for path in row.get("truncated_paths", ())}
+                covered.update(set(group["paths"]) - clipped)
+            candidates = [{"raw": f.to_dict(), "status": "needs-review", "reason": "interrupted-review",
                            "missing": ["verification"]}
-                          for outcome in partial for f in outcome.get("findings", [])]
+                          for f in adjudication.session_candidates(session)] if session else []
             self._save_summary(task_id, {
                 "run_mode": resolution.to_dict(),
                 "collaboration": {"protocol": "lead-workers", "worker_results": partial},
                 "execution": {**ledger.summary(), "coverage_gaps": [str(exc)],
-                              "covered_paths": [], "candidates": candidates},
+                              "covered_paths": [p for p in parsed.files if p in covered], "candidates": candidates},
             })
             return []
         ledger.trace("evidence-gate", "completed", **gated.checks)
@@ -438,7 +450,7 @@ class AgenticReviewer(Reviewer):
             parsed.files, collaboration,
         )
         execution = ledger.summary()
-        workers = collaboration["worker_results"]
+        workers = collaboration["worker_results"] + collaboration["revision_results"]
         truncated = {path: "worker-diff-truncated" for row in workers for path in row.get("truncated_paths", [])}
         if truncated:
             execution["failed_files"] = truncated
@@ -449,9 +461,10 @@ class AgenticReviewer(Reviewer):
         execution["context_management"] = context_management
         published = {(f.path, f.line, f.rule_id) for f in gated.accepted}
         execution["candidates"] = [
-            {"raw": item, "status": "needs-review", "reason": "unresolved-legacy-candidate",
+            {"raw": item, "status": "needs-review",
+             "reason": "gate-rejected" if decision["sent_to_gate"] else decision["reason"],
              "missing": ["independent-behavior"]}
-            for item in collaboration.pop("candidates", [])
+            for item, decision in zip(collaboration.pop("candidates"), collaboration["resolution"], strict=True)
             if (item["path"], item["line"], item["rule_id"]) not in published
         ]
         summary = {
@@ -495,7 +508,7 @@ class AgenticReviewer(Reviewer):
                 return dict(checkpoint.get("state") or {})
         return {}
 
-    def _scan(self, diff, parsed, ledger, scanners=None):
+    def _scan(self, diff, parsed, ledger, scanners=None, sources=None):
         started = time.monotonic()
         findings = self.rules.review(diff, parsed)
         ledger.record_tool(
@@ -533,7 +546,7 @@ class AgenticReviewer(Reviewer):
                     finding.source = "declarative-scanner:%s" % scanner_name
             findings.extend(scanned)
         findings = adjudication.merge_findings(findings)
-        ast_scans = self._attach_diff_ast_evidence(findings, parsed, ledger)
+        ast_scans = self._attach_diff_ast_evidence(findings, parsed, ledger, diff, sources)
         return findings, {}, [
             component(ComponentKind.TOOL_SCANNER, "local-rule-scanner"),
         ] + [
@@ -573,7 +586,7 @@ class AgenticReviewer(Reviewer):
 
         if not session.get("scanner_complete"):
             rule_findings, _, scanner_components = self._scan(
-                diff, parsed, ledger, scanners,
+                diff, parsed, ledger, scanners, suite.sources,
             )
             session["scanner_findings"] = [item.to_dict() for item in rule_findings]
             session["scanner_components"] = scanner_components
@@ -674,7 +687,6 @@ class AgenticReviewer(Reviewer):
                 key = revision["run_id"]
                 result = session["worker_results"].pop(key)
                 session["revision_results"][key] = result
-                session["worker_results"][revision["assignment_id"]] = result
                 ledger.trace(
                     "lead-session", "revision_completed",
                     assignment_id=revision["assignment_id"],
@@ -724,6 +736,7 @@ class AgenticReviewer(Reviewer):
                     ],
                     "critic_decisions": session["critic_decisions"],
                     "worker_results": list(session["worker_results"].values()),
+                    "revision_results": list(session["revision_results"].values()),
                     "instruction": (
                         "Return the indices that should be published. Resolve critic objections "
                         "explicitly and prefer changed-line tool evidence."
@@ -738,7 +751,9 @@ class AgenticReviewer(Reviewer):
                     if item.get("accepted")
                 ]
             session["lead_final"] = self._public_decision(final_decision)
-        accepted = adjudication.accepted_findings(session["lead_final"], candidates)
+        accepted, resolution = adjudication.resolve(
+            session["lead_final"], candidates, session["critic_decisions"], suite.analysis,
+        )
         session["accepted_findings"] = [item.to_dict() for item in accepted]
         session["phase"] = "completed"
         session["stop_reason"] = (
@@ -754,6 +769,7 @@ class AgenticReviewer(Reviewer):
         collaboration = {
             "protocol": "lead-workers",
             "candidates": [f.to_dict() for f in candidates],
+            "resolution": resolution,
             "roles": roles,
             "risk_level": risk_level,
             "revision_rounds": int(session.get("revision_rounds", 0)),
@@ -941,9 +957,11 @@ class AgenticReviewer(Reviewer):
                     focus_files=[item.path for item in candidates],
                 ),
                 "candidates": blinded,
+                "source_evidence": source_evidence(suite.analysis, suite.parsed.files),
                 "recalled_memory": memory_context or {"items": []},
                 "instruction": (
-                    "Perform one evidence-based pass and return final decisions now. "
+                    "Check each claim against independent callers, changed outcomes and guards in source_evidence. "
+                    "A passing caller cannot refute a different failing input. Return final decisions now. "
                     "Do not request tools."
                 ) if not allow_tools else "Use tools only when essential, then finish.",
             }, ensure_ascii=False),
@@ -1024,6 +1042,16 @@ class AgenticReviewer(Reviewer):
                     recalled_memory={"items": []},
                     review_group=asdict(scope.group),
                     context_bundle=asdict(scope.context) if scope.context is not None else None,
+                )
+            if revision_round:
+                original = session["worker_results"][assignment["assignment_id"]]
+                context["prior_findings"] = original["findings"]
+            facts = source_evidence(suite.analysis, context["changed_files"])
+            if facts:
+                context["source_evidence"] = facts
+                context["instruction"] += (
+                    " Trace the supplied callers through the changed function to their consumers. "
+                    "Look for missing guards, and distinguish blocked paths from verified failures."
                 )
             tools = ToolRegistry()
             if allow_tools:
@@ -1216,40 +1244,24 @@ class AgenticReviewer(Reviewer):
 
     @staticmethod
     def _attach_diff_ast_evidence(
-        findings: List[Finding], parsed: ParsedDiff, ledger: ExecutionLedger,
+        findings: List[Finding], parsed: ParsedDiff, ledger: ExecutionLedger, diff, sources,
     ) -> int:
-        lines = {(item.path, item.line): item.content for item in parsed.added_lines}
+        matches = scanner_matches(findings, parsed, diff, sources)
         scans = 0
         for finding in findings:
-            if finding.severity not in {Severity.CRITICAL, Severity.HIGH}:
-                continue
-            source = lines.get((finding.path, finding.line), "")
-            if not finding.path.endswith(".py") or not source.strip():
+            if finding.severity not in {Severity.CRITICAL, Severity.HIGH} or not finding.path.endswith(".py"):
                 continue
             started = time.monotonic()
-            try:
-                tree = ast.parse(textwrap.dedent(source))
-                structures = [
-                    type(node).__name__ for node in ast.walk(tree)
-                    if isinstance(node, (ast.Call, ast.Assign, ast.AnnAssign, ast.keyword))
-                ]
-                supported = bool(structures)
-                payload = {
-                    "path": finding.path, "line": finding.line,
-                    "valid_python_ast": True, "structures": structures,
-                    "rule_id": finding.rule_id,
-                }
-            except SyntaxError as exc:
-                supported = False
-                payload = {
-                    "path": finding.path, "line": finding.line,
-                    "valid_python_ast": False, "error": str(exc),
-                }
+            supported = (finding.path, finding.line, finding.rule_id) in matches
+            payload = {
+                "path": finding.path, "line": finding.line,
+                "rule_id": finding.rule_id, "matched_rule": supported,
+            }
             ledger.record_tool(
                 "agentic-scanner", "diff-ast-analyze",
                 {"path": finding.path, "line": finding.line}, supported,
                 int((time.monotonic() - started) * 1000), payload,
-                "" if supported else payload.get("error", "no relevant AST structure"),
+                "" if supported else "no matching AST evidence",
             )
             scans += 1
             if supported:
