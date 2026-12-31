@@ -1,5 +1,7 @@
 import hashlib
+import io
 import re
+import tokenize
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 
@@ -82,40 +84,7 @@ class LocalRuleReviewer(Reviewer):
     ]
 
     def review(self, diff: str, parsed: ParsedDiff) -> List[Finding]:
-        findings: List[Finding] = []
-        seen = set()
-        for line in parsed.added_lines:
-            if line.path.endswith((".lock", ".min.js", ".map")):
-                continue
-            for rule_id, severity, pattern, title, explanation, fix, test in self.RULES:
-                if pattern.search(line.content) and (rule_id, line.path, line.line) not in seen:
-                    seen.add((rule_id, line.path, line.line))
-                    findings.append(
-                        Finding(
-                            rule_id=rule_id,
-                            cwe=canonical_cwe(rule_id),
-                            severity=severity,
-                            title=title,
-                            explanation=explanation,
-                            path=line.path,
-                            line=line.line,
-                            evidence=line.content.strip()[:240],
-                            fix=fix,
-                            test=test,
-                            confidence=0.9,
-                            evidence_refs=[{
-                                "evidence_id": "local-rule:%s" % hashlib.sha256(
-                                    (rule_id + line.path + str(line.line) + line.content).encode("utf-8")
-                                ).hexdigest()[:16],
-                                "tool": "local-rule-scanner",
-                                "rule_id": rule_id,
-                                "path": line.path,
-                                "line": line.line,
-                            }],
-                            source="local-rule-scanner",
-                        )
-                    )
-        return findings
+        return _scan_rules(parsed, self.RULES)
 
 
 class DomainRuleReviewer(Reviewer):
@@ -125,31 +94,62 @@ class DomainRuleReviewer(Reviewer):
     domains = ()
 
     def review(self, diff: str, parsed: ParsedDiff) -> List[Finding]:
-        findings: List[Finding] = []
-        seen = set()
         rules = [item for item in LocalRuleReviewer.RULES if item[0] in self.rule_ids]
-        for line in parsed.added_lines:
-            if line.path.endswith((".lock", ".min.js", ".map")):
+        return _scan_rules(parsed, rules)
+
+
+def _matches_rule(line, rule_id, pattern):
+    """A quoted call is data. Keep uncertain fragments and executable f-string expressions."""
+    match = pattern.search(line.content)
+    if not match or not line.path.endswith(".py") or rule_id not in {
+        "SEC-EVAL", "SEC-SQL-CONCAT", "SEC-SUBPROCESS-SHELL", "REL-DEBUG-PRINT",
+    }:
+        return bool(match)
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(line.content).readline):
+            if token.type == tokenize.ERRORTOKEN:
+                return True
+            if token.end[1] <= match.start():
                 continue
-            for rule_id, severity, pattern, title, explanation, fix, test in rules:
-                identity = (rule_id, line.path, line.line)
-                if pattern.search(line.content) and identity not in seen:
-                    seen.add(identity)
-                    findings.append(Finding(
-                        rule_id=rule_id, cwe=canonical_cwe(rule_id), severity=severity, title=title,
-                        explanation=explanation, path=line.path, line=line.line,
-                        evidence=line.content.strip()[:240], fix=fix, test=test,
-                        confidence=0.9,
-                        evidence_refs=[{
-                            "evidence_id": "local-rule:%s" % hashlib.sha256(
-                                (rule_id + line.path + str(line.line) + line.content).encode("utf-8")
-                            ).hexdigest()[:16],
-                            "tool": "local-rule-scanner", "rule_id": rule_id,
-                            "path": line.path, "line": line.line,
-                        }],
-                        source="local-rule-scanner",
-                    ))
-        return findings
+            if token.type == tokenize.COMMENT:
+                return False
+            if token.type != tokenize.STRING or token.string.lower().startswith(("f", "rf")):
+                return True
+            # The next match on the same line may be executable.
+            match = pattern.search(line.content, token.end[1])
+            if not match:
+                return False
+    except (tokenize.TokenError, IndentationError):
+        return True
+    return True
+
+
+def _scan_rules(parsed, rules):
+    findings: List[Finding] = []
+    seen = set()
+    for line in parsed.added_lines:
+        if line.path.endswith((".lock", ".min.js", ".map")):
+            continue
+        for rule_id, severity, pattern, title, explanation, fix, test in rules:
+            identity = (rule_id, line.path, line.line)
+            if identity not in seen and _matches_rule(line, rule_id, pattern):
+                seen.add(identity)
+                findings.append(Finding(
+                    rule_id=rule_id, cwe=canonical_cwe(rule_id), severity=severity, title=title,
+                    explanation=explanation, path=line.path, line=line.line,
+                    evidence=line.content.strip()[:240], fix=fix, test=test,
+                    confidence=0.9,
+                    evidence_refs=[{
+                        "evidence_id": "local-rule:%s" % hashlib.sha256(
+                            (rule_id + line.path + str(line.line) + line.content).encode("utf-8")
+                        ).hexdigest()[:16],
+                        "tool": "local-rule-scanner", "rule_id": rule_id,
+                        "path": line.path, "line": line.line,
+                    }],
+                    source="local-rule-scanner",
+                ))
+    return findings
+
 
 class SecurityRuleReviewer(DomainRuleReviewer):
     name = "security-agent"

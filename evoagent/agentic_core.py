@@ -397,10 +397,15 @@ class AgenticReviewer(Reviewer):
                 worker_suite = RepositoryToolSuite(
                     root, worker_diff, worker_parsed, ledger, self.review_test_command, sources=sources, analysis=analysis,
                 )
-            return self._agentic(
-                task_id, worker_diff, worker_parsed, worker_suite, ledger, enabled, scanners, memory_context,
-                available_skills, requested_skills, groups=groups, session=session, target_groups=target_groups,
-            )
+            try:
+                return self._agentic(
+                    task_id, worker_diff, worker_parsed, worker_suite, ledger, enabled, scanners, memory_context,
+                    available_skills, requested_skills, groups=groups, session=session, target_groups=target_groups,
+                )
+            except RuntimeBudgetExceeded as exc:
+                if not workspace:
+                    raise
+                return self._interrupted_review(task_id, str(exc), worker_suite.analysis)
 
         # Leave room for planning, finalization and the optional critic. High-risk
         # follow-ups and retries still draw from the enforced task limit.
@@ -412,49 +417,26 @@ class AgenticReviewer(Reviewer):
             target_groups = session.get("target_groups")
         elif calls and worker_count:
             target_groups = max(0, (calls - 2 - int("critic" in enabled)) // worker_count)
-        try:
-            findings, collaboration, components, gated = self.pipeline.run(
-                diff, parsed, run_workers, self.gate, change,
-                repository_root=root, sources=sources, target_groups=target_groups,
-            )
-        except RuntimeBudgetExceeded as exc:
-            if not workspace:
-                raise
-            checkpoints = self.store.load_checkpoints(task_id)
-            checkpoint = checkpoints.get("agentic-lead-session", {})
-            session = checkpoint.get("state", {}).get("session", {})
-            partial = list(session.get("worker_results", {}).values())
-            partial.extend(session.get("revision_results", {}).values())
-            # Finished groups keep their coverage, but their unverified claims remain pending.
-            covered = set()
-            for key, saved in checkpoints.items():
-                if not key.startswith("review-group-") or saved["status"] != "completed":
-                    continue
-                group = saved["state"]
-                clipped = {path for row in group["worker_results"].values()
-                           for path in row.get("truncated_paths", ())}
-                covered.update(set(group["paths"]) - clipped)
-            candidates = [{"raw": f.to_dict(), "status": "needs-review", "reason": "interrupted-review",
-                           "missing": ["verification"]}
-                          for f in adjudication.session_candidates(session)] if session else []
-            self._save_summary(task_id, {
-                "run_mode": resolution.to_dict(),
-                "collaboration": {"protocol": "lead-workers", "worker_results": partial},
-                "execution": {**ledger.summary(), "coverage_gaps": [str(exc)],
-                              "covered_paths": [p for p in parsed.files if p in covered], "candidates": candidates},
-            })
-            return []
-        ledger.trace("evidence-gate", "completed", **gated.checks)
-        self._persist_task_memory(
-            task_id, tenant_id, repository, findings, gated,
-            parsed.files, collaboration,
+        findings, collaboration, components, gated = self.pipeline.run(
+            diff, parsed, run_workers, self.gate, change,
+            repository_root=root, sources=sources, target_groups=target_groups,
         )
+        ledger.trace("evidence-gate", "completed", **gated.checks)
         execution = ledger.summary()
+        if "interrupted" in collaboration:
+            execution["coverage_gaps"] = [collaboration["interrupted"]]
+            covered = collaboration.pop("covered_paths")
+            execution["covered_paths"] = [p for p in parsed.files if p in covered]
+        else:
+            self._persist_task_memory(
+                task_id, tenant_id, repository, findings, gated,
+                parsed.files, collaboration,
+            )
         workers = collaboration["worker_results"] + collaboration["revision_results"]
         truncated = {path: "worker-diff-truncated" for row in workers for path in row.get("truncated_paths", [])}
         if truncated:
             execution["failed_files"] = truncated
-            execution["coverage_gaps"] = ["worker-diff-truncated"]
+            execution.setdefault("coverage_gaps", []).append("worker-diff-truncated")
         if any(row.get("invalid_candidates") for row in workers):
             execution.setdefault("coverage_gaps", []).append("invalid-worker-candidate")
         context_management = self.context_manager.summary(task_id)
@@ -487,6 +469,29 @@ class AgenticReviewer(Reviewer):
         }
         self._save_summary(task_id, summary)
         return gated.accepted
+
+    def _interrupted_review(self, task_id, reason, analysis):
+        """Route independent observations through the normal gate even when the model stops."""
+        checkpoints = self.store.load_checkpoints(task_id)
+        checkpoint = checkpoints.get("agentic-lead-session", {})
+        session = checkpoint.get("state", {}).get("session", {})
+        covered = set()
+        for key, saved in checkpoints.items():
+            if not key.startswith("review-group-") or saved["status"] != "completed":
+                continue
+            group = saved["state"]
+            clipped = {path for row in group["worker_results"].values()
+                       for path in row.get("truncated_paths", ())}
+            covered.update(set(group["paths"]) - clipped)
+
+        candidates = adjudication.session_candidates(session) if session else []
+        eligible, decisions = adjudication.resolve({}, candidates, [None] * len(candidates), analysis)
+        return eligible, {
+            "protocol": "lead-workers", "interrupted": reason, "covered_paths": covered,
+            "worker_results": list(session.get("worker_results", {}).values()),
+            "revision_results": list(session.get("revision_results", {}).values()),
+            "candidates": [f.to_dict() for f in candidates], "resolution": decisions,
+        }, session.get("scanner_components", [])
 
     def _save_summary(self, task_id, summary):
         saver = getattr(self.store, "save_checkpoint", None)
@@ -1099,6 +1104,10 @@ class AgenticReviewer(Reviewer):
 
         def batches():
             if groups is not None:
+                # Prioritize implementation work without changing group IDs or checkpoint order.
+                priorities = {key: delegation.review_priority(scope.group.paths)
+                              for key, scope in groups.items()}
+                pending.sort(key=lambda item: priorities[item["group_id"]])
                 yield from self.pipeline.workers.run_groups(pending, execute, stop)
                 return
             with ThreadPoolExecutor(max_workers=len(pending)) as pool:

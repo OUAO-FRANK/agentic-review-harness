@@ -1,6 +1,19 @@
 """Translate a lead agent's decisions into bounded worker and revision assignments."""
 
 
+def review_priority(paths):
+    """Keep source/test pairs together and defer standalone tests and documentation."""
+    priority = 2
+    for path in paths:
+        if path.lower().endswith((".md", ".rst", ".adoc")):
+            continue
+        if path.startswith(("tests/", "test/")) or path.rsplit("/", 1)[-1].startswith("test_"):
+            priority = 1
+        else:
+            return 0
+    return priority
+
+
 def plan_assignments(
     raw, worker_roles, changed_files, available_skills, requested_skills, groups=None,
 ):
