@@ -387,6 +387,8 @@ class AgenticReviewer(Reviewer):
         base_sha, head_sha = task_input.get("base_sha"), task_input.get("head_sha")
         change = ChangeSet.from_diff(diff, base_sha or "", head_sha or "") if base_sha or head_sha else None
 
+        session = self._load_lead_session(task_id, ledger)
+
         def run_workers(groups, worker_diff, worker_parsed):
             worker_suite = suite
             if groups is not None:
@@ -396,13 +398,23 @@ class AgenticReviewer(Reviewer):
                 )
             return self._agentic(
                 task_id, worker_diff, worker_parsed, worker_suite, ledger, enabled, scanners, memory_context,
-                available_skills, requested_skills, groups=groups,
+                available_skills, requested_skills, groups=groups, session=session, target_groups=target_groups,
             )
 
+        # Leave room for planning, finalization and the optional critic. High-risk
+        # follow-ups and retries still draw from the enforced task limit.
+        target_groups = None
+        calls = ledger.budget.rules.get("max_calls") if ledger.budget else None
+        worker_count = len(enabled & {"security", "correctness-reliability"})
+        if session.get("delegations"):
+            # Existing assignments are keyed by group ID. Legacy sessions used no packing.
+            target_groups = session.get("target_groups")
+        elif calls and worker_count:
+            target_groups = max(0, (calls - 2 - int("critic" in enabled)) // worker_count)
         try:
             findings, collaboration, components, gated = self.pipeline.run(
                 diff, parsed, run_workers, self.gate, change,
-                repository_root=root, sources=sources,
+                repository_root=root, sources=sources, target_groups=target_groups,
             )
         except RuntimeBudgetExceeded as exc:
             if not workspace:
@@ -531,7 +543,7 @@ class AgenticReviewer(Reviewer):
 
     def _agentic(
         self, task_id, diff, parsed, suite, ledger, enabled, scanners=None,
-        memory_context=None, available_skills=None, requested_skills=None, groups=None,
+        memory_context=None, available_skills=None, requested_skills=None, *, groups, session, target_groups,
     ):
         if "lead" not in enabled:
             raise ValueError("agentic mode requires the lead Agent")
@@ -541,7 +553,6 @@ class AgenticReviewer(Reviewer):
         ]
         if not worker_roles:
             raise ValueError("agentic review requires at least one review worker")
-        session = self._load_lead_session(task_id, ledger)
         memory_context = memory_context or {
             "trust": "untrusted historical hints; verify with current diff or tools",
             "items": [],
@@ -588,6 +599,7 @@ class AgenticReviewer(Reviewer):
                     "recalled_memory": memory_context,
                 }, suite, ledger, task_id, max_steps=1, allow_tools=False,
             )
+            session["target_groups"] = target_groups
             session["delegations"] = delegation.plan_assignments(
                 decision.get("delegations"), worker_roles, parsed.files,
                 available_skills, requested_skills, groups=groups,

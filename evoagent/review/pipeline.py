@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass
 
+from ..context_manager import estimate_tokens
 from ..diff_parser import ParsedDiff, file_header_path, iter_diff_lines
 from ..gates import FindingGate, GateResult
 from ..models import Finding
@@ -50,7 +51,7 @@ class ReviewPipeline:
 
     def run(
         self, diff: str, parsed: ParsedDiff, worker_stage, gate: FindingGate,
-        change: ChangeSet | None = None, repository_root: str = "", sources=None,
+        change: ChangeSet | None = None, repository_root: str = "", sources=None, *, target_groups=None,
     ) -> tuple[list[Finding], dict, list[dict], GateResult]:
         groups: dict[str, GroupReviewInput] | None = None
         gate_input = parsed
@@ -61,7 +62,9 @@ class ReviewPipeline:
             for line in parsed.added_lines:
                 lines_by_path[line.path].append(line)
             groups = {}
-            for group in self.planner.plan(change):
+            # Added-line counts miss large deletions and unchanged context in a patch.
+            costs = {path: estimate_tokens(text) for path, text in patches.items()} if target_groups else None
+            for group in self.planner.plan(change, target_groups=target_groups, patch_tokens=costs):
                 group_parsed = ParsedDiff(
                     list(group.paths), [line for path in group.paths for line in lines_by_path[path]],
                 )

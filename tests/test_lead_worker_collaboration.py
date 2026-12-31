@@ -12,6 +12,8 @@ from evoagent.agentic_core import AgenticReviewer
 from evoagent.diff_parser import parse_unified_diff
 from evoagent.harness import ReviewHarness
 from evoagent.memory import MemoryManager
+from evoagent.review.policy import Policies
+from evoagent.review.workspace import Workspace
 from evoagent.store import TaskStore
 
 
@@ -153,6 +155,12 @@ class LeadWorkerCollaborationTests(unittest.TestCase):
         self.assertEqual([{"rule_id": "SAFE"}], results["group-a:ok"]["findings"])
 
     def test_group_failure_blocks_finalization_and_resume_only_retries_failed_work(self):
+        self._retry_failed_group(upgrade=False)
+
+    def test_pre_upgrade_checkpoint_keeps_group_ids_under_new_call_limit(self):
+        self._retry_failed_group(upgrade=True)
+
+    def _retry_failed_group(self, *, upgrade):
         paths = ["alpha/app.py", "bravo/app.py"]
         diff = "".join(DIFF.replace("app.py", path) for path in paths)
         self.store.update_task_input("task", {
@@ -161,6 +169,8 @@ class LeadWorkerCollaborationTests(unittest.TestCase):
         calls = []
 
         class Client:
+            provider = model = "fixture"
+
             def complete_json(self, role, _system, user, ledger=None, max_tokens=None):
                 task = json.loads(json.loads(user)["task"])
                 if role == "lead":
@@ -187,7 +197,16 @@ class LeadWorkerCollaborationTests(unittest.TestCase):
             row["status"] for name, row in checkpoints.items() if name.startswith("review-group-")
         ])
         self.assertEqual(["delegate", *paths], calls)
-        harness().resume("task", "org/repo", 1, diff)
+        if upgrade:
+            # A pre-upgrade session has no packing target. The new policy would merge both groups.
+            saved = checkpoints["agentic-lead-session"]["state"]
+            saved["session"].pop("target_groups", None)
+            self.store.save_checkpoint("task", "agentic-lead-session", saved, "in_progress")
+            policy = Policies({"defaults": {"max_calls": 3}}).resolve("default", "org/repo")
+            workspace = Workspace.prepare(policy, diff, self.store.get("task")["input"])
+            harness().run("task", "org/repo", 1, diff, workspace=workspace)
+        else:
+            harness().resume("task", "org/repo", 1, diff)
         self.assertEqual(["delegate", *paths, paths[0], "finalize"], calls)
         checkpoints = self.store.load_checkpoints("task")
         self.assertEqual("SUCCESS", self.store.get("task")["state"])

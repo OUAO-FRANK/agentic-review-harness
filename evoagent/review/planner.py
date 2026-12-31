@@ -1,6 +1,7 @@
 """Assign reviewable files to groups within file and token limits."""
 
 from collections import defaultdict, deque
+from heapq import heappop, heappush
 
 from .types import ChangedFile, ChangeSet, ReviewGroup
 
@@ -47,8 +48,11 @@ class ChangePlanner:
     def _estimate(file: ChangedFile) -> int:
         return 32 * max(1, len(file.added_lines))
 
-    def plan(self, change: ChangeSet) -> tuple[ReviewGroup, ...]:
+    def plan(self, change: ChangeSet, *, target_groups: int | None = None,
+             patch_tokens: dict[str, int] | None = None) -> tuple[ReviewGroup, ...]:
         files = self.reviewable_files(change)
+        patch_tokens = patch_tokens or {}
+        costs = {f.path: max(self._estimate(f), patch_tokens.get(f.path, 0)) for f in files}
         remaining = {item.path: item for item in files}
         groups: list[ReviewGroup] = []
 
@@ -57,7 +61,7 @@ class ChangePlanner:
             groups.append(ReviewGroup._from_validated_paths(
                 change.head_sha, (item.path for item in items), reason,
                 token_budget=self.max_tokens,
-                estimated_tokens=sum(self._estimate(item) for item in items),
+                estimated_tokens=sum(costs[item.path] for item in items),
             ))
 
         # Keep a changed source and its directly named test together when possible.
@@ -81,7 +85,7 @@ class ChangePlanner:
                 test = min(candidates, key=lambda item: item.path, default=None)
                 if (
                     test is not None
-                    and self._estimate(source) + self._estimate(test) <= self.max_tokens
+                    and costs[source.path] + costs[test.path] <= self.max_tokens
                 ):
                     emit([source, test], "source-and-test")
                     del remaining[source.path], remaining[test.path]
@@ -90,7 +94,7 @@ class ChangePlanner:
         bucket_tokens = 0
         bucket_dir = ""
         for item in remaining.values():
-            cost = self._estimate(item)
+            cost = costs[item.path]
             directory = item.path.rsplit("/", 1)[0] if "/" in item.path else ""
             if bucket and (
                 directory != bucket_dir
@@ -107,4 +111,36 @@ class ChangePlanner:
             bucket_dir = directory
         if bucket:
             emit(bucket, "module")
+        if target_groups is not None and 0 < target_groups < len(groups):
+            # Rebalance individual modules but keep source/test pairs indivisible.
+            units = [g.paths for g in groups if g.reason == "source-and-test"]
+            units.extend((path,) for path in remaining)
+            packed = self._pack(change.head_sha, units, costs, target_groups)
+            if len(packed) < len(groups):
+                groups = packed
         return tuple(sorted(groups, key=lambda group: group.paths[0]))
+
+    def _pack(self, head, units, costs, target):
+        """Place the biggest units first. File and token limits outrank the call target."""
+        weighted = [(sum(costs[path] for path in paths), paths) for paths in units]
+        buckets = []
+        full = []
+        for cost, paths in sorted(weighted, reverse=True):
+            if len(full) + len(buckets) >= target and buckets and buckets[0][0] + cost <= self.max_tokens:
+                used, prior = heappop(buckets)
+                if len(prior) + len(paths) <= self.max_files:
+                    cost += used
+                    paths = prior + paths
+                else:
+                    heappush(buckets, (used, prior))
+            if len(paths) >= self.max_files or cost >= self.max_tokens:
+                full.append((cost, paths))
+            else:
+                heappush(buckets, (cost, paths))
+        return [
+            ReviewGroup._from_validated_paths(
+                head, paths, "oversized-file" if cost > self.max_tokens else "call-budget",
+                self.max_tokens, cost,
+            )
+            for cost, paths in full + buckets
+        ]

@@ -89,6 +89,21 @@ class ReviewIntegrityTests(unittest.TestCase):
         self.assertEqual([], report.findings)
         self.assertEqual("partial", report.execution["coverage"]["status"])
 
+    def test_partial_lead_assignment_does_not_hide_paths_in_a_packed_group(self):
+        class NarrowPlan(Worker):
+            def complete_json(self, role, system, user, ledger, max_tokens):
+                result = super().complete_json(role, system, user, ledger, max_tokens)
+                if role == "lead":
+                    result["delegations"] = [{"worker": "security", "files": ["one/a.py"]}]
+                return result
+
+        diff = DIFF.replace("a.py", "one/a.py") + DIFF.replace("a.py", "two/a.py")
+        result = self.review(NarrowPlan(), diff, max_calls=3)
+        assignment, = result.collaboration["assignments"]
+        self.assertEqual(assignment["files"], ["one/a.py", "two/a.py"])
+        saved = self.store.load_checkpoints("review")["agentic-lead-session"]["state"]
+        self.assertEqual(saved["session"]["target_groups"], 1)
+
     def test_invalid_group_retries_only_itself_and_all_attempts_count(self):
         class FlakyWorker(Worker):
             first = True
