@@ -73,6 +73,31 @@ def _matches_patch(candidate, added):
             and all(added.get((path, line + i)) == text.strip() for i, text in enumerate(quote)))
 
 
+def _coverage_notice(stats, failed_calls, pending):
+    # Only fixed descriptions may go into public reviews. A gap can be evidence
+    # still awaiting confirmation even when every file was examined.
+    descriptions = {
+        "call-budget": "调用次数已达上限",
+        "token-budget": "令牌用量已达上限",
+        "time-budget": "审查时间已达上限",
+        "worker-failed": "部分审查任务未完成",
+        "worker-diff-truncated": "部分变更因上下文限制被截断",
+        "invalid-worker-candidate": "部分候选问题的定位无效",
+        "human-review-required": "部分证据仍需人工核实",
+    }
+    reasons = stats.get("reasons", ())
+    details = [label for code, label in descriptions.items() if code in reasons]
+    if stats["excluded"]:
+        details.append(f"有 {stats['excluded']} 个文件被排除")
+    if failed_calls:
+        details.append("部分模型调用失败")
+    if pending and "human-review-required" not in reasons:
+        details.append("部分证据仍需人工核实")
+    if stats["reviewed"] == stats["total"] and not stats["excluded"] and details:
+        return "**复核未完成**。" + "。".join(details) + "。"
+    return "**覆盖不完整**。" + "。".join(details + ["请人工检查未覆盖的变更"]) + "。"
+
+
 def _payload(report, head, diff, marker):
     run = report["execution"]
     stats = run["coverage"]
@@ -107,7 +132,7 @@ def _payload(report, head, diff, marker):
         f"提交 `{head[:12]}` · 已审查 {stats['reviewed']}/{stats['total']} 个文件 · 已确认 {len(findings)} 项",
     ]
     if partial:
-        summary.append("**覆盖不完整**，请人工检查未覆盖的变更和待核实项。")
+        summary.append(_coverage_notice(stats, run["failed_model_calls"], pending))
     elif not findings:
         summary.append("本次审查范围内未发现可确认的问题。")
     if len(notes) < len(findings):

@@ -155,6 +155,32 @@ class ReviewTest(TestCase):
         self.assertIn("覆盖不完整", body)
         self.assertNotIn("未发现", body)
 
+    def test_reviewed_file_count_does_not_imply_verified_evidence(self):
+        result = self.engine.return_value
+        result["findings"] = []
+        result["execution"]["coverage"].update(status="partial", reasons=["human-review-required"])
+        result["execution"]["candidates"] = [
+            {"status": "needs-review", "raw": {"path": "bill.py", "line": 1,
+                                               "evidence": "not in this patch", "title": "private hint"}}
+        ]
+        self.run_review()
+        body = self.client.create_review.call_args.args[-1]["body"]
+        self.assertIn("已审查 1/1", body)
+        self.assertIn("证据仍需人工核实", body)
+        self.assertNotIn("未覆盖的变更", body)
+        self.assertNotIn("private hint", body)
+        self.assertNotIn("未发现", body)
+
+    def test_partial_coverage_only_discloses_known_failure_categories(self):
+        result = self.engine.return_value
+        result["findings"] = []
+        result["execution"]["coverage"].update(
+            status="partial", reviewed=0, reasons=["call-budget", "internal exception details"])
+        self.run_review()
+        body = self.client.create_review.call_args.args[-1]["body"]
+        self.assertIn("调用次数已达上限", body)
+        self.assertNotIn("internal exception details", body)
+
     def test_malformed_truncated_and_sensitive_changes_are_not_sent_to_flash(self):
         for patch in [DIFF.replace("@@ -1 +1 @@", "@@ -1 +1,2 @@"), DIFF.replace("bill.py", ".env"),
                       DIFF.replace("+new", "+new\n+incomplete")]:
