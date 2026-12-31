@@ -41,6 +41,14 @@ class ReviewTest(TestCase):
         self.client = Mock(spec=GitHubClient)
         self.client.get_pull_request.return_value = pull()
         self.client.fetch_diff.return_value = DIFF
+        self.client.compare_commits.return_value = {"merge_base_commit": {"sha": BASE}}
+
+        def source(repo, path, ref, **options):
+            if path != "bill.py":
+                raise FileNotFoundError
+            return dict(path=path, type="file", decoded_content="old\n" if ref == BASE else "new\n")
+
+        self.client.get_file.side_effect = source
         self.client.list_reviews.return_value = []
         self.engine = Mock(return_value=report())
         self.client.create_review.side_effect = self.post
@@ -53,6 +61,62 @@ class ReviewTest(TestCase):
 
     def run_review(self):
         return review_pull_request(self.client, REPO, 9, HEAD, "test-only", self.engine)
+
+    def python_change(self, *, mismatch=False, deletion=False):
+        before = "def first(rows):\n    if not rows: return None\n    return rows[0]\n"
+        after = before.replace("    if not rows: return None\n", "" if deletion else "    items = rows\n")
+        caller = "from bill import first\nvalue = first([])  # private caller context\n"
+        diff = "--- a/bill.py\n+++ b/bill.py\n@@ -1,3 +1," + ("2" if deletion else "3") + " @@\n"
+        diff += " def first(rows):\n-    if not rows: return None\n"
+        diff += ("" if deletion else "+    items = rows\n") + "     return rows[0]\n"
+
+        def read(repo, path, ref, **options):
+            self.assertEqual(REPO, repo)
+            self.assertIn(ref, (BASE, HEAD))
+            if path == "bill.py":
+                text = before if ref == BASE or mismatch else after
+            elif path == "main.py":
+                text = caller
+            else:
+                raise FileNotFoundError
+            return dict(path=path, type="file", decoded_content=text)
+
+        self.client.compare_commits.return_value = {"merge_base_commit": {"sha": BASE}}
+        self.client.get_file.side_effect = read
+        self.client.fetch_diff.return_value = diff
+        self.client.get_pull_request.return_value["additions"] = int(not deletion)
+        self.engine.return_value["execution"]["revision"]["diff_sha256"] = hashlib.sha256(diff.encode()).hexdigest()
+        self.engine.return_value["findings"] = []
+        return diff
+
+    def test_independent_source_search_recovers_a_missed_regression_without_exporting_sources(self):
+        diff = self.python_change()
+        self.assertEqual("published", self.run_review())
+        self.engine.assert_called_once_with(REPO, 9, diff, BASE, HEAD, "test-only")
+        payload = self.client.create_review.call_args.args[-1]
+        note, = payload["comments"]
+        self.assertEqual(("bill.py", 2), (note["path"], note["line"]))
+        self.assertIn("IndexError", note["body"])
+        self.assertIn("main.py:2", note["body"])
+        self.assertNotIn("private caller context", str(payload))
+        self.assertNotIn("first([])", str(payload))
+
+    def test_no_paid_pass_needed_for_a_proven_deleted_guard(self):
+        self.python_change(deletion=True)
+        self.assertEqual("published", self.run_review())
+        self.engine.assert_not_called()
+        payload = self.client.create_review.call_args.args[-1]
+        self.assertIn("IndexError", payload["body"])
+        self.assertIn("bill.py:2", payload["body"])
+        self.assertEqual([], payload["comments"])
+
+    def test_mismatched_source_is_never_used_as_a_behavior_witness(self):
+        self.python_change(mismatch=True)
+        self.assertEqual("published", self.run_review())
+        payload = self.client.create_review.call_args.args[-1]
+        self.assertIn("源码核验", payload["body"])
+        self.assertNotIn("未发现", payload["body"])
+        self.assertEqual([], payload["comments"])
 
     def test_repeated_delivery_skips_the_model_and_write(self):
         self.assertEqual("published", self.run_review())

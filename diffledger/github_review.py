@@ -12,9 +12,13 @@ from evoagent.access import valid_repository
 from evoagent.diff_parser import parse_unified_diff
 from evoagent.github import GitHubClient
 from evoagent.publication import build_review_payload
+from evoagent.review.behavior import confirmed_findings, inspect_change
 from evoagent.review.coverage import coverage
 from evoagent.review.incremental import StalePullRequest, eligible_pull, normalize_sha, pull_revision, select_diff
-from evoagent.review.policy import valid_path
+from evoagent.review.pipeline import _file_patches
+from evoagent.review.planner import ChangePlanner
+from evoagent.review.policy import Policies, valid_path
+from evoagent.review.snapshot import capture
 from evoagent.reviewer import HARDCODED_SECRET
 
 from .flash_review import FlashReviewError, MAX_DIFF_BYTES, run_flash_review
@@ -84,6 +88,7 @@ def _coverage_notice(stats, failed_calls, pending):
         "worker-diff-truncated": "部分变更因上下文限制被截断",
         "invalid-worker-candidate": "部分候选问题的定位无效",
         "human-review-required": "部分证据仍需人工核实",
+        "source-check-incomplete": "仓库源码核验不完整",
     }
     reasons = stats.get("reasons", ())
     details = [label for code, label in descriptions.items() if code in reasons]
@@ -107,7 +112,7 @@ def _payload(report, head, diff, marker):
     notes = []
     for f in findings[:10]:
         location = (f["path"], f["line"])
-        if location not in added:
+        if location not in added or f.get("gate", {}).get("side") == "base":
             continue
         note = dict(f, title=_plain(f["title"], 140), severity=_plain(f["severity"], 12),
                     evidence=_plain(f"{f['path']}:{f['line']}", 160), explanation=_plain(f["explanation"]))
@@ -128,7 +133,7 @@ def _payload(report, head, diff, marker):
 
     partial = stats["status"] != "complete" or stats["excluded"] or run["failed_model_calls"] or pending
     summary = [
-        marker, "## DiffLedger · DeepSeek V4 Flash",
+        marker, "## DiffLedger · DeepSeek V4 Flash" if run["llm_calls"] else "## DiffLedger · 静态检查",
         f"提交 `{head[:12]}` · 已审查 {stats['reviewed']}/{stats['total']} 个文件 · 已确认 {len(findings)} 项",
     ]
     if partial:
@@ -137,6 +142,12 @@ def _payload(report, head, diff, marker):
         summary.append("本次审查范围内未发现可确认的问题。")
     if len(notes) < len(findings):
         summary.append(f"其中 {len(notes)} 项可定位到新增行，单次最多展示 10 项。")
+    removed = [f for f in findings if f.get("gate", {}).get("side") == "base"]
+    if removed:
+        summary.append("### 删除行的行为变化（原版本）\n" + "\n".join(
+            f"- `{_plain(f['path'], 160)}:{f['line']}` · {_plain(f['title'])} · {_plain(f['explanation'])}"
+            for f in removed[:5]
+        ))
     if pending:
         summary.append("### 待人工复核（未计入已确认问题）\n" + "\n".join(
             f"- `{_plain(path, 160)}:{line}` · {title}" for (path, line), title in list(pending.items())[:5]
@@ -144,11 +155,56 @@ def _payload(report, head, diff, marker):
     tokens = run.get("total_tokens")
     usage = f"{tokens} tokens" if tokens is not None else "用量不完整"
     summary.append(f"模型调用 {run['llm_calls']} 次（失败 {run['failed_model_calls']} 次）· {usage}"
-                   "。仅审查 PR 差异，长变更可能压缩，未执行 PR 代码。")
+                   "。模型仅接收 PR 差异，长变更可能压缩。Python 调用关系在本地静态核验，未执行 PR 代码。")
     payload = build_review_payload({"summary": "\n\n".join(summary), "findings": notes,
                                     "execution": run}, head, added)
     payload.pop("summary_findings")
     return payload
+
+
+def _source_check(client, repo, diff, revision):
+    """Read pinned Python sources locally. Neither snapshots nor raw values go to Flash."""
+    patch = "".join(text for path, text in _file_patches(diff).items()
+                    if path.endswith(".py") and ChangePlanner.is_reviewable(path))
+    if not patch:
+        return [], [], False
+    policy = Policies({}).resolve("default", repo)
+    snapshot = capture(policy, patch, *revision, github=client, merge_base=True)
+    analysis = inspect_change(snapshot, patch)
+    # A bounded search is supporting evidence. Failure to read a pinned input is a coverage gap.
+    gaps = set(snapshot.gaps) - {"bounded-source-search", "changed-files-only"}
+    gaps.update(analysis["gaps"])
+    findings = {}
+    for finding in confirmed_findings(analysis, snapshot):
+        key = finding.path, finding.line, finding.title
+        findings.setdefault(key, finding.to_dict())
+    return list(findings.values()), analysis["examined"], bool(gaps)
+
+
+def _review(client, engine, repo, number, diff, revision, api_key):
+    parsed = parse_unified_diff(diff)
+    if any(ChangePlanner.is_reviewable(row.path) for row in parsed.added_lines):
+        report = engine(repo, number, diff, *revision, api_key)
+        run = report["execution"]
+        reviewed = run["revision"]
+        if ((reviewed["base_sha"], reviewed["head_sha"]) != revision
+                or reviewed["diff_sha256"] != hashlib.sha256(diff.encode()).hexdigest()):
+            raise ReviewError("Report does not match the requested changes.")
+    else:
+        run = dict(llm_calls=0, failed_model_calls=0, total_tokens=0, coverage=coverage(diff, ()))
+        report = {"findings": [], "execution": run}
+
+    verified, removals, incomplete = _source_check(client, repo, diff, revision)
+    if not run["llm_calls"]:
+        run["coverage"] = coverage(diff, (), removals=removals)
+    if incomplete:
+        stats = run["coverage"]
+        stats["status"] = "partial"
+        stats.setdefault("reasons", []).append("source-check-incomplete")
+    seen = {(f["path"], f["line"], f["title"]) for f in verified}
+    return {**report, "findings": verified + [
+        f for f in report["findings"] if (f["path"], f["line"], f["title"]) not in seen
+    ]}
 
 
 def review_pull_request(client, repo, number, head, api_key, engine=run_flash_review):
@@ -168,12 +224,8 @@ def review_pull_request(client, repo, number, head, api_key, engine=run_flash_re
     if len(scope.get("pr_totals", {})) != 3:
         raise ReviewError("Missing GitHub change totals.")
     _check_diff(diff, scope["pr_totals"])
-    report = engine(repo, number, diff, *revision, api_key)
+    report = _review(client, engine, repo, number, diff, revision, api_key)
     run = report["execution"]
-    reviewed = run["revision"]
-    if ((reviewed["base_sha"], reviewed["head_sha"]) != revision
-            or reviewed["diff_sha256"] != hashlib.sha256(diff.encode()).hexdigest()):
-        raise ReviewError("Report does not match the requested changes.")
     payload = _payload(report, head, diff, marker)
     print(f"Flash calls={run['llm_calls']} failed={run['failed_model_calls']} "
           f"coverage={run['coverage']['status']} inline={len(payload['comments'])}")

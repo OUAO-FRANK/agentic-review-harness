@@ -4,6 +4,7 @@ Repository expressions are parsed as data. No calls, imports, bytecode or test s
 are executed. Unknown constructs stop a proof rather than supplying a guessed value.
 """
 import ast
+from dataclasses import dataclass
 import operator
 
 
@@ -14,7 +15,14 @@ class Unknown(ValueError):
 _COMPARISONS = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt,
                 ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge}
 _MATH = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul}
+_FLOW_OPS = {node.__name__: operation for node, operation in _MATH.items()}
 _JS_MATH = {b"+": operator.add, b"-": operator.sub, b"*": operator.mul}
+
+
+@dataclass(frozen=True)
+class Projection:
+    """Operations on one unresolved return value, in the order a consumer applies them."""
+    steps: tuple = ()
 
 
 def integer(value):
@@ -29,6 +37,9 @@ def literal(node, env, depth=0):
     def child(part):
         return literal(part, env, depth+1)
     if isinstance(node, ast.Name) and node.id in env:
+        # A pending result is not a known argument, condition or assertion target.
+        if isinstance(env[node.id], Projection):
+            raise Unknown
         return env[node.id]
     if isinstance(node, ast.Constant):
         value = node.value
@@ -60,14 +71,57 @@ def literal(node, env, depth=0):
     raise Unknown
 
 
-def python_return(function, args):
-    """Follow an observed path up to the return expression without invoking any code."""
+def projected(node, env, observe, depth=0):
+    """Recognize a simple expression over one resolved call, never arbitrary effects."""
+    if depth > 16:
+        raise Unknown
+    if isinstance(node, ast.Name) and isinstance(env.get(node.id), Projection):
+        return env[node.id]
+    if isinstance(node, ast.Call):
+        observe(node)
+        return Projection()
+    if isinstance(node, ast.BinOp) and type(node.op) in _MATH:
+        left = projected(node.left, env, observe, depth + 1)
+        right = projected(node.right, env, observe, depth + 1)
+        reverse = isinstance(right, Projection)
+        result, other = (right, left) if reverse else (left, right)
+        if isinstance(result, Projection):
+            if len(result.steps) >= 16:
+                raise Unknown
+            step = {"op": type(node.op).__name__, "operand": integer(other), "reverse": reverse,
+                    "line": node.lineno}
+            return Projection((*result.steps, step))
+        return integer(_MATH[type(node.op)](integer(left), integer(right)))
+    return literal(node, env)
+
+
+def apply_flow(result, call):
+    """Compare the value at the assertion, retaining the callee's original result."""
+    if not call.get("flow") or "value" not in result:
+        return result
+    value = result["value"]
+    for step in call["flow"]:
+        operation = _FLOW_OPS.get(step["op"])
+        if operation is None:
+            raise Unknown
+        left, right = integer(value), integer(step["operand"])
+        value = integer(operation(right, left) if step["reverse"] else operation(left, right))
+    return {**result, "raw_value": result["value"], "value": value}
+
+
+def python_parameters(function, args):
     params = function.args
     if (function.decorator_list or params.kwonlyargs or params.kwarg or params.vararg
             or params.defaults or params.posonlyargs or len(params.args) != len(args)
+            or len({arg.arg for arg in params.args}) != len(args)
             or any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(function))):
         raise Unknown
-    env = dict(zip((arg.arg for arg in params.args), args, strict=True))
+    return dict(zip((arg.arg for arg in params.args), args, strict=True))
+
+
+def python_return(function, args):
+    """Follow an observed path up to the return expression without invoking any code."""
+    env = python_parameters(function, args)
     branches = []
     statements = list(reversed(function.body))
     line = function.lineno

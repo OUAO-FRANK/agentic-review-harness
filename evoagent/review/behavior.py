@@ -2,7 +2,7 @@
 from collections import defaultdict
 
 from ..diff_parser import HUNK_HEADER, file_header_path, iter_diff_lines
-from .expressions import Unknown, js_result, python_result
+from .expressions import Unknown, apply_flow, js_result, python_result
 from .references import SourceQueries
 
 
@@ -62,6 +62,10 @@ def _compare(snapshot, path, name, anchor, old, new, call):
     location = {"path": call["path"], "line": call["line"], "import_line": call["import_line"],
                 "sha": snapshot.head_sha, "side": "head"}
     proof = {"symbol": name, "change": anchor, "caller": location, "args": call["args"]}
+    if call.get("consumer"):
+        proof["consumer"] = dict(call["consumer"], sha=snapshot.head_sha, side="head")
+    if call.get("flow"):
+        proof["flow"] = call["flow"]
     if call.get("via"):
         proof["entry_args"] = call["entry_args"]
         proof["via"] = [dict(hop, sha=snapshot.head_sha, side="head") for hop in call["via"]]
@@ -74,6 +78,8 @@ def _compare(snapshot, path, name, anchor, old, new, call):
     try:
         for key, definition, sha in (("before", old, snapshot.anchor_sha), ("after", new, snapshot.head_sha)):
             result = interpret(definition, call["args"])
+            if path.endswith(".py"):
+                result = apply_flow(result, call)
             proof[key] = dict(result, sha=sha, path=path, side="base" if key == "before" else "head")
     except (Unknown, TypeError, RecursionError):
         return {"status": "needs-review", "reason": "unsupported-expression", "witness": proof}
@@ -146,6 +152,32 @@ def inspect_change(snapshot, diff, *, limit=64):
     return result
 
 
+def source_evidence(analysis, paths, limit=12):
+    """Bounded review leads. Never include literal arguments, return values or file bodies."""
+    def location(item):
+        return {"path": item["path"], "line": item["line"]}
+
+    facts = []
+    for decision in analysis["decisions"]:
+        proof = decision["witness"]
+        if proof["change"]["path"] not in paths:
+            continue
+        item = {
+            "symbol": proof["symbol"], "change": location(proof["change"]),
+            "caller": location(proof["caller"]), "status": decision["status"],
+            "reason": decision["reason"], "via": [location(hop) for hop in proof.get("via", ())],
+        }
+        for key in ("consumer", "blocker"):
+            if key in proof:
+                item[key] = location(proof[key])
+        if error := proof.get("after", {}).get("error"):
+            item["exception"] = error
+        facts.append(item)
+        if len(facts) == limit:
+            break
+    return facts
+
+
 def confirmed_findings(result, snapshot):
     from ..models import Finding, Severity
 
@@ -158,12 +190,14 @@ def confirmed_findings(result, snapshot):
         outcome = after.get("error") or "a result that fails the existing assertion"
         source = snapshot.head if anchor["side"] == "head" else snapshot.base
         line = source[anchor["path"]].splitlines()[anchor["line"]-1].strip()
+        consumer = proof.get("consumer")
+        consumed = f" The result is checked at {consumer['path']}:{consumer['line']}." if consumer else ""
         yield Finding(
             "BEHAVIOR-REGRESSION", Severity.HIGH,
             f"{proof['symbol']} now produces {outcome}",
             f"The unchanged caller at {caller['path']}:{caller['line']} supplies the same arguments. "
             f"The earlier implementation returned normally at {before['path']}:{before['line']}. "
-            f"The new path produces {outcome} at {after['path']}:{after['line']}.",
+            f"The new path produces {outcome} at {after['path']}:{after['line']}.{consumed}",
             anchor["path"], anchor["line"], line[:400],
             "Preserve the caller's expected result or update the caller and its contract together.",
             f"Add a regression case for the invocation at {caller['path']}:{caller['line']}.",

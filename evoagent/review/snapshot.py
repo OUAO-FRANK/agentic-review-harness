@@ -1,9 +1,12 @@
 """Read committed blobs without checking out, importing or executing repository code."""
+import ast
 from collections.abc import Mapping
 from dataclasses import dataclass
 from io import BytesIO
+from itertools import islice, zip_longest
 from pathlib import PurePosixPath
 import subprocess
+import sys
 from time import monotonic
 from types import MappingProxyType
 
@@ -16,6 +19,7 @@ _MAX_TOTAL = 8 * 1024 * 1024
 _MAX_FILES = 1000
 _REMOTE_FILES = 32
 _REMOTE_SECONDS = 30
+_CONTEXT_PATHS = 8
 _SOURCE = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".mts", ".cts", ".cjs", ".go", ".java", ".rb", ".rs",
            ".c", ".h", ".cpp", ".cs", ".php", ".kt", ".sql"}
 _EMPTY = MappingProxyType({})
@@ -92,11 +96,12 @@ def _sources(policy, tree, priority, gaps):
     return sources
 
 
-def _remote(policy, github, sha, paths, gaps, deadline, cancelled):
+def _remote(policy, github, sha, paths, gaps, deadline, cancelled, *, prior=None):
     sources = {}
-    attempts = 0
-    remaining = _MAX_TOTAL
-    for path in sorted(paths):
+    # Optional reads only run after a complete first pass. Every previous attempt succeeded.
+    attempts = len(prior or {})
+    remaining = _MAX_TOTAL - sum(len(text.encode()) for text in (prior or {}).values())
+    for path in paths:
         if policy.decision(path)["scope"] != "review":
             continue
         if attempts >= _REMOTE_FILES:
@@ -122,9 +127,78 @@ def _remote(policy, github, sha, paths, gaps, deadline, cancelled):
                 remaining -= size
             else:
                 gaps.add("snapshot-limit")
-        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
-            gaps.add("source-unavailable")
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+            if prior is None:
+                gaps.add("source-unavailable")
+            elif not (isinstance(exc, FileNotFoundError) or getattr(exc.__cause__ or exc, "code", None) == 404):
+                gaps.add("context-unavailable")
+                break
     return sources
+
+
+def _imports(path, text):
+    """Literal module paths only. Never resolve imports through the local Python installation."""
+    try:
+        statements = ast.parse(text).body
+    except (SyntaxError, ValueError, RecursionError):
+        return
+    parent = PurePosixPath(path).parent
+    for node in statements:
+        if isinstance(node, ast.ImportFrom):
+            if node.level > 1 or (node.level and not parent.parts):
+                continue
+            root = parent if node.level else PurePosixPath()
+            names = [node.module] if node.module else [alias.name for alias in node.names]
+        elif isinstance(node, ast.Import):
+            root = PurePosixPath()
+            names = [alias.name for alias in node.names]
+        else:
+            continue
+        for name in names:
+            if name == "*" or (not root.parts and name.split(".")[0] in sys.stdlib_module_names):
+                continue
+            module = root.joinpath(*name.split("."))
+            yield str(module.with_suffix(".py"))
+
+
+def _extend_context(policy, github, anchor, tip, files, base, head, gaps, deadline, cancelled):
+    """Augment a validated pair of changed-file snapshots with a bounded Python neighborhood."""
+    # Reserve a read for each side. Reading head first avoids paying for absent or unrelated callers.
+    limit = min(_CONTEXT_PATHS, policy.rules.get("max_queries", 64) // 2)
+    if not limit:
+        return False
+    changed = {f["path"] for f in files if f["kind"] in ("modify", "add")
+               and f["path"].endswith(".py") and f["path"] in head and (f["added"] or f["removed"])}
+    touched = {f["path"] for f in files} | {f["previous"] for f in files if "previous" in f}
+    targets = set()
+    candidates = []
+    for path in sorted(changed):
+        source = PurePosixPath(path)
+        parent = source.parent
+        test = f"test_{source.stem}.py"
+        siblings = (p for p in _imports(path, head[path]) if PurePosixPath(p).parent == parent)
+        imports = list(islice(siblings, limit))
+        targets.update(imports)
+        candidates.append((parent / "main.py", PurePosixPath("tests") / test, *imports[:1],
+                           parent / "service.py", parent / test, parent / "caller.py", *imports[1:],
+                           parent / "tests" / test, parent / f"{source.stem}_test.py"))
+    # Interleave modules so one file cannot exhaust all probes before its peers get a turn.
+    ordered = dict.fromkeys(str(p) for row in zip_longest(*candidates) for p in row if p)
+    paths = [p for p in ordered if p not in touched and policy.decision(p)["scope"] == "review"]
+    if not paths:
+        return False
+    extra = _remote(policy, github, tip, paths[:limit], gaps, deadline, cancelled, prior=head)
+    # Resolve one wrapper hop among existing probes. Never fetch imports of a candidate.
+    available = changed | extra.keys()
+    edges = {p: available.intersection(_imports(p, text)) for p, text in extra.items()}
+    direct = {p for p, imports in edges.items() if imports & changed}
+    linked = {p: text for p, text in extra.items() if p in targets or p in direct or edges[p] & direct}
+    if not linked:
+        return False
+    head.update(linked)
+    if not gaps.intersection({"snapshot-cancelled", "snapshot-timeout", "context-unavailable"}):
+        base.update(_remote(policy, github, anchor, linked, gaps, deadline, cancelled, prior=base))
+    return True
 
 
 def _lines(text):
@@ -203,7 +277,12 @@ def capture(policy, diff, base_sha, head_sha, *, github=None, merge_base=False, 
             base = _sources(policy, before, left, gaps)
             head = _sources(policy, after, right, gaps)
         else:
-            gaps.add("changed-files-only")
+            for entry in files:
+                if "previous" in entry:
+                    pair = (entry["previous"], entry["path"])
+                    if any(policy.decision(path)["scope"] != "review" for path in pair):
+                        left.difference_update(pair)
+                        right.difference_update(pair)
             deadline = monotonic() + _REMOTE_SECONDS
             if merge_base:
                 if cancelled and cancelled():
@@ -212,8 +291,8 @@ def capture(policy, diff, base_sha, head_sha, *, github=None, merge_base=False, 
                 anchor = normalize_sha((response.get("merge_base_commit") or {}).get("sha"))
                 if not anchor:
                     return empty("source-unavailable")
-            base = _remote(policy, github, anchor, left, gaps, deadline, cancelled)
-            head = _remote(policy, github, tip, right, gaps, deadline, cancelled)
+            base = _remote(policy, github, anchor, sorted(left), gaps, deadline, cancelled)
+            head = _remote(policy, github, tip, sorted(right), gaps, deadline, cancelled)
     except (subprocess.SubprocessError, OSError, ValueError, RuntimeError, TypeError, KeyError):
         return empty("source-unavailable")
     try:
@@ -221,4 +300,8 @@ def capture(policy, diff, base_sha, head_sha, *, github=None, merge_base=False, 
             return empty("source-mismatch")
     except ValueError:
         return empty("malformed-diff")
+    if mode == "github":
+        expanded = not gaps and _extend_context(policy, github, anchor, tip, files, base, head,
+                                                gaps, deadline, cancelled)
+        gaps.add("bounded-source-search" if expanded else "changed-files-only")
     return Snapshot(mode, anchor, tip, MappingProxyType(base), MappingProxyType(head), tuple(sorted(gaps)))
