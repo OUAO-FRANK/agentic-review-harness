@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from .llm import ModelRequestError
+
 
 class RuntimeBudgetExceeded(RuntimeError):
     """The configured step or wall-clock budget was exhausted."""
@@ -210,14 +212,18 @@ class AgentRuntime:
                     raise
                 except Exception as exc:
                     last_error = exc
+                    retryable = not isinstance(exc, ModelRequestError) or exc.retryable
+                    retry = retryable and offset <= retries
                     if checkpoint_store is not None and task_id and node.checkpoint:
                         checkpoint_store.save_checkpoint(
                             task_id, node.name, {}, "failed", attempt, str(exc)
                         )
                     emit(
                         "node_failed", node.name, attempt,
-                        error=str(exc)[:1000], will_retry=offset <= retries,
+                        error=str(exc)[:1000], will_retry=retry,
                     )
+                    if not retry:
+                        break
             if last_error is not None:
                 raise last_error
         return state

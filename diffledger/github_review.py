@@ -10,6 +10,7 @@ import time
 
 from evoagent.access import valid_repository
 from evoagent.diff_parser import parse_unified_diff
+from evoagent.gates import FindingGate, attach_scanner_evidence
 from evoagent.github import GitHubClient
 from evoagent.publication import build_review_payload
 from evoagent.review.behavior import confirmed_findings, inspect_change
@@ -19,24 +20,31 @@ from evoagent.review.pipeline import _file_patches
 from evoagent.review.planner import ChangePlanner
 from evoagent.review.policy import Policies, valid_path
 from evoagent.review.snapshot import capture
-from evoagent.reviewer import HARDCODED_SECRET
+from evoagent.reviewer import HARDCODED_SECRET, LocalRuleReviewer
 
-from .flash_review import FlashReviewError, MAX_DIFF_BYTES, run_flash_review
+from .flash_review import FlashReviewError, FlashUnavailable, MAX_DIFF_BYTES, run_flash_review
 
 
 class ReviewError(RuntimeError):
     """Only fixed operator messages may be printed in public Actions logs."""
 
 
-def _published(client, repo, number, head, marker):
-    # A human comment quoting the marker must not count as an Actions receipt.
+def _published(client, repo, number, head, *markers):
+    """Read verified bot receipts for this revision in one pass."""
+    receipts = {}
     for item in client.list_reviews(repo, number):
         user = item.get("user") or {}
-        if (user.get("login") == "github-actions[bot]" and user.get("id") == 41898282
-                and item.get("state") == "COMMENTED" and item.get("commit_id") == head
-                and (item.get("body") or "").splitlines()[:1] == [marker]):
-            return True
-    return False
+        if (user.get("login") != "github-actions[bot]" or user.get("id") != 41898282
+                or item.get("state") != "COMMENTED" or item.get("commit_id") != head):
+            continue
+        marker = (item.get("body") or "").partition("\n")[0].removesuffix("\r")
+        if marker not in markers:
+            continue
+        review_id = item.get("id")
+        if type(review_id) is not int or review_id <= 0 or receipts.get(marker, review_id) != review_id:
+            raise ReviewError("Invalid or ambiguous GitHub review receipt.")
+        receipts[marker] = review_id
+    return receipts
 
 
 def _has_credential(text):
@@ -89,6 +97,7 @@ def _coverage_notice(stats, failed_calls, pending):
         "invalid-worker-candidate": "部分候选问题的定位无效",
         "human-review-required": "部分证据仍需人工核实",
         "source-check-incomplete": "仓库源码核验不完整",
+        "model-unavailable": "模型审查未完成",
     }
     reasons = stats.get("reasons", ())
     details = [label for code, label in descriptions.items() if code in reasons]
@@ -103,7 +112,7 @@ def _coverage_notice(stats, failed_calls, pending):
     return "**覆盖不完整**。" + "。".join(details + ["请人工检查未覆盖的变更"]) + "。"
 
 
-def _payload(report, head, diff, marker):
+def _payload(report, head, diff, marker, *, summary_only=False):
     run = report["execution"]
     stats = run["coverage"]
     findings = report["findings"]
@@ -131,17 +140,26 @@ def _payload(report, head, diff, marker):
                 clue += "。建议：" + _plain(candidate["fix"], 240)
             pending.setdefault(location, clue)
 
+    degraded = run.get("flash_unavailable")
     partial = stats["status"] != "complete" or stats["excluded"] or run["failed_model_calls"] or pending
     summary = [
-        marker, "## DiffLedger · DeepSeek V4 Flash" if run["llm_calls"] else "## DiffLedger · 静态检查",
+        marker, "## DiffLedger · 静态检查" if degraded or not run["llm_calls"] else "## DiffLedger · DeepSeek V4 Flash",
         f"提交 `{head[:12]}` · 已审查 {stats['reviewed']}/{stats['total']} 个文件 · 已确认 {len(findings)} 项",
     ]
+    if degraded:
+        summary.append("**DeepSeek V4 Flash 未完成**。以下仅包含静态检查结果，不能据此判断变更没有问题。"
+                       "服务恢复后可重新运行本次审查，结果将更新在此处。")
     if partial:
         summary.append(_coverage_notice(stats, run["failed_model_calls"], pending))
     elif not findings:
         summary.append("本次审查范围内未发现可确认的问题。")
     if len(notes) < len(findings):
         summary.append(f"其中 {len(notes)} 项可定位到新增行，单次最多展示 10 项。")
+    if notes and (summary_only or degraded):
+        summary.append("### 新增行检查结果\n" + "\n".join(
+            f"- `{note['evidence']}` · {note['title']} · {note['explanation']}" for note in notes
+        ))
+        notes = []
     removed = [f for f in findings if f.get("gate", {}).get("side") == "base"]
     if removed:
         summary.append("### 删除行的行为变化（原版本）\n" + "\n".join(
@@ -152,22 +170,23 @@ def _payload(report, head, diff, marker):
         summary.append("### 待人工复核（未计入已确认问题）\n" + "\n".join(
             f"- `{_plain(path, 160)}:{line}` · {title}" for (path, line), title in list(pending.items())[:5]
         ))
-    tokens = run.get("total_tokens")
-    usage = f"{tokens} tokens" if tokens is not None else "用量不完整"
-    summary.append(f"模型调用 {run['llm_calls']} 次（失败 {run['failed_model_calls']} 次）· {usage}"
-                   "。模型仅接收 PR 差异，长变更可能压缩。Python 调用关系在本地静态核验，未执行 PR 代码。")
+    if not degraded:
+        tokens = run.get("total_tokens")
+        usage = f"{tokens} tokens" if tokens is not None else "用量不完整"
+        summary.append(f"模型调用 {run['llm_calls']} 次（失败 {run['failed_model_calls']} 次）· {usage}"
+                       "。模型仅接收 PR 差异，长变更可能压缩。Python 调用关系在本地静态核验，未执行 PR 代码。")
     payload = build_review_payload({"summary": "\n\n".join(summary), "findings": notes,
                                     "execution": run}, head, added)
     payload.pop("summary_findings")
     return payload
 
 
-def _source_check(client, repo, diff, revision):
+def _source_check(client, repo, diff, revision, *, scan=False):
     """Read pinned Python sources locally. Neither snapshots nor raw values go to Flash."""
     patch = "".join(text for path, text in _file_patches(diff).items()
                     if path.endswith(".py") and ChangePlanner.is_reviewable(path))
     if not patch:
-        return [], [], False
+        return [], [], False, ()
     policy = Policies({}).resolve("default", repo)
     snapshot = capture(policy, patch, *revision, github=client, merge_base=True)
     analysis = inspect_change(snapshot, patch)
@@ -175,27 +194,46 @@ def _source_check(client, repo, diff, revision):
     gaps = set(snapshot.gaps) - {"bounded-source-search", "changed-files-only"}
     gaps.update(analysis["gaps"])
     findings = {}
+    scanned = set()
+    if scan and snapshot.head:
+        # Only corroborate calls in the exact head sources that matched this patch.
+        parsed = parse_unified_diff(patch)
+        scanned = set(parsed.files).intersection(snapshot.head)
+        candidates = [f for f in LocalRuleReviewer().review(patch, parsed) if f.path in scanned]
+        attach_scanner_evidence(candidates, parsed, patch, snapshot.head)
+        checked = [f for f in candidates if any(
+            ref.get("tool") == "diff-ast-analyze" for ref in f.evidence_refs
+        )]
+        for finding in FindingGate().apply(checked, parsed, diff=patch, sources=snapshot.head).accepted:
+            findings[finding.path, finding.line, finding.title] = finding.to_dict()
     for finding in confirmed_findings(analysis, snapshot):
         key = finding.path, finding.line, finding.title
         findings.setdefault(key, finding.to_dict())
-    return list(findings.values()), analysis["examined"], bool(gaps)
+    return list(findings.values()), analysis["examined"], bool(gaps), scanned
 
 
 def _review(client, engine, repo, number, diff, revision, api_key):
     parsed = parse_unified_diff(diff)
     expected = dict(base_sha=revision[0], head_sha=revision[1], diff_sha256=hashlib.sha256(diff.encode()).hexdigest())
+    report = {"findings": [], "execution": dict(revision=expected, llm_calls=0, failed_model_calls=0,
+                                                total_tokens=0)}
     if any(ChangePlanner.is_reviewable(row.path) for row in parsed.added_lines):
-        report = engine(repo, number, diff, *revision, api_key)
-    else:
-        report = {"findings": [], "execution": dict(revision=expected, llm_calls=0, failed_model_calls=0,
-                                                    total_tokens=0, coverage=coverage(diff, ()))}
+        try:
+            report = engine(repo, number, diff, *revision, api_key)
+        except FlashUnavailable as exc:
+            # Never invent a usage total for a run interrupted after earlier calls.
+            print(f"::warning::{exc} Using provisional static checks.")
+            report["execution"].update(flash_unavailable=True, llm_calls=None,
+                                       failed_model_calls=None, total_tokens=None)
     run = report["execution"]
     if any(run["revision"].get(key) != value for key, value in expected.items()):
         raise ReviewError("Report does not match the requested changes.")
 
-    verified, removals, incomplete = _source_check(client, repo, diff, revision)
-    if not run["llm_calls"]:
-        run["coverage"] = coverage(diff, (), removals=removals)
+    degraded = bool(run.get("flash_unavailable"))
+    verified, removals, incomplete, scanned = _source_check(client, repo, diff, revision, scan=degraded)
+    if degraded or not run["llm_calls"]:
+        reasons = ["model-unavailable"] if degraded else []
+        run["coverage"] = coverage(diff, scanned, removals=removals, reasons=reasons)
     if incomplete:
         stats = run["coverage"]
         stats["status"] = "partial"
@@ -213,8 +251,10 @@ def review_pull_request(client, repo, number, head, api_key, engine=run_flash_re
     if not eligible_pull(pull, repo, number, head):
         return "skipped"
     revision = pull_revision(pull)
-    marker = f"<!-- diffledger:flash:v1:{head} -->"
-    if _published(client, repo, number, head, marker):
+    final = f"<!-- diffledger:flash:v1:{head} -->"
+    provisional = f"<!-- diffledger:static:v1:{head} -->"
+    before = _published(client, repo, number, head, final, provisional)
+    if final in before:
         return "already-reviewed"
     try:
         diff, scope = select_diff(client, repo, number, revision, None, max_bytes=MAX_DIFF_BYTES)
@@ -225,24 +265,39 @@ def review_pull_request(client, repo, number, head, api_key, engine=run_flash_re
     _check_diff(diff, scope["pr_totals"])
     report = _review(client, engine, repo, number, diff, revision, api_key)
     run = report["execution"]
-    payload = _payload(report, head, diff, marker)
+    receipts = _published(client, repo, number, head, final, provisional)
+    if final in receipts:
+        return "already-reviewed"
+    review_id = receipts.get(provisional)
+    if provisional in before and before[provisional] != review_id:
+        raise ReviewError("Static review receipt changed during inference.")
+    marker = provisional if run.get("flash_unavailable") else final
+    if review_id and marker == provisional:
+        return "already-static"
+
+    # An existing review can only be edited via its body, without new inline comments.
+    payload = _payload(report, head, diff, marker, summary_only=bool(review_id))
     print(f"Flash calls={run['llm_calls']} failed={run['failed_model_calls']} "
           f"coverage={run['coverage']['status']} inline={len(payload['comments'])}")
-    if _published(client, repo, number, head, marker):
-        return "already-reviewed"
     current = client.get_pull_request(repo, number)
     if not eligible_pull(current, repo, number, head) or pull_revision(current) != revision:
         return "stale"
     try:
-        client.create_review(repo, number, payload)
-        result = "published"
-    except (RuntimeError, OSError):
+        if review_id:
+            client.update_review(repo, number, review_id, payload["body"])
+            result = "updated"
+        else:
+            created = client.create_review(repo, number, payload)
+            review_id = created.get("id") if isinstance(created, dict) else None
+            result = "published"
+    except (RuntimeError, OSError, ValueError):
         result = "reconciled"
-    # A lost response can precede the review becoming visible. Only repeat reads.
+    # A lost response can precede the write becoming visible. Only repeat reads.
     for delay in (0, 1, 2):
         if delay:
             time.sleep(delay)
-        if _published(client, repo, number, head, marker):
+        observed = _published(client, repo, number, head, marker).get(marker)
+        if observed and (review_id is None or (type(review_id) is int and observed == review_id)):
             return result
     raise ReviewError("Unconfirmed review write. Inspect GitHub before rerunning.")
 

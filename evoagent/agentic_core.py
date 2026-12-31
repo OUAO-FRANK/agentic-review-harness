@@ -1,7 +1,6 @@
 """Hierarchical four-role review engine with a Lead and bounded worker roles."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict
-import hashlib
 import json
 import threading
 import time
@@ -9,10 +8,10 @@ from typing import Any, Dict, List, Optional, Set
 
 from .diff_parser import ParsedDiff
 from .context_manager import ContextManager
-from .gates import FindingGate, scanner_matches
+from .gates import FindingGate, attach_scanner_evidence
 from .review.behavior import source_evidence
-from .llm import JsonChatClient
-from .models import ComponentKind, Finding, Severity
+from .llm import JsonChatClient, ModelRequestError
+from .models import ComponentKind, Finding
 from .modes import component, resolve_mode
 from .repository_tools import RepositoryToolSuite
 from .review import adjudication, delegation
@@ -551,7 +550,7 @@ class AgenticReviewer(Reviewer):
                     finding.source = "declarative-scanner:%s" % scanner_name
             findings.extend(scanned)
         findings = adjudication.merge_findings(findings)
-        ast_scans = self._attach_diff_ast_evidence(findings, parsed, ledger, diff, sources)
+        ast_scans = attach_scanner_evidence(findings, parsed, diff, sources, ledger=ledger)
         return findings, {}, [
             component(ComponentKind.TOOL_SCANNER, "local-rule-scanner"),
         ] + [
@@ -1098,6 +1097,11 @@ class AgenticReviewer(Reviewer):
                 if isinstance(exc, TaskBudgetExceeded):
                     stop.set()
                 result.update(status="failed", findings=[], error=str(exc), exhausted=True)
+            except ModelRequestError as exc:
+                if not exc.retryable:
+                    stop.set()
+                result.update(status="failed", findings=[], error=str(exc),
+                              model_failure={"kind": exc.kind, "status": exc.status})
             except Exception as exc:
                 result.update(status="failed", findings=[], error=str(exc)[:1000])
             return result
@@ -1155,10 +1159,19 @@ class AgenticReviewer(Reviewer):
                 )
             self._save_lead_session(task_id, session, ledger, group_checkpoint=checkpoint)
 
-        # Keep successful peers, including workers in flight when the limit was hit.
+        # Drain and checkpoint in-flight peers before propagating the provider
+        # failure. Never store exception instances or their original tracebacks.
+        model_error = None
+        for result in failed:
+            if failure := result.get("model_failure"):
+                model_error = ModelRequestError(**failure)
+                if not model_error.retryable:
+                    raise model_error
         for result in failed:
             if result.get("exhausted"):
                 raise RuntimeBudgetExceeded(result["error"])
+        if groups and model_error:
+            raise model_error
         if groups and failed:
             raise RuntimeError("incomplete group review: " + ", ".join(item["run_id"] for item in failed))
 
@@ -1250,35 +1263,3 @@ class AgenticReviewer(Reviewer):
     def _scanner_name(name: str) -> str:
         value = str(name)
         return value[:-5] + "scanner" if value.endswith("-agent") else value
-
-    @staticmethod
-    def _attach_diff_ast_evidence(
-        findings: List[Finding], parsed: ParsedDiff, ledger: ExecutionLedger, diff, sources,
-    ) -> int:
-        matches = scanner_matches(findings, parsed, diff, sources)
-        scans = 0
-        for finding in findings:
-            if finding.severity not in {Severity.CRITICAL, Severity.HIGH} or not finding.path.endswith(".py"):
-                continue
-            started = time.monotonic()
-            supported = (finding.path, finding.line, finding.rule_id) in matches
-            payload = {
-                "path": finding.path, "line": finding.line,
-                "rule_id": finding.rule_id, "matched_rule": supported,
-            }
-            ledger.record_tool(
-                "agentic-scanner", "diff-ast-analyze",
-                {"path": finding.path, "line": finding.line}, supported,
-                int((time.monotonic() - started) * 1000), payload,
-                "" if supported else "no matching AST evidence",
-            )
-            scans += 1
-            if supported:
-                rendered = json.dumps(payload, sort_keys=True)
-                finding.evidence_refs.append({
-                    "evidence_id": "diff-ast:%s" % hashlib.sha256(
-                        rendered.encode("utf-8")
-                    ).hexdigest()[:16],
-                    "tool": "diff-ast-analyze", **payload,
-                })
-        return scans

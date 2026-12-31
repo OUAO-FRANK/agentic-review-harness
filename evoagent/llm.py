@@ -1,13 +1,26 @@
 """Small OpenAI-compatible JSON client with auditable usage accounting."""
 import json
-import socket
 import time
 import urllib.error
 import urllib.request
-from typing import Any, Dict, Optional
 from contextlib import nullcontext
+from http.client import HTTPException
+from typing import Any, Dict, Optional
 
 from .telemetry import ExecutionLedger
+
+
+class ModelRequestError(RuntimeError):
+    """A provider failure safe to persist without the request, URL or response."""
+
+    def __init__(self, kind: str, status: Optional[int] = None):
+        if kind not in ("http", "network", "response"):
+            raise ValueError("Unknown model failure category")
+        self.kind = kind
+        self.status = status if kind == "http" and type(status) is int and 100 <= status <= 599 else None
+        self.retryable = self.status not in {400, 401, 402, 403, 404, 413, 422}
+        reason = f"HTTP {self.status}" if self.status is not None else kind
+        super().__init__(f"Model request failed ({reason})")
 
 
 def _decode_json_object(content: Any) -> Dict[str, Any]:
@@ -88,20 +101,23 @@ class JsonChatClient:
                     if isinstance(body.get("usage"), dict):
                         usage = body["usage"]
                     result = _decode_json_object(body["choices"][0]["message"]["content"])
-                except (urllib.error.URLError, OSError, socket.timeout, ValueError,
-                        KeyError, IndexError, TypeError) as exc:
-                    retry = attempt == 1 and isinstance(exc, (ValueError, KeyError, IndexError, TypeError))
-                    message = "%s request failed (%s)" % (self.provider, type(exc).__name__)
+                except (OSError, HTTPException, ValueError, KeyError, IndexError, TypeError) as exc:
                     if isinstance(exc, urllib.error.HTTPError):
-                        message = "%s API returned HTTP %d" % (self.provider, exc.code)
+                        failure = ModelRequestError("http", exc.code)
                         exc.close()
+                    elif isinstance(exc, (OSError, HTTPException)):
+                        failure = ModelRequestError("network")
+                    else:
+                        failure = ModelRequestError("response")
                     if ledger:
                         ledger.record_model(role, self.provider, self.model, usage,
                                             int((time.monotonic()-started)*1000), False,
-                                            message, error_kind=type(exc).__name__)
-                    if not retry:
-                        raise RuntimeError(message) from exc
-                    continue
+                                            str(failure), error_kind=failure.kind)
+                    # Only malformed JSON gets an immediate retry. The workflow
+                    # owns bounded retries for transient HTTP and network faults.
+                    if failure.kind == "response" and attempt == 1:
+                        continue
+                    raise failure from None
                 if ledger:
                     ledger.record_model(role, self.provider, self.model, usage,
                                         int((time.monotonic()-started)*1000))

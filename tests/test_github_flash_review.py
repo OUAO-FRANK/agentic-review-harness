@@ -126,6 +126,57 @@ class ReviewTest(TestCase):
         self.assertNotIn("未发现", payload["body"])
         self.assertEqual([], payload["comments"])
 
+    def test_provider_outage_publishes_only_scoped_static_evidence(self):
+        from diffledger.flash_review import FlashUnavailable
+
+        self.python_change()
+        self.engine.side_effect = FlashUnavailable("HTTP 402")
+        self.assertEqual("published", self.run_review())
+        payload = self.client.create_review.call_args.args[-1]
+        self.assertEqual([], payload["comments"])
+        self.assertTrue(payload["body"].startswith(f"<!-- diffledger:static:v1:{HEAD} -->"))
+        for expected in ("静态检查", "Flash 未完成", "IndexError", "bill.py:2", "main.py:2"):
+            self.assertIn(expected, payload["body"])
+        for forbidden in ("HTTP 402", "未发现", "private caller context", "模型调用 0 次"):
+            self.assertNotIn(forbidden, payload["body"])
+
+    def test_offline_rules_require_matched_sources_and_real_calls(self):
+        from diffledger.flash_review import FlashUnavailable
+
+        self.engine.side_effect = FlashUnavailable("network")
+        for new, stored, count in (
+            ("value = eval(data)", "value = eval(data)", 1),
+            ("value = eval(data)", "value = 1", 0),
+            ('text = "eval(data)"', 'text = "eval(data)"', 0),
+            ("panel = render(shell=True)", "panel = render(shell=True)", 0),
+        ):
+            with self.subTest(new=new, stored=stored):
+                self.client.list_reviews.return_value = []
+                self.client.fetch_diff.return_value = DIFF.replace("+new", "+" + new)
+
+                def source(repo, path, ref, **options):
+                    if path != "bill.py":
+                        raise FileNotFoundError
+                    text = "old" if ref == BASE else stored
+                    return dict(path=path, type="file", decoded_content=text + "\n")
+
+                self.client.get_file.side_effect = source
+                self.assertEqual("published", self.run_review())
+                body = self.client.create_review.call_args.args[-1]["body"]
+                self.assertIn(f"已确认 {count} 项", body)
+                self.assertNotIn("未发现", body)
+                if count:
+                    self.assertIn("bill.py:1", body)
+                    self.assertNotIn("eval(data)", body)
+
+    def test_internal_failures_never_masquerade_as_an_outage(self):
+        from diffledger.flash_review import FlashReviewError
+
+        self.engine.side_effect = FlashReviewError("Unexpected review mode or model.")
+        with self.assertRaises(FlashReviewError):
+            self.run_review()
+        self.client.create_review.assert_not_called()
+
     def test_repeated_delivery_skips_the_model_and_write(self):
         self.assertEqual("published", self.run_review())
         self.assertEqual("already-reviewed", self.run_review())
