@@ -183,20 +183,31 @@ def review_pull_request(client, repo, number, head, api_key, engine=run_flash_re
     raise ReviewError("Unconfirmed review write. Inspect GitHub before rerunning.")
 
 
+def review_request(event, repo):
+    """Use the upstream PR identity, never the workflow_run default branch SHA."""
+    run = event["workflow_run"]
+    pulls = run["pull_requests"]
+    if (event["action"] != "completed" or event["repository"]["full_name"] != repo
+            or run["event"] != "pull_request" or run["conclusion"] != "success"
+            or run["path"] != ".github/workflows/flash-request.yml"
+            or run["repository"]["full_name"] != repo
+            or (run["head_repository"] or {}).get("full_name") != repo):
+        raise ReviewError("Unexpected review request source.")
+    if (len(pulls) != 1 or pulls[0]["base"]["ref"] != "main"
+            or pulls[0]["head"]["sha"] != run["head_sha"]):
+        raise ReviewError("Missing, stale or ambiguous pull request identity.")
+    return pulls[0]["number"], run["head_sha"]
+
+
 def main():
-    # A trusted base controls the workflow. Never interpolate PR fields into a shell command.
-    if os.environ.get("GITHUB_EVENT_NAME") != "pull_request_target":
-        raise ReviewError("Expected a pull_request_target event.")
+    if os.environ.get("GITHUB_EVENT_NAME") != "workflow_run":
+        raise ReviewError("Expected a workflow_run event.")
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     repo = os.environ["GITHUB_REPOSITORY"]
-    if event["repository"]["full_name"] != repo or event["action"] not in {
-        "opened", "reopened", "synchronize", "ready_for_review",
-    }:
-        raise ReviewError("Unrecognized GitHub event.")
+    number, head = review_request(event, repo)
     client = GitHubClient(os.environ["GITHUB_TOKEN"])
-    result = review_pull_request(client, repo, event["number"], event["pull_request"]["head"]["sha"],
-                                 os.environ["DIFFLEDGER_FLASH_KEY"])
-    print(f"DiffLedger PR #{event['number']} status={result}")
+    result = review_pull_request(client, repo, number, head, os.environ["DIFFLEDGER_FLASH_KEY"])
+    print(f"DiffLedger PR #{number} status={result}")
 
 
 if __name__ == "__main__":
