@@ -1,5 +1,7 @@
 """Exercise the privileged boundary without GitHub credentials or an inference provider."""
 import hashlib
+from contextlib import redirect_stdout
+from io import StringIO
 from unittest import TestCase
 from unittest.mock import Mock
 
@@ -38,6 +40,7 @@ def report():
 
 class ReviewTest(TestCase):
     def setUp(self):
+        self.log = self.enterContext(redirect_stdout(StringIO()))
         self.client = Mock(spec=GitHubClient)
         self.client.get_pull_request.return_value = pull()
         self.client.fetch_diff.return_value = DIFF
@@ -132,6 +135,7 @@ class ReviewTest(TestCase):
         self.python_change()
         self.engine.side_effect = FlashUnavailable("HTTP 402")
         self.assertEqual("published", self.run_review())
+        self.assertIn("::warning::Flash unavailable (HTTP 402).", self.log.getvalue())
         payload = self.client.create_review.call_args.args[-1]
         self.assertEqual([], payload["comments"])
         self.assertTrue(payload["body"].startswith(f"<!-- diffledger:static:v1:{HEAD} -->"))

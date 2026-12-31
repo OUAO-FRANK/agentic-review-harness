@@ -1,11 +1,13 @@
 """Offline delivery and recovery using GitHub review receipts."""
+from contextlib import redirect_stdout
+from io import StringIO
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from diffledger.flash_review import FlashUnavailable
 from diffledger.github_review import ReviewError, review_pull_request
 from evoagent.github import GitHubClient
-from test_github_flash_review import DIFF, HEAD, REPO, pull, report
+from test_github_flash_review import BASE, DIFF, HEAD, REPO, pull, report
 
 
 FLASH = f"<!-- diffledger:flash:v1:{HEAD} -->"
@@ -19,6 +21,7 @@ def receipt(marker=STATIC, review_id=71):
 
 class FlashReceiptTests(TestCase):
     def setUp(self):
+        self.log = self.enterContext(redirect_stdout(StringIO()))
         self.enterContext(patch("diffledger.github_review.time.sleep"))
         self.client = Mock(spec=GitHubClient)
         self.client.compare_commits.return_value = {}
@@ -30,6 +33,66 @@ class FlashReceiptTests(TestCase):
 
     def review(self):
         return review_pull_request(self.client, REPO, 9, HEAD, "fixture", self.engine)
+
+    def test_mixed_patch_recovers_from_provider_rejection_through_the_real_runner(self):
+        from urllib.error import HTTPError
+
+        from test_flash_review import response
+
+        # A documentation-only removal does not prevent review of an added code line.
+        docs = "--- a/help.md\n+++ b/help.md\n@@ -1,2 +1 @@\n Keep\n-Remove\n"
+        added = "value = eval(data)"
+        self.client.fetch_diff.return_value = docs + DIFF.replace("+new", "+" + added)
+        self.client.get_pull_request.return_value.update(changed_files=2, deletions=2)
+        self.client.compare_commits.return_value = {"merge_base_commit": {"sha": BASE}}
+
+        def read(repo, path, ref, **kwargs):
+            if path != "bill.py":
+                raise FileNotFoundError
+            content = "old" if ref == BASE else added
+            return dict(path=path, type="file", decoded_content=content + "\n")
+
+        def create(repo, number, payload):
+            self.receipts.append(dict(receipt(), body=payload["body"]))
+            return self.receipts[0]
+
+        def update(repo, number, review_id, body):
+            self.assertEqual(self.receipts[0]["id"], review_id)
+            self.receipts[0]["body"] = body
+            return self.receipts[0]
+
+        def run():
+            return review_pull_request(self.client, REPO, 9, HEAD, "fixture")
+
+        self.client.get_file.side_effect = read
+        self.client.create_review.side_effect = create
+        self.client.update_review.side_effect = update
+        rejected = HTTPError("https://offline.invalid", 402, "private upstream message", {}, None)
+        with patch("urllib.request.urlopen", side_effect=rejected) as request:
+            self.assertEqual("published", run())
+            self.assertEqual(1, request.call_count)
+        self.assertIn("::warning::Flash unavailable (HTTP 402).", self.log.getvalue())
+        self.assertNotIn("private upstream message", self.log.getvalue())
+        first = self.receipts[0]["body"]
+        self.assertTrue(first.startswith(STATIC))
+        self.assertIn("Flash 未完成", first)
+        self.assertIn("bill.py:1", first)
+        self.assertNotIn("private upstream message", first)
+
+        with patch("urllib.request.urlopen", side_effect=response) as request:
+            self.assertEqual("updated", run())
+            self.assertGreater(request.call_count, 1)
+            request.reset_mock()
+            self.assertEqual("already-reviewed", run())
+            request.assert_not_called()
+        final, = self.receipts
+        self.assertTrue(final["body"].startswith(FLASH))
+        self.assertNotIn("Flash 未完成", final["body"])
+        self.assertIn("bill.py:1", final["body"])
+        self.assertIn("1/2", final["body"])
+        self.assertNotIn(added, final["body"])
+        self.client.create_review.assert_called_once()
+        self.client.update_review.assert_called_once()
 
     def test_static_receipt_survives_retry_then_upgrades_once(self):
         def post(repo, number, payload):
