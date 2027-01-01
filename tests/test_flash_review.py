@@ -8,11 +8,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from diffledger.flash_review import FlashReviewError, MODEL, run_flash_review
+from diffledger.flash_review import FlashReviewError, run_flash_review
 from evoagent.service import ReviewService
 
 
 DIFF = "--- a/orders.py\n+++ b/orders.py\n@@ -1 +1 @@\n-old = 1\n+total = 2\n"
+MODEL = "review-deployment-v4"
+ENDPOINT = "https://review.example.com/v2"
+DEPLOYMENT = {"DIFFLEDGER_REVIEW_BASE_URL": ENDPOINT, "DIFFLEDGER_REVIEW_MODEL": MODEL}
 BASE = "a" * 40
 HEAD = "b" * 40
 
@@ -34,7 +37,23 @@ def response(request, timeout):
 
 class FlashReviewTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict("os.environ", DEPLOYMENT))
         self.send = self.enterContext(patch("urllib.request.urlopen", side_effect=response))
+
+    def test_missing_or_invalid_deployment_stops_before_authentication(self):
+        for url, model in (
+            ("", MODEL), (ENDPOINT, ""), (ENDPOINT, "bad\nmodel"),
+            ("http://review.example.com", MODEL), ("https://user@review.example.com", MODEL),
+            (ENDPOINT + "?query=value", MODEL), (ENDPOINT + "#fragment", MODEL),
+            ("https://review.example.com\\@other.invalid", MODEL),
+            (ENDPOINT + "/chat/completions", MODEL), ("https://invalid..org", MODEL),
+            ("https://invalid.org:99999", MODEL), (ENDPOINT + "/../other", MODEL),
+        ):
+            with self.subTest(url=url, model=model), patch.dict("os.environ", {
+                "DIFFLEDGER_REVIEW_BASE_URL": url, "DIFFLEDGER_REVIEW_MODEL": model,
+            }), self.assertRaises(FlashReviewError):
+                review()
+        self.send.assert_not_called()
 
     def test_diff_only_and_flash_only_with_an_isolated_database(self):
         service_review = ReviewService.create_review
@@ -50,12 +69,11 @@ class FlashReviewTests(unittest.TestCase):
         limits = service.policies.resolve("default", "demo/orders").rules
         self.assertLessEqual(limits["max_calls"], 16)
         self.assertLessEqual(limits["max_tokens"], 128_000)
-        self.assertEqual(MODEL, "xopdeepseekv4flash0731")
         self.assertEqual(limits["models"], [MODEL])
-        self.assertEqual(limits["model_endpoints"], ["https://maas-api.cn-huabei-1.xf-yun.com/v2"])
+        self.assertEqual(limits["model_endpoints"], [ENDPOINT])
         for call in self.send.call_args_list:
             request = call.args[0]
-            self.assertEqual(request.full_url, "https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions")
+            self.assertEqual(request.full_url, ENDPOINT + "/chat/completions")
             self.assertEqual(request.get_header("Authorization"), "Bearer fixture")
             data = json.loads(request.data)
             self.assertEqual(data["model"], MODEL)

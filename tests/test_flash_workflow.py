@@ -55,7 +55,10 @@ class WorkflowTrustTests(unittest.TestCase):
         self.assertEqual(steps[-1]["run"], "python -B -E -m diffledger.github_review")
         self.assertEqual(steps[-1]["env"], {
             "GITHUB_TOKEN": "${{ github.token }}",
-            "DIFFLEDGER_XFYUN_FLASH_KEY": "${{ secrets.DIFFLEDGER_XFYUN_FLASH_KEY }}",
+            "DIFFLEDGER_REVIEW_API_KEY": "${{ secrets.DIFFLEDGER_REVIEW_API_KEY }}",
+            "DIFFLEDGER_REVIEW_BASE_URL": "${{ secrets.DIFFLEDGER_REVIEW_BASE_URL }}",
+            "DIFFLEDGER_REVIEW_MODEL": "${{ secrets.DIFFLEDGER_REVIEW_MODEL }}",
+            "DIFFLEDGER_REVIEW_PRIVATE_TERMS": "${{ secrets.DIFFLEDGER_REVIEW_PRIVATE_TERMS }}",
         })
         self.assertNotIn("secrets.", str(steps[:-1]))
 
@@ -85,15 +88,15 @@ class ReviewRequestTests(unittest.TestCase):
         env = {"GITHUB_EVENT_NAME": "workflow_run", "GITHUB_EVENT_PATH": "event.json",
                "GITHUB_REPOSITORY": self.repo, "GITHUB_TOKEN": "github-fixture",
                "DIFFLEDGER_FLASH_KEY": "legacy-fixture"}
-        for key in ("xfyun-fixture", ""):
-            settings = {**env, "DIFFLEDGER_XFYUN_FLASH_KEY": key} if key else env
+        for key in ("review-fixture", ""):
+            settings = {**env, "DIFFLEDGER_REVIEW_API_KEY": key} if key else env
             with (self.subTest(configured=bool(key)), patch.dict(os.environ, settings, clear=True),
                   patch.object(Path, "read_text", return_value=json.dumps(event)),
                   patch("diffledger.github_review.review_pull_request", return_value="published") as review,
                   redirect_stdout(io.StringIO()) as log):
                 main()
                 self.assertEqual(review.call_args.args[4], key)
-                self.assertNotIn("DIFFLEDGER_XFYUN_FLASH_KEY", os.environ)
+                self.assertNotIn("DIFFLEDGER_REVIEW_API_KEY", os.environ)
                 self.assertNotIn("fixture", log.getvalue())
 
     def test_uses_upstream_pr_sha_not_default_branch_sha(self):

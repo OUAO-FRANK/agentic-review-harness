@@ -3,9 +3,10 @@
   "dataset": "reviewbench_pro_flash_confirm.json",
   "fixture_count": 20,
   "models": {
-    "pro": "xopdeepseekv4pro0813",
-    "flash": "xopdeepseekv4flash0731"
+    "pro": "DeepSeek V4 Pro",
+    "flash": "DeepSeek V4 Flash"
   },
+  "rates_note": "Historical estimates only. Rates are listed as input, then output.",
   "rates_cny_per_million": {
     "pro": [
       9,

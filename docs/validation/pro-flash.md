@@ -4,7 +4,16 @@ Pro 在 20 个真实 PR 上提出 42 条评论。Flash 建议撤回 12 条，其
 
 ## 如何复现
 
-运行 `python -m scripts.compare_pro_flash --help` 可查看参数。命令只处理固定的公开 PR。需安装 GitHub CLI 并登录，在当前进程设置 `HZY_API_KEY`。以下命令会调用讯飞星辰 MaaS 并可能计费。缓存原始补丁、标注和推理输出时使用独立目录。输出按 PR 追加，包含初审全文、复核决定、引用行和计量，适合在本机检查。任一模型未完成时进程会失败，不能将部分输出当作完整对照。
+运行 `python -m scripts.compare_pro_flash --help` 可查看参数。命令只处理固定的公开 PR。先安装 GitHub CLI 并登录，再通过可信的本地进程环境设置以下四个变量。脚本不提供默认部署，也不从 PR 读取配置。
+
+| 变量 | 用途 |
+|---|---|
+| `DIFFLEDGER_BENCHMARK_API_KEY` | 调用两个模型的 API 密钥 |
+| `DIFFLEDGER_BENCHMARK_BASE_URL` | 兼容 Chat Completions 的 HTTPS API 基址，不含凭据、查询串或片段 |
+| `DIFFLEDGER_BENCHMARK_PRO_MODEL` | DeepSeek V4 Pro 的部署标识，用于初审 |
+| `DIFFLEDGER_BENCHMARK_FLASH_MODEL` | DeepSeek V4 Flash 的部署标识，用于复核 |
+
+以下命令会向配置的服务发送公开 PR 数据，可能产生费用。请用独立目录缓存原始补丁、标注和推理输出。输出按 PR 追加，包含初审全文、复核决定、引用行和计量，适合在本机检查。任一模型未完成时进程会失败，不能将部分输出当作完整对照。
 
 ```powershell
 python -m scripts.compare_pro_flash --cache "$env:TEMP/pro-flash-confirm" --output "$env:TEMP/paired-results.jsonl"
@@ -61,4 +70,6 @@ ReviewBench 的 92 个问题按新增行覆盖、PR 引入或加剧、正确性/
 
 使用同一轮 Pro 完成时间作为两边共有耗时，双角色对每个 PR 再加其 Flash 耗时。每轮最多三份不同 PR 并发，均值按请求的墙钟时间计，P95 采用最近秩。每个 PR 的两次调用有先后依赖。由于两轮按批分开执行，平台负载和缓存差异会影响时间。单轮实测只能反映本次样本。
 
-讯飞返回了输入和输出 token，但账单金额未随响应提供。按[讯飞公开模型价格](https://maas.xfyun.cn/modelSquare)每百万输入/输出 token 分别取 Pro 9/27 元、Flash 3/9 元。确认集 Pro 输入 217572、输出 15552，增量 Flash 输入 221788、输出 3947。忽略缓存折扣、包月和抵扣，按调用用量估计。共享的初审只计算一次，20 个 PR 共约 3.08 元。19 个开发样本约 1.41 元，两次历史回放合计约 0.03 元。三项按未四舍五入的金额合计约 4.52 元。每个 PR 的 token 和耗时可从 JSON 重新汇总。本次温度 0、关闭思考、JSON 模式，Pro 上限 3200、Flash 上限 1800。
+响应提供了输入和输出 token 数量，未提供账单金额。按实验当时的估算费率，每百万输入/输出 token 分别取 Pro 9/27 元、Flash 3/9 元。这些费率仅用于还原当时的估算，复现时请以实际账单为准。配对记录以模型名称展示两个部署。
+
+确认集 Pro 输入 217572、输出 15552，增量 Flash 输入 221788、输出 3947。忽略缓存折扣、包月和抵扣，按调用用量估计。共享的初审只计算一次，20 个 PR 共约 3.08 元。19 个开发样本约 1.41 元，两次历史回放合计约 0.03 元。三项按未四舍五入的金额合计约 4.52 元。每个 PR 的 token 和耗时可从 JSON 重新汇总。本次温度 0、关闭思考、JSON 模式，Pro 上限 3200、Flash 上限 1800。

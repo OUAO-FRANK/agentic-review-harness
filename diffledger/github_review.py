@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import time
+from urllib.parse import urlsplit
 
 from evoagent.access import valid_repository
 from evoagent.diff_parser import parse_unified_diff
@@ -22,7 +23,7 @@ from evoagent.review.policy import Policies, valid_path
 from evoagent.review.snapshot import capture
 from evoagent.reviewer import HARDCODED_SECRET, LocalRuleReviewer
 
-from .flash_review import FlashReviewError, FlashUnavailable, MAX_DIFF_BYTES, MODEL, run_flash_review
+from .flash_review import FlashReviewError, FlashUnavailable, MAX_DIFF_BYTES, run_flash_review
 
 
 class ReviewError(RuntimeError):
@@ -71,9 +72,17 @@ def _check_diff(diff, totals):
 
 def _plain(value, limit=360):
     """Treat repository and model text as text, not Markdown or notifications."""
-    if _has_credential(str(value or "")):
+    raw = str(value or "")
+    if _has_credential(raw):
         return "（已隐藏可能的凭据）"
-    text = " ".join(str(value or "").split())[:limit]
+    # Check the entire field before truncating it, including model-generated suggestions.
+    host = urlsplit(os.environ.get("DIFFLEDGER_REVIEW_BASE_URL", "")).hostname
+    private = [host, os.environ.get("DIFFLEDGER_REVIEW_MODEL")]
+    private.extend(term.strip() for term in os.environ.get("DIFFLEDGER_REVIEW_PRIVATE_TERMS", "").split(","))
+    text = " ".join(raw.split())
+    if any(term and term.casefold() in text.casefold() for term in private):
+        return "（已隐藏部署信息）"
+    text = text[:limit]
     text = text.translate(str.maketrans("@<>[]!`#\\", "＠＜＞［］！｀＃／"))
     return re.sub(r"(?i)https?://|www\.", "[link] ", text)
 
@@ -143,7 +152,7 @@ def _payload(report, head, diff, marker, *, summary_only=False):
     degraded = run.get("flash_unavailable")
     partial = stats["status"] != "complete" or stats["excluded"] or run["failed_model_calls"] or pending
     summary = [
-        marker, "## DiffLedger · 静态检查" if degraded or not run["llm_calls"] else "## DiffLedger · 讯飞星辰 DeepSeek V4 Flash",
+        marker, "## DiffLedger · 静态检查" if degraded or not run["llm_calls"] else "## DiffLedger · DeepSeek V4 Flash",
         f"提交 `{head[:12]}` · 已审查 {stats['reviewed']}/{stats['total']} 个文件 · 已确认 {len(findings)} 项",
     ]
     if degraded:
@@ -278,7 +287,7 @@ def review_pull_request(client, repo, number, head, api_key, engine=run_flash_re
     # An existing review can only be edited via its body, without new inline comments.
     payload = _payload(report, head, diff, marker, summary_only=bool(review_id))
     if run["llm_calls"]:
-        print(f"XFYun model={MODEL} calls={run['llm_calls']} failed={run['failed_model_calls']} "
+        print(f"Flash calls={run['llm_calls']} failed={run['failed_model_calls']} "
               f"tokens={run.get('total_tokens')} coverage={run['coverage']['status']} inline={len(payload['comments'])}")
     else:
         print(f"Static coverage={run['coverage']['status']} inline={len(payload['comments'])}")
@@ -329,7 +338,7 @@ def main():
     number, head = review_request(event, repo)
     client = GitHubClient(os.environ["GITHUB_TOKEN"])
     # Never fall back to credentials for another provider during a workflow rollout.
-    key = os.environ.pop("DIFFLEDGER_XFYUN_FLASH_KEY", "")
+    key = os.environ.pop("DIFFLEDGER_REVIEW_API_KEY", "")
     result = review_pull_request(client, repo, number, head, key)
     print(f"DiffLedger PR #{number} status={result}")
 

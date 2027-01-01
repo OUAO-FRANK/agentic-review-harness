@@ -376,7 +376,24 @@ class ReviewTest(TestCase):
         self.engine.assert_not_called()
         self.client.create_review.assert_not_called()
 
-    def test_xfyun_credential_in_model_output_is_redacted_before_publication(self):
+    def test_private_deployment_details_are_removed_from_model_text(self):
+        from unittest.mock import patch
+
+        env = {"DIFFLEDGER_REVIEW_BASE_URL": "https://private.example.org/v2",
+               "DIFFLEDGER_REVIEW_MODEL": "internal-version-3",
+               "DIFFLEDGER_REVIEW_PRIVATE_TERMS": "Internal Service,PrivateHost"}
+        self.engine.return_value["findings"][0].update(
+            title="From INTERNAL Service", explanation="See private.example.org",
+            fix="Try INTERNAL-VERSION-3 on PrivateHost",
+        )
+        with patch.dict("os.environ", env):
+            self.assertEqual("published", self.run_review())
+        payload = self.client.create_review.call_args.args[-1]
+        for word in ("internal service", "private.example.org", "internal-version-3", "privatehost"):
+            self.assertNotIn(word, str(payload).casefold())
+            self.assertNotIn(word, self.log.getvalue().casefold())
+
+    def test_review_credential_in_model_output_is_redacted_before_publication(self):
         secret = "ak-" + "x" * 32
         self.engine.return_value["findings"][0]["explanation"] = "Sensitive value " + secret
         self.assertEqual("published", self.run_review())

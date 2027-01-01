@@ -1,10 +1,12 @@
+import io
 import json
+import os
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from evoagent.review.verification import retained_comments, verify_comments
 from evoagent.telemetry import ExecutionLedger
-from evoagent.review.verification import verify_comments, retained_comments
-
 
 DIFF = """--- a/a.py
 +++ b/a.py
@@ -96,7 +98,14 @@ class EvidenceReviewTests(unittest.TestCase):
             Fake({"decisions": [self.no]}), patch, [other], ExecutionLedger("agentic")
         ))
 
+
 class PairedRunTests(unittest.TestCase):
+    def setUp(self):
+        self.deployment = {
+            "DIFFLEDGER_BENCHMARK_API_KEY": "fixture-key", "DIFFLEDGER_BENCHMARK_BASE_URL": "https://api.example.org/v1",
+            "DIFFLEDGER_BENCHMARK_PRO_MODEL": "pro-test", "DIFFLEDGER_BENCHMARK_FLASH_MODEL": "flash-test",
+        }
+
     def test_reuses_pro_and_sends_no_gold_to_either_role(self):
         from scripts.compare_pro_flash import review_once, score_both
 
@@ -111,6 +120,7 @@ class PairedRunTests(unittest.TestCase):
                 return super().complete_json(role, system, user, ledger, max_tokens)
 
         sample = {"id": "test", "repository": "a/b", "pull_request": 7, "diff": DIFF,
+                  "base_url": "https://NEVER_SEND.example.org", "model": "NEVER_SEND",
                   "expected_findings": [{"path": "a.py", "start_line": 37, "end_line": 37, "label": "NEVER_SEND"}],
                   "source": {"label_indices": [8]}}
         pro = Metered({"findings": [
@@ -155,6 +165,8 @@ class PairedRunTests(unittest.TestCase):
 
         path = Path(__file__).resolve().parents[1] / "docs/validation/pro-flash-paired.json"
         data = json.loads(path.read_bytes())
+        self.assertEqual({"pro": "DeepSeek V4 Pro", "flash": "DeepSeek V4 Flash"}, data["models"])
+        self.assertEqual({"pro": [9, 27], "flash": [3, 9]}, data["rates_cny_per_million"])
         self.assertEqual(list(manifest["samples"]), [row["id"] for row in data["cases"]])
         for name, totals in data["summary"].items():
             plus = name == "pro_flash"
@@ -175,10 +187,34 @@ class PairedRunTests(unittest.TestCase):
             self.assertEqual(totals["comments"], sum(counts.values()))
             self.assertEqual(totals["ms"], sum(times))
 
-    def test_no_host_or_model_override_from_caller(self):
-        from scripts.compare_pro_flash import XFYunChat, PRO_MODEL, FLASH_MODEL
+    def test_paired_clients_use_only_the_process_deployment(self):
+        from scripts.compare_pro_flash import _clients_from_env
 
-        for model in (PRO_MODEL, FLASH_MODEL):
-            self.assertEqual(model, XFYunChat("fixture", model).model)
-        with self.assertRaises(ValueError):
-            XFYunChat("fixture", "unlisted")
+        env = dict(self.deployment, EVOAGENT_LLM_BASE_URL="https://other.example.org", EVOAGENT_LLM_MODEL="other")
+        with patch.object(os, "environ", env):
+            pro, flash = _clients_from_env()
+        self.assertEqual(("pro-test", "flash-test"), (pro.model, flash.model))
+        for client in (pro, flash):
+            self.assertEqual("https://api.example.org/v1", client.base_url)
+            self.assertEqual("fixture-key", client.api_key)
+
+    def test_paired_clients_require_both_models_and_safe_https(self):
+        from scripts import compare_pro_flash
+
+        invalid = [{k: v for k, v in self.deployment.items() if k != field} for field in self.deployment]
+        invalid.extend(dict(self.deployment, DIFFLEDGER_BENCHMARK_BASE_URL=url) for url in (
+            "http://api.example.org", "https://user:password@api.example.org",
+            "https://api.example.org/?key=test", "https://api.example.org/#fragment",
+        ))
+        invalid.extend(dict(self.deployment, **{field: " "}) for field in self.deployment)
+        argv = ["compare_pro_flash", "--cache", "unused", "--output", "unused.jsonl"]
+        for i, env in enumerate(invalid):
+            with (self.subTest(case=i), patch.object(os, "environ", env), patch("sys.argv", argv),
+                  patch("sys.stderr", new_callable=io.StringIO) as error,
+                  patch.object(compare_pro_flash, "load_pilot", side_effect=AssertionError("Fetched PRs"))):
+                with self.assertRaises(SystemExit) as exit_info:
+                    compare_pro_flash.main()
+                self.assertEqual(2, exit_info.exception.code)
+                self.assertIn("DIFFLEDGER_BENCHMARK_", error.getvalue())
+                self.assertNotIn("fixture-key", error.getvalue())
+                self.assertNotIn("password", error.getvalue())

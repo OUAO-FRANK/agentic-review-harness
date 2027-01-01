@@ -37,7 +37,9 @@ class FlashReceiptTests(TestCase):
     def test_mixed_patch_recovers_from_provider_rejection_through_the_real_runner(self):
         from urllib.error import HTTPError
 
-        from test_flash_review import response
+        from test_flash_review import DEPLOYMENT, ENDPOINT, MODEL, response
+
+        self.enterContext(patch.dict("os.environ", DEPLOYMENT))
 
         # A documentation-only removal does not prevent review of an added code line.
         docs = "--- a/help.md\n+++ b/help.md\n@@ -1,2 +1 @@\n Keep\n-Remove\n"
@@ -102,8 +104,11 @@ class FlashReceiptTests(TestCase):
             request.assert_not_called()
         final, = self.receipts
         self.assertTrue(final["body"].startswith(FLASH))
-        self.assertIn("讯飞星辰 DeepSeek V4 Flash", final["body"])
-        self.assertIn("XFYun model=xopdeepseekv4flash0731", self.log.getvalue())
+        self.assertIn("## DiffLedger · DeepSeek V4 Flash", final["body"])
+        self.assertIn("Flash calls=", self.log.getvalue())
+        for private in (ENDPOINT, MODEL):
+            self.assertNotIn(private, final["body"])
+            self.assertNotIn(private, self.log.getvalue())
         self.assertNotIn("Flash 未完成", final["body"])
         self.assertIn("bill.py:1", final["body"])
         self.assertIn("1/2", final["body"])
