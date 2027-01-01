@@ -79,6 +79,21 @@ class FlashReceiptTests(TestCase):
         self.assertIn("bill.py:1", first)
         self.assertNotIn("private upstream message", first)
 
+        def wrong_model(request, timeout):
+            from io import BytesIO
+            import json
+
+            reply = json.load(response(request, timeout))
+            reply["model"] = "unexpected-deployment"
+            return BytesIO(json.dumps(reply).encode())
+
+        # A parseable reply from another model must not finalize the provisional receipt.
+        with patch("urllib.request.urlopen", side_effect=wrong_model):
+            self.assertEqual("already-static", run())
+        self.assertEqual(first, self.receipts[0]["body"])
+        self.client.update_review.assert_not_called()
+        self.assertNotIn("unexpected-deployment", self.log.getvalue())
+
         with patch("urllib.request.urlopen", side_effect=response) as request:
             self.assertEqual("updated", run())
             self.assertGreater(request.call_count, 1)
@@ -87,6 +102,8 @@ class FlashReceiptTests(TestCase):
             request.assert_not_called()
         final, = self.receipts
         self.assertTrue(final["body"].startswith(FLASH))
+        self.assertIn("讯飞星辰 DeepSeek V4 Flash", final["body"])
+        self.assertIn("XFYun model=xopdeepseekv4flash0731", self.log.getvalue())
         self.assertNotIn("Flash 未完成", final["body"])
         self.assertIn("bill.py:1", final["body"])
         self.assertIn("1/2", final["body"])
