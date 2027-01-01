@@ -367,6 +367,24 @@ class ReviewTest(TestCase):
             self.run_review()
         self.engine.assert_not_called()
 
+    def test_bare_credentials_are_blocked_before_inference(self):
+        for prefix in ("sk-", "ak-"):
+            # A bare credential in a comment has no assignment for the scanner to match.
+            self.client.fetch_diff.return_value = DIFF.replace("+new", "+# " + prefix + "x" * 32)
+            with self.subTest(prefix=prefix), self.assertRaises(ReviewError):
+                self.run_review()
+        self.engine.assert_not_called()
+        self.client.create_review.assert_not_called()
+
+    def test_xfyun_credential_in_model_output_is_redacted_before_publication(self):
+        secret = "ak-" + "x" * 32
+        self.engine.return_value["findings"][0]["explanation"] = "Sensitive value " + secret
+        self.assertEqual("published", self.run_review())
+        payload = self.client.create_review.call_args.args[-1]
+        self.assertNotIn(secret, str(payload))
+        self.assertNotIn(secret, self.log.getvalue())
+        self.assertIn("已隐藏可能的凭据", payload["comments"][0]["body"])
+
     def test_revision_bound_to_exact_bytes_and_api_totals(self):
         for change in ("base_sha", "head_sha", "diff_sha256"):
             r = report()
