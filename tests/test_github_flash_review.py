@@ -376,15 +376,6 @@ class ReviewTest(TestCase):
         self.engine.assert_not_called()
         self.client.create_review.assert_not_called()
 
-    def test_review_credential_in_model_output_is_redacted_before_publication(self):
-        secret = "ak-" + "x" * 32
-        self.engine.return_value["findings"][0]["explanation"] = "Sensitive value " + secret
-        self.assertEqual("published", self.run_review())
-        payload = self.client.create_review.call_args.args[-1]
-        self.assertNotIn(secret, str(payload))
-        self.assertNotIn(secret, self.log.getvalue())
-        self.assertIn("已隐藏可能的凭据", payload["comments"][0]["body"])
-
     def test_private_deployment_details_are_removed_from_model_text(self):
         from unittest.mock import patch
 
@@ -401,6 +392,15 @@ class ReviewTest(TestCase):
         for word in ("internal service", "private.example.org", "internal-version-3", "privatehost"):
             self.assertNotIn(word, str(payload).casefold())
             self.assertNotIn(word, self.log.getvalue().casefold())
+
+    def test_review_credential_in_model_output_is_redacted_before_publication(self):
+        secret = "ak-" + "x" * 32
+        self.engine.return_value["findings"][0]["explanation"] = "Sensitive value " + secret
+        self.assertEqual("published", self.run_review())
+        payload = self.client.create_review.call_args.args[-1]
+        self.assertNotIn(secret, str(payload))
+        self.assertNotIn(secret, self.log.getvalue())
+        self.assertIn("已隐藏可能的凭据", payload["comments"][0]["body"])
 
     def test_revision_bound_to_exact_bytes_and_api_totals(self):
         for change in ("base_sha", "head_sha", "diff_sha256"):
