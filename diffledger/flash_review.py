@@ -11,8 +11,8 @@ from evoagent.llm import ModelRequestError
 from evoagent.review.planner import ChangePlanner
 from evoagent.service import ReviewService
 
-MODEL = "deepseek-v4-flash"
-_ENDPOINT = "https://api.deepseek.com"
+MODEL = "xopdeepseekv4flash0731"
+_ENDPOINT = "https://maas-api.cn-huabei-1.xf-yun.com/v2"
 MAX_DIFF_BYTES = 96 * 1024
 
 
@@ -77,7 +77,7 @@ def run_flash_review(
 ) -> dict:
     """Return an unpublished report. Callers must surface incomplete coverage."""
     if not api_key or not api_key.strip():
-        raise FlashReviewError("A DeepSeek API key is required.")
+        raise FlashReviewError("An XFYun API key is required.")
     if len(diff.encode("utf-8")) > MAX_DIFF_BYTES:
         raise FlashReviewError("PR diff exceeds the Flash review size limit.")
     try:
@@ -86,6 +86,8 @@ def run_flash_review(
             raise FlashReviewError("No reviewable additions in this PR.")
         with TemporaryDirectory(prefix="diffledger-flash-") as directory:
             with closing(ReviewService(_settings(Path(directory), api_key))) as service:
+                # Only this pinned deployment must echo the exact model ID on every response.
+                service.chat_client.require_model_match = True
                 task = service.create_review(
                     repository, diff, number, source="github", base_sha=base_sha, head_sha=head_sha,
                 )

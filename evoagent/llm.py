@@ -54,6 +54,7 @@ class JsonChatClient:
         self.provider = provider
         self.timeout = timeout
         self.extra_headers = dict(extra_headers or {})
+        self.require_model_match = False
 
     def complete_json(
         self, role: str, system: str, user: str,
@@ -76,17 +77,16 @@ class JsonChatClient:
             payload["thinking"] = {"type": "disabled"}
         if max_tokens:
             payload["max_tokens"] = int(max_tokens)
-        headers = {
-            "Authorization": "Bearer " + self.api_key,
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        }
-        headers.update(self.extra_headers)
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
         request = urllib.request.Request(
             self.base_url + "/chat/completions",
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             headers=headers, method="POST",
         )
+        # urllib copies regular headers to redirects, including cross-origin ones.
+        request.add_unredirected_header("Authorization", "Bearer " + self.api_key)
+        for name, value in self.extra_headers.items():
+            request.add_unredirected_header(name, value)
         for attempt in (1, 2):
             reservation = ledger.attempt(self, role, system, user, max_tokens, attempt) if ledger else nullcontext()
             with reservation:
@@ -95,11 +95,15 @@ class JsonChatClient:
                 usage = {}
                 try:
                     with urllib.request.urlopen(request, timeout=timeout) as response:
+                        if self.require_model_match and getattr(response, "url", request.full_url) != request.full_url:
+                            raise ValueError("redirected model response")
                         body = json.loads(response.read().decode("utf-8"))
                     if not isinstance(body, dict):
                         raise ValueError("unexpected response")
                     if isinstance(body.get("usage"), dict):
                         usage = body["usage"]
+                    if self.require_model_match and body.get("model") != self.model:
+                        raise ValueError("unexpected response model")
                     result = _decode_json_object(body["choices"][0]["message"]["content"])
                 except (OSError, HTTPException, ValueError, KeyError, IndexError, TypeError) as exc:
                     if isinstance(exc, urllib.error.HTTPError):

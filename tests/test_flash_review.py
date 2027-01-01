@@ -26,6 +26,7 @@ def response(request, timeout):
     action = {"action": "final", "delegations": [], "findings": [],
               "decisions": [], "revision_requests": [], "accepted_finding_indices": []}
     return io.BytesIO(json.dumps({
+        "model": MODEL,
         "choices": [{"message": {"content": json.dumps(action)}}],
         "usage": {"prompt_tokens": 17, "completion_tokens": 3},
     }).encode())
@@ -49,10 +50,12 @@ class FlashReviewTests(unittest.TestCase):
         limits = service.policies.resolve("default", "demo/orders").rules
         self.assertLessEqual(limits["max_calls"], 16)
         self.assertLessEqual(limits["max_tokens"], 128_000)
-        self.assertEqual(MODEL, "deepseek-v4-flash")
+        self.assertEqual(MODEL, "xopdeepseekv4flash0731")
+        self.assertEqual(limits["models"], [MODEL])
+        self.assertEqual(limits["model_endpoints"], ["https://maas-api.cn-huabei-1.xf-yun.com/v2"])
         for call in self.send.call_args_list:
             request = call.args[0]
-            self.assertEqual(request.full_url, "https://api.deepseek.com/chat/completions")
+            self.assertEqual(request.full_url, "https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions")
             self.assertEqual(request.get_header("Authorization"), "Bearer fixture")
             data = json.loads(request.data)
             self.assertEqual(data["model"], MODEL)
@@ -70,6 +73,41 @@ class FlashReviewTests(unittest.TestCase):
         self.assertGreaterEqual(execution["llm_calls"], 3)
         self.assertEqual(execution["failed_model_calls"], 0)
         self.assertNotIn("fixture", json.dumps(report))
+
+    def test_redirect_does_not_forward_the_environment_secret(self):
+        from urllib.request import HTTPRedirectHandler
+
+        review()
+        req = self.send.call_args.args[0]
+        redirected = HTTPRedirectHandler().redirect_request(
+            req, None, 302, "Found", {}, "https://untrusted.invalid/redirect",
+        )
+        self.assertIsNone(redirected.get_header("Authorization"))
+        self.assertIsNone(redirected.data)
+
+    def test_redirected_response_cannot_claim_the_pinned_identity(self):
+        def redirected(request, timeout):
+            reply = response(request, timeout)
+            reply.url = "https://untrusted.invalid/chat/completions"
+            return reply
+
+        self.send.side_effect = redirected
+        with self.assertRaises(FlashReviewError):
+            review()
+
+    def test_wrong_or_absent_model_identity_cannot_count_as_flash(self):
+        for returned in (None, "different-deployment"):
+            def unexpected(request, timeout):
+                body = json.load(response(request, timeout))
+                if returned:
+                    body["model"] = returned
+                else:
+                    del body["model"]
+                return io.BytesIO(json.dumps(body).encode())
+
+            self.send.side_effect = unexpected
+            with self.subTest(model=returned), self.assertRaises(FlashReviewError):
+                review()
 
     def test_many_small_modules_leave_room_for_final_review_under_the_existing_cap(self):
         diff = "".join(DIFF.replace("orders.py", f"module{i}/orders.py") for i in range(23))
