@@ -102,11 +102,11 @@ Python 分析能追踪静态导入、别名、赋值、选中的分支、跨文�
 
 **希望自动评论**时，使用仓库内置的 [Review request](.github/workflows/flash-request.yml) 和 [Flash review](.github/workflows/flash-review.yml)。
 
-1. 在 GitHub 的 Settings → Environments 创建 `diffledger-flash`，仅允许 `main` 使用。把 DeepSeek 官方 API 凭据保存为环境机密 `DIFFLEDGER_FLASH_KEY`。
+1. 在 GitHub 的 Settings → Environments 创建 `diffledger-flash`，仅允许 `main` 使用。把讯飞星辰 MaaS API 凭据保存为环境机密 `DIFFLEDGER_XFYUN_FLASH_KEY`。
 2. 从同一仓库的分支向 `main` 发起非草稿 PR。工作流只处理拥有者、成员或协作者的合格 PR，跳过外部 fork 和机器人。带凭据的任务只检出 `main`。
 3. 在 Conversation 查看摘要，在 Files changed 查看新增行评论。删除行的行为变化会标明原版本位置。重复事件按 head SHA 核对回执，写入前会再次核对 PR 版本。
 
-模型审查会把符合条件的 diff 发送给 DeepSeek 并产生 API 费用。每轮上限为 96 KiB diff、14 次调用和 96,000 个令牌。Python 源码补查在运行器内完成，额外读取的调用方源码不会随 diff 发送给模型。只删除保护条件时，可以直接使用静态证据。敏感路径和凭据模式检查不能覆盖所有情况，请勿提交密钥。
+模型审查会把符合条件的 diff 发送给讯飞星辰 MaaS 上的 DeepSeek V4 Flash（`xopdeepseekv4flash0731`），可能产生 API 费用。每轮上限为 96 KiB diff、14 次调用和 96,000 个令牌。Python 源码补查在运行器内完成，额外读取的调用方源码不会随 diff 发送给模型。只删除保护条件时，可以直接使用静态证据。敏感路径和凭据模式检查不能覆盖所有情况，请勿提交密钥。
 
 如果评论提示 **Flash 未完成**，本次只提供静态检查结果。服务恢复后可重跑同一提交的审查，模型报告会更新原评论。详见[自动审查故障恢复](docs/operations.md#github-自动审查的故障恢复)。
 

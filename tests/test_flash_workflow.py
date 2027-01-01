@@ -1,5 +1,10 @@
+from contextlib import redirect_stdout
+import io
+import json
+import os
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import yaml
 
@@ -48,7 +53,10 @@ class WorkflowTrustTests(unittest.TestCase):
                 self.assertRegex(step["uses"], r"^actions/(checkout|setup-python)@[a-f0-9]{40}$")
             self.assertNotIn("${{", step.get("run", ""))
         self.assertEqual(steps[-1]["run"], "python -B -E -m diffledger.github_review")
-        self.assertEqual(steps[-1]["env"]["DIFFLEDGER_FLASH_KEY"], "${{ secrets.DIFFLEDGER_FLASH_KEY }}")
+        self.assertEqual(steps[-1]["env"], {
+            "GITHUB_TOKEN": "${{ github.token }}",
+            "DIFFLEDGER_XFYUN_FLASH_KEY": "${{ secrets.DIFFLEDGER_XFYUN_FLASH_KEY }}",
+        })
         self.assertNotIn("secrets.", str(steps[:-1]))
 
 
@@ -69,6 +77,24 @@ class ReviewRequestTests(unittest.TestCase):
             "repository": {"full_name": self.repo}, "action": "completed",
             "workflow_run": {**self.run, **overrides},
         }, self.repo)
+
+    def test_only_consumes_the_dedicated_environment_key(self):
+        from diffledger.github_review import main
+
+        event = {"repository": {"full_name": self.repo}, "action": "completed", "workflow_run": self.run}
+        env = {"GITHUB_EVENT_NAME": "workflow_run", "GITHUB_EVENT_PATH": "event.json",
+               "GITHUB_REPOSITORY": self.repo, "GITHUB_TOKEN": "github-fixture",
+               "DIFFLEDGER_FLASH_KEY": "legacy-fixture"}
+        for key in ("xfyun-fixture", ""):
+            settings = {**env, "DIFFLEDGER_XFYUN_FLASH_KEY": key} if key else env
+            with (self.subTest(configured=bool(key)), patch.dict(os.environ, settings, clear=True),
+                  patch.object(Path, "read_text", return_value=json.dumps(event)),
+                  patch("diffledger.github_review.review_pull_request", return_value="published") as review,
+                  redirect_stdout(io.StringIO()) as log):
+                main()
+                self.assertEqual(review.call_args.args[4], key)
+                self.assertNotIn("DIFFLEDGER_XFYUN_FLASH_KEY", os.environ)
+                self.assertNotIn("fixture", log.getvalue())
 
     def test_uses_upstream_pr_sha_not_default_branch_sha(self):
         self.assertEqual(self.request(), (4, self.head))

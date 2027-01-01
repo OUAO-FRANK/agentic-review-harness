@@ -22,7 +22,7 @@ from evoagent.review.policy import Policies, valid_path
 from evoagent.review.snapshot import capture
 from evoagent.reviewer import HARDCODED_SECRET, LocalRuleReviewer
 
-from .flash_review import FlashReviewError, FlashUnavailable, MAX_DIFF_BYTES, run_flash_review
+from .flash_review import FlashReviewError, FlashUnavailable, MAX_DIFF_BYTES, MODEL, run_flash_review
 
 
 class ReviewError(RuntimeError):
@@ -143,7 +143,7 @@ def _payload(report, head, diff, marker, *, summary_only=False):
     degraded = run.get("flash_unavailable")
     partial = stats["status"] != "complete" or stats["excluded"] or run["failed_model_calls"] or pending
     summary = [
-        marker, "## DiffLedger · 静态检查" if degraded or not run["llm_calls"] else "## DiffLedger · DeepSeek V4 Flash",
+        marker, "## DiffLedger · 静态检查" if degraded or not run["llm_calls"] else "## DiffLedger · 讯飞星辰 DeepSeek V4 Flash",
         f"提交 `{head[:12]}` · 已审查 {stats['reviewed']}/{stats['total']} 个文件 · 已确认 {len(findings)} 项",
     ]
     if degraded:
@@ -277,8 +277,11 @@ def review_pull_request(client, repo, number, head, api_key, engine=run_flash_re
 
     # An existing review can only be edited via its body, without new inline comments.
     payload = _payload(report, head, diff, marker, summary_only=bool(review_id))
-    print(f"Flash calls={run['llm_calls']} failed={run['failed_model_calls']} "
-          f"coverage={run['coverage']['status']} inline={len(payload['comments'])}")
+    if run["llm_calls"]:
+        print(f"XFYun model={MODEL} calls={run['llm_calls']} failed={run['failed_model_calls']} "
+              f"tokens={run.get('total_tokens')} coverage={run['coverage']['status']} inline={len(payload['comments'])}")
+    else:
+        print(f"Static coverage={run['coverage']['status']} inline={len(payload['comments'])}")
     current = client.get_pull_request(repo, number)
     if not eligible_pull(current, repo, number, head) or pull_revision(current) != revision:
         return "stale"
@@ -325,7 +328,9 @@ def main():
     repo = os.environ["GITHUB_REPOSITORY"]
     number, head = review_request(event, repo)
     client = GitHubClient(os.environ["GITHUB_TOKEN"])
-    result = review_pull_request(client, repo, number, head, os.environ["DIFFLEDGER_FLASH_KEY"])
+    # Never fall back to credentials for another provider during a workflow rollout.
+    key = os.environ.pop("DIFFLEDGER_XFYUN_FLASH_KEY", "")
+    result = review_pull_request(client, repo, number, head, key)
     print(f"DiffLedger PR #{number} status={result}")
 
 
