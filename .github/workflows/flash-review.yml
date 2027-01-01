@@ -45,5 +45,8 @@ jobs:
       - name: Review the current revision and verify the GitHub receipt
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          DIFFLEDGER_XFYUN_FLASH_KEY: ${{ secrets.DIFFLEDGER_XFYUN_FLASH_KEY }}
+          DIFFLEDGER_REVIEW_API_KEY: ${{ secrets.DIFFLEDGER_REVIEW_API_KEY }}
+          DIFFLEDGER_REVIEW_BASE_URL: ${{ secrets.DIFFLEDGER_REVIEW_BASE_URL }}
+          DIFFLEDGER_REVIEW_MODEL: ${{ secrets.DIFFLEDGER_REVIEW_MODEL }}
+          DIFFLEDGER_REVIEW_PRIVATE_TERMS: ${{ secrets.DIFFLEDGER_REVIEW_PRIVATE_TERMS }}
         run: python -B -E -m diffledger.github_review

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from diffledger.evaluation.benchmark import SingleModelReviewer
 from diffledger.evaluation.scoring import one_to_one_match
+from diffledger.flash_review import valid_deployment
 from evoagent.diff_parser import parse_unified_diff
 from evoagent.llm import JsonChatClient
 from evoagent.review.adjudication import restore_findings
@@ -15,19 +16,11 @@ from evoagent.review.verification import retained_comments, verify_comments
 from evoagent.telemetry import ExecutionLedger
 from scripts.benchmark_public_reviews import INDEX, load_pilot
 
-
-PRO_MODEL = "xopdeepseekv4pro0813"
-FLASH_MODEL = "xopdeepseekv4flash0731"
 CONFIRMATION = INDEX.with_name("reviewbench_pro_flash_confirm.json")
 
 
-class XFYunChat(JsonChatClient):
-    """Only the model name changes between calls to the fixed XFYun endpoint."""
-
-    def __init__(self, key, model):
-        if model not in (PRO_MODEL, FLASH_MODEL):
-            raise ValueError("Expected a DeepSeek V4 model on XFYun")
-        super().__init__("https://maas-api.cn-huabei-1.xf-yun.com/v2", key, model, provider="deepseek", timeout=85)
+class PairedChat(JsonChatClient):
+    """Use the same diff-only review scope for both models."""
 
     def complete_json(self, role, system, user, ledger, max_tokens):
         system += (
@@ -88,21 +81,36 @@ def score_both(case, row):
     return result
 
 
+def _clients_from_env():
+    """Resolve both deployments before loading any PR data."""
+    key = os.environ.get("DIFFLEDGER_BENCHMARK_API_KEY", "")
+    base_url = os.environ.get("DIFFLEDGER_BENCHMARK_BASE_URL", "")
+    pro = os.environ.get("DIFFLEDGER_BENCHMARK_PRO_MODEL", "")
+    flash = os.environ.get("DIFFLEDGER_BENCHMARK_FLASH_MODEL", "")
+    if not key.strip():
+        raise ValueError("Set DIFFLEDGER_BENCHMARK_API_KEY in the process environment")
+    if not valid_deployment(base_url, pro) or not valid_deployment(base_url, flash):
+        raise ValueError("Set an HTTPS DIFFLEDGER_BENCHMARK_BASE_URL and both benchmark model IDs")
+    return (
+        PairedChat(base_url, key, pro, provider="deepseek", timeout=85),
+        PairedChat(base_url, key, flash, provider="deepseek", timeout=85),
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--calibration", action="store_true", help="Use the earlier, smaller calibration PRs")
     args = parser.parse_args()
-    key = os.environ.get("HZY_API_KEY")
-    if not key:
-        parser.error("Set HZY_API_KEY in the process environment")
+    try:
+        analyst, checker = _clients_from_env()
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.output.exists():
         parser.error("Use a new output file to avoid mixing runs")
     manifest = INDEX.with_name("reviewbench_pro_flash.json") if args.calibration else CONFIRMATION
     cases = load_pilot(args.cache, manifest=manifest)
-    analyst = XFYunChat(key, PRO_MODEL)
-    checker = XFYunChat(key, FLASH_MODEL)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x", encoding="utf8") as out:
         for case in cases:
